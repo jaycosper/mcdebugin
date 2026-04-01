@@ -5,7 +5,7 @@
 set(MODULE_NAME lvds_rxtx)
 # # module source files
 set(SOURCES
-    ${CMAKE_CURRENT_LIST_DIR}/src/${MODULE_NAME}_pkg.sv
+    ${INCLUDE_DIR}/protocol_pkg.sv
     ${CMAKE_CURRENT_LIST_DIR}/src/${MODULE_NAME}.sv
 )
 # # module-specific lint options
