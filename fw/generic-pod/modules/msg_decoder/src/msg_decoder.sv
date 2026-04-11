@@ -4,18 +4,15 @@
 import protocol_pkg::*;
 
 module msg_decoder (
-    input   logic i_clk,
-    input   logic i_rst_n,
+    input   wire    i_clk,
+    input   wire    i_rst_n,
 
-    input   logic i_msg_rdy,
-    input   logic [pMSG_DATA_WIDTH-1:0] i_msg,
-    output  logic o_msg_ack,
+    input   wire    i_msg_rdy,
+    input   wire [pMSG_DATA_WIDTH-1:0] i_msg,
+    output  logic   o_msg_ack,
     output  cmd_rsp_t o_cmd,
-
-    // clocked in i_frame_clk domain
-    output  header_t o_header,
-    input   rxtx_data_t i_datain,
-    output  rxtx_data_t o_dataout
+    output  logic   o_cmd_valid,
+    input   wire    i_cmd_complete
 );
 
     // State machine for decoding incoming messages
@@ -28,7 +25,7 @@ module msg_decoder (
     // crc_t crc;
     cmd_rsp_t cmd;
     logic latch_hdr, latch_payload, latch_crc, clear_crc;
-    logic set_cmd_ready, clear_cmd_ready, cmd_ready;
+    logic set_cmd_in_progress, clear_cmd_in_progress, cmd_in_progress;
 
     // State transition logic
     always_ff @(posedge i_clk) begin
@@ -43,7 +40,7 @@ module msg_decoder (
         if (!i_rst_n) begin
             cmd.hdr <= '0;
             cmd.crc <= '0;
-            cmd_ready <= 1'b0;
+            cmd_in_progress <= 1'b0;
         end else begin
             if (latch_hdr) begin
                 cmd.hdr <= i_msg; // latch header
@@ -57,11 +54,11 @@ module msg_decoder (
             end else if (clear_crc) begin
                 cmd.crc <= '0; // test code
             end
-            if (set_cmd_ready) begin
-                cmd_ready <= 1'b1; // set command ready after CRC check
+            if (set_cmd_in_progress) begin
+                cmd_in_progress <= 1'b1; // set command ready after CRC check
             end
-            if (clear_cmd_ready) begin
-                cmd_ready <= 1'b0; // clear command ready after processing
+            if (clear_cmd_in_progress) begin
+                cmd_in_progress <= 1'b0; // clear command ready after processing
             end
         end
     end
@@ -99,10 +96,10 @@ module msg_decoder (
         latch_payload = 1'b0;
         latch_crc = 1'b0;
         inc_error = 1'b0;
-        set_cmd_ready = 1'b0;
+        set_cmd_in_progress = 1'b0;
         case (cstate)
             stIDLE: begin
-                if (i_msg_rdy && !cmd_ready) begin
+                if (i_msg_rdy && !cmd_in_progress) begin
                     nstate = stHEADER;
                     o_msg_ack = 1'b1; // ack header
                     latch_hdr = 1'b1; // latch header
@@ -156,7 +153,7 @@ module msg_decoder (
                 if (cmd.crc != 'hDEADBEEF) begin // dummy CRC check
                     inc_error = 1'b1; // increment error counter on CRC mismatch
                 end else begin
-                    set_cmd_ready = 1'b1;
+                    set_cmd_in_progress = 1'b1;
                 end
             end
             default: begin
@@ -166,26 +163,9 @@ module msg_decoder (
         endcase
     end
 
-    logic [3:0] delay;
-    // process decoded command (stubbed for now)
-    always_ff @(posedge i_clk) begin
-        if (!i_rst_n) begin
-            delay <= '0;
-            clear_cmd_ready <= 1'b0;
-            clear_crc <= 1'b0;
-        end else if (cmd_ready) begin
-            delay <= delay + 1'b1;
-            clear_cmd_ready <= 1'b0;
-            clear_crc <= 1'b0;
-            if (delay == 'hF) begin
-                clear_cmd_ready <= 1'b1;
-                clear_crc <= 1'b1;
-                delay <= '0;
-            end
-        end
-    end
-
     assign o_cmd = cmd;
+    assign o_cmd_valid = cmd_in_progress;
+    assign clear_cmd_in_progress = i_cmd_complete;
 
 endmodule
 
