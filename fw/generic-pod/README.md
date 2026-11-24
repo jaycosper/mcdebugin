@@ -39,8 +39,35 @@ make lint-<module> | vlint-<module> | svlint-<module> | format-<module>
 ```
 
 Tools: `verilator` (5.x, `--timing`), `verible-verilog-lint`, `verible-verilog-format`,
-`svlint`, `tclsh`, `cmake`. Quartus (`quartus_sh`) is only needed for `compile`/`program`;
+`svlint` (≥ 0.9), `tclsh`, `cmake`. Quartus is only needed for `compile`/`program`;
 without it CMake prints a warning and the sim/lint targets still work.
+
+### Quartus: native or container
+
+`compile`/`program` use a native Quartus install if one is found (`/opt/altera/*`,
+`/opt/intelFPGA/*`, or `$QUARTUS_ROOTDIR`), otherwise a container image via
+`scripts/quartus-container.sh`. The container runs as your user with the project
+mounted at the same absolute path, so generated files in `_build/` stay yours.
+
+```sh
+make compile QUARTUS_MODE=container      # or native / auto (default); remembered until make clean
+make compile QUARTUS_IMAGE=<image>       # default chriz2600/quartus-lite:23.1.1 (Lite, MAX 10)
+make compile CONTAINER_ENGINE=podman     # default docker
+make compile QUARTUS_LICENSE=<file|port@server>   # only for Standard/Pro images
+```
+
+The image must already be pulled (`docker pull chriz2600/quartus-lite:23.1.1`); CMake
+won't start a multi-GB download. Altera's own `alterafpga/quartus-std` images are
+Standard Edition and need a license even for MAX 10.
+
+For `make program` from the container, the host must let your user open the
+USB-Blaster. Add a udev rule, e.g. `/etc/udev/rules.d/51-usbblaster.rules`:
+
+```
+SUBSYSTEM=="usb", ATTR{idVendor}=="09fb", ATTR{idProduct}=="6001|6002|6003|6010|6810", MODE="0666"
+```
+
+then `sudo udevadm control --reload-rules && sudo udevadm trigger` and replug.
 
 ## Adding a module
 

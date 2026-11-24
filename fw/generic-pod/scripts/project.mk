@@ -1,7 +1,18 @@
+# Quartus selection, passed to CMake when set on the command line or in the environment
+#	e.g. make compile QUARTUS_MODE=container
+#	QUARTUS_MODE     - AUTO (default), NATIVE, or CONTAINER
+#	QUARTUS_IMAGE    - container image (default chriz2600/quartus-lite:23.1.1)
+#	CONTAINER_ENGINE - docker (default) or podman
+#	QUARTUS_LICENSE  - container mode: license file or port@server (else LM_LICENSE_FILE is used)
+CMAKE_ARGS += $(if $(QUARTUS_MODE),-DQUARTUS_MODE=$(QUARTUS_MODE))
+CMAKE_ARGS += $(if $(QUARTUS_IMAGE),-DQUARTUS_IMAGE=$(QUARTUS_IMAGE))
+CMAKE_ARGS += $(if $(CONTAINER_ENGINE),-DCONTAINER_ENGINE=$(CONTAINER_ENGINE))
+CMAKE_ARGS += $(if $(QUARTUS_LICENSE),-DQUARTUS_LICENSE=$(QUARTUS_LICENSE))
+
 # create CMake targets for project
 init-project:
 	@echo "+------------ initialize project ----------------+"
-	@mkdir -p _build && cd _build && cmake ../
+	@mkdir -p _build && cd _build && cmake ../ $(CMAKE_ARGS)
 	@echo "+------------------------------------------------+"
 
 # create version target
@@ -78,3 +89,7 @@ project-help :
 	@echo "	make sim-test           - run simulation tests"
 	@echo "	make project-clean      - clean up generated files and directories"
 	@echo "	make project-helpfull   - display detailed help for project targets"
+	@echo ""
+	@echo "Quartus selection (compile/program): native install if found, else container image"
+	@echo "	make compile QUARTUS_MODE=native|container|auto   (remembered in _build until clean)"
+	@echo "	QUARTUS_IMAGE=<image>  CONTAINER_ENGINE=docker|podman  QUARTUS_LICENSE=<file|port@server>"
