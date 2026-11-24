@@ -29,10 +29,14 @@ module msg_encoder (
     state_t nstate, cstate;
 
     // maximum payload + header + CRC is 256 bytes, so 8 bits is sufficient to count data words
-    logic [7:0] data_length;
-    logic       latch_payload_length;
-    logic       rsp_complete;
-    crc_t       crc_calc;  // running CRC over header + payload words
+    logic      [7:0] data_length;
+    logic            latch_payload_length;
+    logic            rsp_complete;
+    crc_t            crc_calc;  // running CRC over header + payload words
+    // Next word to send (header, then payload words), loaded one cycle ahead so the payload word
+    // select and the CRC update are in separate clock cycles (125 MHz timing)
+    msg_data_t       cur_word;
+    localparam int lpIDX_W = $clog2(pMAX_PAYLOAD_DW);
 
     // State transition logic
     always_ff @(posedge i_clk) begin
@@ -52,8 +56,19 @@ module msg_encoder (
                 )'(1);  // latch payload length from header, add 1 for header
                 crc_calc <= pCRC_INIT;
             end else if (cstate == stSEND && o_msg_wren) begin
-                crc_calc <= crc32_update(crc_calc, o_msg_data);
+                crc_calc <= crc32_update(crc_calc, cur_word);
             end
+        end
+    end
+
+    // Preload the word to send: header while latching, then payload[n] after word n is written
+    // (word 0 is the header, word n is payload[n-1])
+    always_ff @(posedge i_clk) begin
+        if (latch_payload_length) begin
+            cur_word <= i_rsp.hdr;
+        end else if (cstate == stSEND && o_msg_wren) begin
+            cur_word <= (data_cntr < pPAYLOAD_LENGTH_WIDTH'(pMAX_PAYLOAD_DW)) ?
+                i_rsp.payload[data_cntr[lpIDX_W-1:0]] : '0;
         end
     end
     // Counter logic for counting payload data words
@@ -113,11 +128,10 @@ module msg_encoder (
                 end
             end
             stSEND: begin
-                nstate = stSEND;
+                nstate     = stSEND;
                 o_msg_wren = i_msg_stall ? 1'b0 : 1'b1;
-                o_msg_data = (data_cntr == 0) ? i_rsp.hdr :
-                    i_rsp.payload[pPAYLOAD_LENGTH_WIDTH'(data_cntr-1'b1)];
-                inc_cntr = i_msg_stall ? 1'b0 : 1'b1;
+                o_msg_data = cur_word;
+                inc_cntr   = i_msg_stall ? 1'b0 : 1'b1;
                 if (!i_msg_stall && data_cntr >= data_length - 1) begin
                     nstate = stCRC;
                 end
