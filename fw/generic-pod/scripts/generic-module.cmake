@@ -31,10 +31,14 @@ function(create_module_targets)
         message(STATUS "Creating targets for module '${fMODULE_NAME}' with no sources")
     endif()
 
-    # Optional sim-only sources (submodules, behavioral IP models); compiled into
-    # the testbench but not linted, formatted, or added to GLOBAL_SOURCES
+    # Optional dependency sources (submodules, behavioral/black-box IP models).
+    # Compiled into the testbench and given to the verilator lint so instantiated
+    # modules resolve, but not formatted, verible/sv-linted, or added to GLOBAL_SOURCES.
     if(ARG_SIM_SOURCES)
         message(STATUS "Module '${fMODULE_NAME}' sim-only sources: ${ARG_SIM_SOURCES}")
+        set(fLINT_DEP_OPTIONS --top-module ${fMODULE_NAME} ${ARG_SIM_SOURCES})
+    else()
+        set(fLINT_DEP_OPTIONS "")
     endif()
 
     # Handle optional testcases
@@ -60,6 +64,8 @@ function(create_module_targets)
     list(APPEND MODULE_LINT_OPTIONS ${GLOBAL_LINT_OPTIONS})
     list(APPEND MODULE_VLINT_OPTIONS ${GLOBAL_VLINT_OPTIONS})
     list(APPEND MODULE_SVLINT_OPTIONS ${GLOBAL_SVLINT_OPTIONS})
+    # module format options go after the global flagfile so they can override it
+    set(MODULE_FORMAT_OPTIONS ${GLOBAL_FORMAT_OPTIONS} ${MODULE_FORMAT_OPTIONS})
     set(SIM_EXE_NAME V${fMODULE_NAME}-sim)
     list(APPEND MODULE_SIM_OPTIONS ${GLOBAL_SIM_OPTIONS} -o ${SIM_EXE_NAME} --Mdir ${SIM_ARTIFACTS_DIR})
     list(APPEND MODULE_AUTO_SIM_OPTIONS ${GLOBAL_SIM_OPTIONS} -c -do)
@@ -85,7 +91,7 @@ function(create_module_targets)
     # Add a custom target for linting the library's sources
     add_custom_target(
         lint-${fMODULE_NAME}
-        COMMAND ${VERILOG_CODE_LINTER} ${MODULE_LINT_OPTIONS} ${fSOURCES}
+        COMMAND ${VERILOG_CODE_LINTER} ${MODULE_LINT_OPTIONS} ${fSOURCES} ${fLINT_DEP_OPTIONS}
         WORKING_DIRECTORY ${fMODULE_DIR}
         COMMENT "Running linter on ${fMODULE_NAME} sources: ${fSOURCES}"
         VERBATIM
@@ -94,7 +100,7 @@ function(create_module_targets)
     # Add a custom target for the main file formatting
     add_custom_target(
         format-${fMODULE_NAME}
-        COMMAND ${VERILOG_CODE_FORMATTER} ${GLOBAL_FORMAT_OPTIONS} ${fSOURCES}
+        COMMAND ${VERILOG_CODE_FORMATTER} ${MODULE_FORMAT_OPTIONS} ${fSOURCES}
         WORKING_DIRECTORY ${fMODULE_DIR}
         COMMENT "Running code formatter on ${fMODULE_NAME} sources: ${fSOURCES}"
         VERBATIM

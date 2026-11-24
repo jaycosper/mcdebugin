@@ -8,8 +8,23 @@ set(SOURCES
     ${INCLUDE_DIR}/protocol_pkg.sv
     ${CMAKE_CURRENT_LIST_DIR}/${MODULE_NAME}.sv
 )
+# # sim/lint-only sources: all submodules + vendor IP stand-ins (behavioral models, PLL black box)
+set(MODULE_SIM_SOURCES
+    ${MODULES_DIR}/debounce/src/debounce.sv
+    ${MODULES_DIR}/pod_protocol/src/pod_protocol.sv
+    ${MODULES_DIR}/lvds_rxtx/src/lvds_rxtx.sv
+    ${MODULES_DIR}/v8b10b/src/encoder_8b10b.v
+    ${MODULES_DIR}/v8b10b/src/decoder_8b10b.v
+    ${MODULES_DIR}/stream_decoder/src/stream_decoder.sv
+    ${MODULES_DIR}/stream_encoder/src/stream_encoder.sv
+    ${MODULES_DIR}/msg_decoder/src/msg_decoder.sv
+    ${MODULES_DIR}/msg_encoder/src/msg_encoder.sv
+    ${PROJECT_TOP_DIR}/sim/models/sim_softlvds.sv
+    ${PROJECT_TOP_DIR}/sim/models/sim_dcfifo_mixed.sv
+    ${PROJECT_TOP_DIR}/ip/main_pll/main_pll_bb.v
+)
 # # module-specific lint options
-set(MODULE_SVLINT_OPTIONS -I${CMAKE_CURRENT_LIST_DIR}/../inc)
+set(MODULE_SVLINT_OPTIONS -i ${CMAKE_CURRENT_LIST_DIR}/../inc)
 # # module-specific lint options
 set(MODULE_LINT_OPTIONS )
 # # module-specific lint exceptions
@@ -26,6 +41,7 @@ create_module_targets(
     MODULE_DIR ${CMAKE_CURRENT_LIST_DIR}
     TESTBENCH ${MODULE_SIM_TESTBENCH}
     SOURCES ${SOURCES}
+    SIM_SOURCES ${MODULE_SIM_SOURCES}
 )
 
 # Quartus is only needed for synthesis/programming; sim and lint targets work without it.

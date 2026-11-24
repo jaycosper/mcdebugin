@@ -8,6 +8,12 @@ set(SOURCES
     ${INCLUDE_DIR}/protocol_pkg.sv
     ${CMAKE_CURRENT_LIST_DIR}/src/${MODULE_NAME}.sv
 )
+# # sim/lint-only sources: submodules + behavioral models of the vendor IP (Verilator can't run the Quartus IP)
+set(MODULE_SIM_SOURCES
+    ${MODULES_DIR}/v8b10b/src/encoder_8b10b.v
+    ${MODULES_DIR}/v8b10b/src/decoder_8b10b.v
+    ${PROJECT_TOP_DIR}/sim/models/sim_softlvds.sv
+)
 # # module-specific lint options
 set(MODULE_SVLINT_OPTIONS )
 # # module-specific lint options
@@ -29,4 +35,5 @@ create_module_targets(
     MODULE_DIR ${CMAKE_CURRENT_LIST_DIR}
     TESTBENCH ${MODULE_SIM_TESTBENCH}
     SOURCES ${SOURCES}
+    SIM_SOURCES ${MODULE_SIM_SOURCES}
 )
