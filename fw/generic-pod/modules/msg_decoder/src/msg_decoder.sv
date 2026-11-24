@@ -34,6 +34,16 @@ module msg_decoder (
     logic set_cmd_in_progress, clear_cmd_in_progress, cmd_in_progress;
     crc_t crc_calc;  // running CRC over header + payload words
 
+    // Each accepted word is registered with what it is (header/payload slot/CRC) and applied to
+    // cmd and crc_calc on the following cycle, keeping the FIFO RAM output off the CRC and
+    // payload write-enable paths (125 MHz timing)
+    localparam int lpIDX_W = $clog2(pMAX_PAYLOAD_DW);
+    msg_data_t msg_q;
+    header_t   msg_q_hdr;
+    logic latch_hdr_q, latch_payload_q, latch_crc_q;
+    logic [lpIDX_W-1:0] payload_idx_q;
+    assign msg_q_hdr = header_t'(msg_q);
+
     // State transition logic
     always_ff @(posedge i_clk) begin
         if (!i_rst_n) begin
@@ -50,16 +60,16 @@ module msg_decoder (
             cmd_in_progress <= 1'b0;
             crc_calc        <= pCRC_INIT;
         end else begin
-            if (latch_hdr) begin
-                cmd.hdr  <= i_msg;  // latch header
-                crc_calc <= crc32_update(pCRC_INIT, i_msg);
+            if (latch_hdr_q) begin
+                cmd.hdr  <= msg_q;  // latch header
+                crc_calc <= crc32_update(pCRC_INIT, msg_q);
             end
-            if (latch_payload) begin
-                cmd.payload[payload_cntr[4:0]] <= i_msg;  // latch payload data
-                crc_calc                       <= crc32_update(crc_calc, i_msg);
+            if (latch_payload_q) begin
+                cmd.payload[payload_idx_q] <= msg_q;  // latch payload data
+                crc_calc                   <= crc32_update(crc_calc, msg_q);
             end
-            if (latch_crc) begin
-                cmd.crc <= i_msg;  // latch CRC
+            if (latch_crc_q) begin
+                cmd.crc <= msg_q;  // latch CRC
             end
             if (set_cmd_in_progress) begin
                 cmd_in_progress <= 1'b1;  // set command ready after CRC check
@@ -72,6 +82,23 @@ module msg_decoder (
     // Counter logic for counting payload data words
     logic reset_cntr, inc_cntr;
     logic [pPAYLOAD_LENGTH_WIDTH-1:0] payload_cntr;
+
+    // Input word register (see above)
+    always_ff @(posedge i_clk) begin
+        if (!i_rst_n) begin
+            latch_hdr_q     <= 1'b0;
+            latch_payload_q <= 1'b0;
+            latch_crc_q     <= 1'b0;
+        end else begin
+            latch_hdr_q     <= latch_hdr;
+            latch_payload_q <= latch_payload;
+            latch_crc_q     <= latch_crc;
+        end
+        if (o_msg_ack && i_msg_rdy) begin
+            msg_q <= i_msg;
+        end
+        payload_idx_q <= payload_cntr[lpIDX_W-1:0];
+    end
 
     always_ff @(posedge i_clk) begin
         if (reset_cntr) begin
@@ -117,12 +144,14 @@ module msg_decoder (
             stHEADER: begin
                 // wait for time before checking data
                 reset_cntr = 1'b1;
-                if (cmd.hdr.marker == pHEADER_MARKER_VALID) begin
+                // header word is in msg_q (cmd.hdr is written from it at the end of this cycle)
+                if (msg_q_hdr.marker == pHEADER_MARKER_VALID) begin
                     if (i_msg_rdy) begin
-                        if (cmd.hdr.payload_length > pPAYLOAD_LENGTH_WIDTH'(pMAX_PAYLOAD_DW)) begin
+                        if (msg_q_hdr.payload_length >
+                            pPAYLOAD_LENGTH_WIDTH'(pMAX_PAYLOAD_DW)) begin
                             inc_error = 1'b1;
                             nstate    = stIDLE;
-                        end else if (cmd.hdr.payload_length == 0) begin
+                        end else if (msg_q_hdr.payload_length == 0) begin
                             // no playload, skip to CRC check
                             o_msg_ack = 1'b1;  // keep acking data while available
                             nstate    = stCHECKCRC;
@@ -157,9 +186,10 @@ module msg_decoder (
                 end
             end
             stCHECKCRC: begin
-                // Compare received CRC with CRC calculated over header + payload
+                // Compare received CRC (in msg_q; cmd.crc is written from it at the end of this
+                // cycle) with CRC calculated over header + payload (last update landed this cycle)
                 nstate = stIDLE;  // go back to idle after CRC check
-                if (cmd.crc != crc_calc) begin
+                if (msg_q != crc_calc) begin
                     inc_error = 1'b1;  // increment error counter on CRC mismatch
                 end else begin
                     set_cmd_in_progress = 1'b1;
