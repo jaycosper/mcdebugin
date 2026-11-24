@@ -95,6 +95,7 @@ module top (
                 end
                 stCMD: begin
                     rsp <= cmd; // Loopback: echo the command as the response
+                    cmd_complete <= 1'b1; // command copied; release it so o_cmd_valid drops
                     cstate <= stRSP;
                 end
                 stRSP: begin

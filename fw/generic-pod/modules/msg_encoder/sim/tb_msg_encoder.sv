@@ -57,6 +57,22 @@ module tb_msg_encoder;
     int signed expected_msg_size = 0;
     protocol_pkg::msg_data_t test_data;
 
+
+    // Reference CRC-32 (byte-wise, independent of protocol_pkg::crc32_update):
+    // poly 0x04C11DB7, init 0xFFFFFFFF, MSB-first, no final XOR, over header + payload words
+    function automatic protocol_pkg::crc_t ref_crc(protocol_pkg::cmd_rsp_t m);
+        logic [31:0] c = 32'hFFFF_FFFF;
+        logic [31:0] w;
+        for (int i = -1; i < int'(m.hdr.payload_length); i++) begin
+            w = (i < 0) ? 32'(m.hdr) : m.payload[i];
+            for (int b = 3; b >= 0; b--) begin
+                c ^= {w[b*8 +: 8], 24'h0};
+                repeat (8) c = c[31] ? ((c << 1) ^ 32'h04C1_1DB7) : (c << 1);
+            end
+        end
+        return c;
+    endfunction
+
     function automatic int check_output(protocol_pkg::cmd_rsp_t expected_msg);
         int errors = 0;
         protocol_pkg::header_t hdr;
@@ -80,8 +96,8 @@ module tb_msg_encoder;
             end
         end
         crc = fifo.pop_front(); // CRC
-        if (crc != expected_msg.crc) begin
-            $display("%0t: ERROR! CRC mismatch. Expected %h but got %h", $time, expected_msg.crc, crc);
+        if (crc != ref_crc(expected_msg)) begin
+            $display("%0t: ERROR! CRC mismatch. Expected %h but got %h", $time, ref_crc(expected_msg), crc);
             errors++;
         end
         if (errors == 0) $display("\t\t... OK!");
@@ -110,7 +126,7 @@ module tb_msg_encoder;
         test_rsp.hdr.payload_length = 0;
         test_rsp.hdr.tag = 1;
         test_rsp.hdr.cmd_rsp = 10;
-        test_rsp.crc = 'hCAFE_D00D; // dummy CRC for now
+        test_rsp.crc = '0; // ignored: encoder computes the CRC
         test_rsp_ready = 1'b1; // indicate response is ready
         expected_msg_size = 2; // header + CRC only, no payload
 
@@ -136,7 +152,7 @@ module tb_msg_encoder;
         test_rsp.payload[1] = 'h5566_7788;
         test_rsp.payload[2] = 'h99AA_BBCC;
         test_rsp.payload[3] = 'hDDEE_FF00;
-        test_rsp.crc = 'hCAFE_D00D; // dummy CRC for now
+        test_rsp.crc = '0; // ignored: encoder computes the CRC
         test_rsp_ready = 1'b1; // indicate response is ready
         expected_msg_size = 6; // header + 4 payload items + CRC
 
@@ -161,7 +177,7 @@ module tb_msg_encoder;
         for (int i=0; i<protocol_pkg::pMAX_PAYLOAD_DW; i++) begin
             test_rsp.payload[i] = $urandom; // random payload data
         end
-        test_rsp.crc = 'hCAFE_D00D; // dummy CRC for now
+        test_rsp.crc = '0; // ignored: encoder computes the CRC
         test_rsp_ready = 1'b1; // indicate response is ready
         expected_msg_size = 1 + protocol_pkg::pMAX_PAYLOAD_DW + 1; // header + max payload items + CRC
 
@@ -187,7 +203,7 @@ module tb_msg_encoder;
         for (int i=0; i<test_rsp.hdr.payload_length; i++) begin
             test_rsp.payload[i] = $urandom; // random payload data
         end
-        test_rsp.crc = 'hCAFE_D00D; // dummy CRC for now
+        test_rsp.crc = '0; // ignored: encoder computes the CRC
         test_rsp_ready = 1'b1; // indicate response is ready
         expected_msg_size = 1 + 32'(test_rsp.hdr.payload_length) + 1; // header + payload items + CRC
 
@@ -214,7 +230,7 @@ module tb_msg_encoder;
         for (int i=0; i<protocol_pkg::pMAX_PAYLOAD_DW; i++) begin
             test_rsp.payload[i] = $urandom; // random payload data
         end
-        test_rsp.crc = 'hCAFE_D00D; // dummy CRC for now
+        test_rsp.crc = '0; // ignored: encoder computes the CRC
         test_rsp_ready = 1'b1; // indicate response is ready
         expected_msg_size = 1 + protocol_pkg::pMAX_PAYLOAD_DW + 1; // header + max payload items + CRC
 
