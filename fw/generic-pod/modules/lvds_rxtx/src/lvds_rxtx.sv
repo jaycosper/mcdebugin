@@ -3,7 +3,12 @@
 
 import protocol_pkg::*;
 
-module lvds_rxtx (
+module lvds_rxtx #(
+    // Loss of lock: pLOL_ERRORS symbol errors (8b10b code/disparity) within one window of
+    // pLOL_WINDOW received symbols drop lock and restart the alignment search
+    parameter int pLOL_WINDOW = 64,
+    parameter int pLOL_ERRORS = 4
+) (
     input wire i_clk,
     input wire i_rst_n,
     input wire i_frame_clk,
@@ -79,8 +84,36 @@ module lvds_rxtx (
         o_dataout <= rx_data;
     end
 
+    // Loss-of-lock monitor. An isolated line bit error causes one or two symbol errors; a slipped
+    // alignment or a dead/replugged far end makes most symbols invalid.
+    localparam int lpLOL_WIN_W = $clog2(pLOL_WINDOW);
+    localparam int lpLOL_ERR_W = $clog2(pLOL_ERRORS + 1);
+    logic [lpLOL_WIN_W-1:0] lol_window_cntr;
+    logic [lpLOL_ERR_W-1:0] lol_error_cntr;
+    logic                   sym_err;
+    logic                   lock_lost;
+
+    assign sym_err   = rx_data.valid && (rx_data.code_err || rx_data.disp_err);
+    assign lock_lost = (lol_error_cntr >= lpLOL_ERR_W'(pLOL_ERRORS));
+
+    always_ff @(posedge i_frame_clk) begin
+        if (!i_rst_n || cstate != stLOCKED) begin
+            lol_window_cntr <= '0;
+            lol_error_cntr  <= '0;
+        end else if (lol_window_cntr == lpLOL_WIN_W'(pLOL_WINDOW - 1)) begin
+            // start a new window
+            lol_window_cntr <= '0;
+            lol_error_cntr  <= lpLOL_ERR_W'(sym_err);
+        end else begin
+            lol_window_cntr <= lol_window_cntr + 1'b1;
+            if (sym_err && !lock_lost) begin
+                lol_error_cntr <= lol_error_cntr + 1'b1;
+            end
+        end
+    end
+
     // State machine for detecting LVDS data alignment and locking
-    // Once locked, data transmission is expected to be stable
+    // Once locked, stays locked until the loss-of-lock monitor trips (then re-aligns)
     typedef enum logic [1:0] {
         stINIT,
         stWAIT,
@@ -143,9 +176,12 @@ module lvds_rxtx (
                 end
             end
             stLOCKED: begin
-                // stay until reset
+                // stay locked until too many symbol errors, then search for alignment again
                 nstate = stLOCKED;
                 locked = 1'b1;
+                if (lock_lost) begin
+                    nstate = stINIT;
+                end
             end
             default: begin
                 // unreachable (all states covered); restart alignment
