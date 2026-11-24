@@ -8,7 +8,7 @@ set(SOURCES
     ${INCLUDE_DIR}/protocol_pkg.sv
     ${CMAKE_CURRENT_LIST_DIR}/src/${MODULE_NAME}.sv
 )
-# # sim-only sources: submodules + behavioral models of the vendor IP (Verilator can't run the Quartus IP)
+# # sim/lint-only sources: submodules + behavioral models of the vendor IP (Verilator can't run the Quartus IP)
 set(MODULE_SIM_SOURCES
     ${MODULES_DIR}/lvds_rxtx/src/lvds_rxtx.sv
     ${MODULES_DIR}/v8b10b/src/encoder_8b10b.v

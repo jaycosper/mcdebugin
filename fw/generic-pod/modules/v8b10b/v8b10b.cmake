@@ -11,11 +11,11 @@ set(SOURCES
 # # module-specific lint options
 set(MODULE_SVLINT_OPTIONS )
 # # module-specific lint options
-set(MODULE_LINT_OPTIONS )
+set(MODULE_LINT_OPTIONS -Wno-MULTITOP)  # encoder + decoder are both top-level
 # # module-specific lint exceptions
 set(MODULE_LINT_EXCEPTIONS )
 # # module-specific format options
-set(MODULE_FORMAT_OPTIONS )
+set(MODULE_FORMAT_OPTIONS --failsafe_success=true)  # third-party: leave unchanged if verible can't format it
 # # module-specific simulation options
 set(MODULE_SIM_OPTIONS )
 # # module-specific testbench

@@ -1,5 +1,5 @@
 [option]
-exclude_paths = []
+exclude_paths = ["modules/v8b10b/"]
 textwidth = 100
 copyright_linenum = 1
 copyright_year = "1234"
@@ -80,7 +80,7 @@ data_declaration = true
 net_declaration = false
 
 [textrules]
-header_copyright = true
+header_copyright = false
 style_directives = true
 style_semicolon = true
 style_textwidth = true

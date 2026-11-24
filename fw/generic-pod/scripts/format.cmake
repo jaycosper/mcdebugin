@@ -9,4 +9,4 @@ if(NOT VERILOG_CODE_FORMATTER)
 endif()
 
 set(FORMAT_FLAGFILE ${PROJECT_TOP_DIR}/scripts/sv-format.rules)
-set(GLOBAL_FORMAT_OPTIONS --flagfile ${FORMAT_FLAGFILE})
+set(GLOBAL_FORMAT_OPTIONS --flagfile ${FORMAT_FLAGFILE} --inplace)
