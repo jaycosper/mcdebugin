@@ -1,119 +1,47 @@
-## Generated SDC file "LED_Flash.sdc"
-
-## Copyright (C) 1991-2014 Altera Corporation. All rights reserved.
-## Your use of Altera Corporation's design tools, logic functions
-## and other software and tools, and its AMPP partner logic
-## functions, and any output files from any of the foregoing
-## (including device programming or simulation files), and any
-## associated documentation or information are expressly subject
-## to the terms and conditions of the Altera Program License
-## Subscription Agreement, the Altera Quartus II License Agreement,
-## the Altera MegaCore Function License Agreement, or other
-## applicable license agreement, including, without limitation,
-## that your use is for the sole purpose of programming logic
-## devices manufactured by Altera and sold by Altera or its
-## authorized distributors.  Please refer to the applicable
-## agreement for further details.
-
-
-## VENDOR  "Altera"
-## PROGRAM "Quartus II"
-## VERSION "Version 14.0.2 Build 209 09/17/2014 SJ Full Version"
-
-## DATE    "Wed Oct 15 09:44:32 2014"
-
-##
-## DEVICE  "10M08SAE144C8GES"
-##
-
-
-#**************************************************************
-# Time Information
-#**************************************************************
+## Timing constraints for top (MAX 10 10M08SAE144C8GES, EK-10M08E144)
 
 set_time_format -unit ns -decimal_places 3
 
-
-
 #**************************************************************
-# Create Clock
+# Clocks
 #**************************************************************
 
-create_clock -name {i_clk} -period 20.000 -waveform { 0.000 0.500 } [get_ports {i_clk}]
+# 50 MHz board oscillator
+create_clock -name {i_clk} -period 20.000 -waveform {0.000 10.000} [get_ports {i_clk}]
 
+# main_pll outputs (from the PLL's own settings):
+#   clk[0] = 125 MHz sys_clk      -- system logic and soft-LVDS fast (DDR bit) clock
+#   clk[1] =  25 MHz lvds frame   -- 8b10b symbol clock and soft-LVDS sync clock
+# Both come from one PLL at an integer ratio, so they are related clocks: transfers between
+# them (soft-LVDS serializer/deserializer, cross-clock FIFOs) are timed, not cut.
+derive_pll_clocks
+derive_clock_uncertainty
 
-#**************************************************************
-# Create Generated Clock
-#**************************************************************
-
-
-
-#**************************************************************
-# Set Clock Latency
-#**************************************************************
-
-
-
-#**************************************************************
-# Set Clock Uncertainty
-#**************************************************************
-
-set_clock_uncertainty -rise_from [get_clocks {i_clk}] -rise_to [get_clocks {i_clk}]  0.020
-set_clock_uncertainty -rise_from [get_clocks {i_clk}] -fall_to [get_clocks {i_clk}]  0.020
-set_clock_uncertainty -fall_from [get_clocks {i_clk}] -rise_to [get_clocks {i_clk}]  0.020
-set_clock_uncertainty -fall_from [get_clocks {i_clk}] -fall_to [get_clocks {i_clk}]  0.020
-
+# Forwarded LVDS clock: sys_clk driven straight out to o_lvds_clk
+create_generated_clock -name {lvds_fwd_clk} \
+    -source [get_pins {u_clk|altpll_component|auto_generated|pll1|clk[0]}] \
+    [get_ports {o_lvds_clk}]
 
 #**************************************************************
-# Set Input Delay
+# Asynchronous I/O
 #**************************************************************
 
-set_input_delay -add_delay  -clock [get_clocks {i_clk}]  0.000 [get_ports {i_clk}]
+# Reset only drives the PLL's asynchronous areset
+set_false_path -from [get_ports {i_resetn}]
 
+# Switches are synchronized (3 flops) and debounced in sys_clk domain
+set_false_path -from [get_ports {i_switch[*]}]
 
-#**************************************************************
-# Set Output Delay
-#**************************************************************
-
-set_output_delay -add_delay  -clock [get_clocks {i_clk}]  1.000 [get_ports {o_leds[1]}]
-set_output_delay -add_delay  -clock [get_clocks {i_clk}]  1.000 [get_ports {o_leds[2]}]
-set_output_delay -add_delay  -clock [get_clocks {i_clk}]  1.000 [get_ports {o_leds[3]}]
-set_output_delay -add_delay  -clock [get_clocks {i_clk}]  1.000 [get_ports {o_leds[4]}]
-set_output_delay -add_delay  -clock [get_clocks {i_clk}]  1.000 [get_ports {o_leds[5]}]
-
+# LEDs are human-visible status, no timing requirement
+set_false_path -to [get_ports {o_leds[*]}]
 
 #**************************************************************
-# Set Clock Groups
+# LVDS link data (intentionally unconstrained for now)
 #**************************************************************
 
-
-
-#**************************************************************
-# Set False Path
-#**************************************************************
-
-
-
-#**************************************************************
-# Set Multicycle Path
-#**************************************************************
-
-
-
-#**************************************************************
-# Set Maximum Delay
-#**************************************************************
-
-#set_max_delay -from [get_ports {i_clk}] -to [get_ports {LED1 LED2 LED3 LED4 LED5}] 10.000
-
-
-#**************************************************************
-# Set Minimum Delay
-#**************************************************************
-
-#set_min_delay -from [get_ports {i_clk}] -to [get_ports {LED1 LED2 LED3 LED4 LED5}] 0.000
-
-
-#**************************************************************
-# Set Input Transition
-#**************************************************************
+# o_lvds_tx (DDR, 250 Mbps) is launched by sys_clk and forwarded with lvds_fwd_clk; its
+# set_output_delay depends on the main unit's receiver setup/hold, which is not yet defined.
+# i_lvds_rx arrives with no clock of its own (phase relative to sys_clk is unknown), and
+# lvds_rxtx word-aligns at runtime, so there is no meaningful set_input_delay yet.
+# Both stay unconstrained (not false-pathed) so they remain visible in the unconstrained-paths
+# report until the link's clocking scheme is specified.
