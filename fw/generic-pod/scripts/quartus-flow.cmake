@@ -11,6 +11,9 @@ function(add_quartus_custom_flow)
         # DEVICE
         PFG_CONFIG          # ← NEW: path to .pfg file (recommended for POF)
     )
+    # SOURCES: HDL files and DEPENDS: other inputs (SDC, .qip) -- a change to any of them
+    # triggers a recompile of the .sof
+    set(multiValueArgs SOURCES DEPENDS)
 
     cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
@@ -22,8 +25,12 @@ function(add_quartus_custom_flow)
     set(BUILD_DIR ${CMAKE_CURRENT_BINARY_DIR})
 
     # === STEP 1: Run TCL → create .qsf / .qpf ===
+    # Quartus rewrites the .qsf/.qpf at the end of every compile, so later steps depend on a stamp
+    # written here rather than on those files' timestamps (else every build would recompile)
+    set(PROJ_STAMP ${BUILD_DIR}/${PROJ}-project.stamp)
     add_custom_command(
-        OUTPUT ${BUILD_DIR}/${PROJ}.qsf ${BUILD_DIR}/${PROJ}.qpf
+        OUTPUT ${PROJ_STAMP}
+        BYPRODUCTS ${BUILD_DIR}/${PROJ}.qsf ${BUILD_DIR}/${PROJ}.qpf
         COMMAND ${QUARTUS_SH_EXECUTABLE}
                 -t ${ARG_TCL_SCRIPT}
                 --project ${PROJ}
@@ -32,8 +39,9 @@ function(add_quartus_custom_flow)
                 # these are handled in TCL
                 # -family "${ARG_FAMILY}"
                 # -device "${ARG_DEVICE}"
-        DEPENDS ${ARG_TCL_SCRIPT}
-        # DEPENDS ${ARG_TCL_SCRIPT} ${ARG_SOURCES} ${ARG_DEPENDS}
+        COMMAND ${CMAKE_COMMAND} -E touch ${PROJ_STAMP}
+        # the .f lists are only rewritten when their contents change (see CMakeLists.txt)
+        DEPENDS ${ARG_TCL_SCRIPT} ${BUILD_DIR}/${PROJ}-src-generated.f ${BUILD_DIR}/${PROJ}-ip-generated.f
         WORKING_DIRECTORY ${BUILD_DIR}
         COMMENT "Generating Quartus project files via TCL"
         VERBATIM
@@ -45,7 +53,9 @@ function(add_quartus_custom_flow)
     add_custom_command(
         OUTPUT ${SOF_FILE}
         COMMAND ${QUARTUS_SH_EXECUTABLE} --flow compile ${PROJ}.qsf -c ${PROJ}
-        DEPENDS ${BUILD_DIR}/${PROJ}.qsf ${BUILD_DIR}/${PROJ}.qpf
+        # Quartus may skip rewriting an unchanged .sof; mark it current so make doesn't loop
+        COMMAND ${CMAKE_COMMAND} -E touch ${SOF_FILE}
+        DEPENDS ${PROJ_STAMP} ${ARG_SOURCES} ${ARG_DEPENDS}
         WORKING_DIRECTORY ${BUILD_DIR}
         COMMENT "Quartus full compile → generating ${PROJ}.sof"
         VERBATIM
@@ -53,7 +63,7 @@ function(add_quartus_custom_flow)
 
     # Project only target: creates .qsf/.qpf but doesn't compile (fastest for iterative development)
     add_custom_target(project_files ALL
-        DEPENDS ${BUILD_DIR}/${PROJ}.qsf ${BUILD_DIR}/${PROJ}.qpf
+        DEPENDS ${PROJ_STAMP}
     )
 
     # Main target: depends on .sof (fast debug flow)
