@@ -47,6 +47,7 @@ Required tools on PATH: `verilator` (sim + lint, run with `--timing --trace --ma
 `modules/pod_protocol` is the link stack, spanning two clock domains (frame clock ↔ sys_clk) via Quartus dual-clock FIFOs:
 
 - **In-bound:** `lvds_rxtx` (soft-LVDS + 8b10b decode, auto-aligns and asserts `link_locked`) → `stream_decoder` → `ib_xclk_fifo` → `msg_decoder` → `o_cmd`/`o_cmd_valid`, handshaked with `i_cmd_complete`.
+- **Link recovery:** `lvds_rxtx` drops lock and re-aligns after `pLOL_ERRORS` 8b10b symbol errors within `pLOL_WINDOW` symbols. `stream_decoder` writes only while locked, writes errored in-burst symbols (keeps message length), and pads a burst that ends mid-word with zero bytes so the 8→32 FIFO stays word-aligned. `msg_decoder` drops a partial message after `pWORD_TIMEOUT` sys_clk with no word, then hunts for the header marker; a truncated message followed by back-to-back traffic can still swallow up to its declared length before the CRC check rejects it.
 - **Out-bound:** `i_rsp`/`i_rsp_ready` → `msg_encoder` → `ob_xclk_fifo` → `stream_encoder` → `lvds_rxtx` (8b10b encode, `v8b10b` third-party module).
 
 Protocol definitions live in `inc/protocol_pkg.sv`: K28.5 is the idle/sync symbol, K28.1 marks message start; a message is a `header_t` (marker `0xA5`, payload length, tag, cmd/rsp code) + up to `pMAX_PAYLOAD_DW` 32-bit payload words + CRC-32 (poly `0x04C11DB7`), carried as the packed `cmd_rsp_t`. The system side handles one command/response at a time.

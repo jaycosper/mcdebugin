@@ -46,23 +46,25 @@ module pod_protocol (
 
     // In-bound (IB) message path:
     //   LVDS RX -> stream decoder -> IB FIFO -> message decoder -> (command FIFO) -> system
-    logic       ib_wren;
-    logic [7:0] ib_data;
-    logic [7:0] error_count;
+    logic        ib_wren;
+    logic [ 7:0] ib_data;
+    logic [ 7:0] error_count;
+    logic        ib_fifo_full;
+    logic        ib_fifo_empty;
+    logic [31:0] ib_fifo_rd_data;
+    logic        ib_ack;
 
     stream_decoder u_stream_decoder (
         .i_clk        (i_frame_clk),
         .i_rst_n      (i_rst_n),
+        .i_link_locked(link_locked),
         .i_data       (dataout),
+        .i_fifo_full  (ib_fifo_full),
         .o_wren       (ib_wren),
         .o_wr_data    (ib_data),
         .o_error_count(error_count)
     );
 
-    logic        ib_fifo_full;
-    logic        ib_fifo_empty;
-    logic [31:0] ib_fifo_rd_data;
-    logic        ib_ack;
 
     ib_xclk_fifo u_ib_msg_fifo (
         .wrclk  (i_frame_clk),

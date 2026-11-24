@@ -279,6 +279,53 @@ module tb_msg_decoder;
             test_errors += fifo.size();
         end
 
+        repeat (10) @(negedge clk);
+        test_num = 7;
+        $display("");
+        $display("Test %0d: Truncated message is dropped after the inter-word timeout", test_num);
+        test_msg = '0;
+        test_msg.hdr.marker = protocol_pkg::pHEADER_MARKER_VALID;
+        test_msg.hdr.payload_length = 4;
+        test_msg.hdr.tag = 7;
+        test_msg.hdr.cmd_rsp = 16;
+        push_message(test_msg.hdr, 0);
+        push_message(32'h1111_1111, 0);  // only 2 of the 4 payload words, and no CRC
+        push_message(32'h2222_2222, 0);
+        repeat (400) begin  // well past the decoder's inter-word timeout
+            @(negedge clk);
+            if (cmd_valid) begin
+                $display("%0t: ERROR! Truncated message was accepted", $time);
+                test_errors++;
+                break;
+            end
+        end
+        // the next complete message must decode normally (not be swallowed as the rest of the
+        // truncated one)
+        test_msg = '0;
+        test_msg.hdr.marker = protocol_pkg::pHEADER_MARKER_VALID;
+        test_msg.hdr.payload_length = 1;
+        test_msg.hdr.tag = 8;
+        test_msg.hdr.cmd_rsp = 17;
+        test_msg.payload[0] = 32'hCAFE_F00D;
+        test_msg.crc = ref_crc(test_msg);
+        push_message(test_msg.hdr, 0);
+        push_message(test_msg.payload[0], 0);
+        push_message(test_msg.crc, 0);
+        for (int t = 0; t <= 200 && !cmd_valid; t++) begin
+            @(negedge clk);
+            if (t == 200) begin
+                $display("%0t: ERROR! Message after a truncated one was not decoded", $time);
+                test_errors++;
+            end
+        end
+        if (cmd_valid) begin
+            test_errors += check_output(test_msg);
+            cmd_complete = 1'b1;
+            @(negedge clk);
+            cmd_complete = 1'b0;
+            while (cmd_valid) @(negedge clk);
+        end
+
         // Final report
         $display("");
         $display("%d Test(s) completed at %0t", test_num, $time);

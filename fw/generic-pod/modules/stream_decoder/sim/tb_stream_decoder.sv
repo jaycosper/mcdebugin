@@ -13,6 +13,8 @@ module tb_stream_decoder;
     logic wren;
     logic [7:0] wr_data;
     logic [7:0] error_count;
+    logic link_locked = 1'b1;
+    logic fifo_full = 1'b0;
 
     // ────────────────────────────────────────────────
     // DUT
@@ -20,7 +22,9 @@ module tb_stream_decoder;
     stream_decoder dut (
         .i_clk  (clk),
         .i_rst_n(rst_n),
+        .i_link_locked (link_locked),
         .i_data (data),
+        .i_fifo_full (fifo_full),
         .o_wren (wren),
         .o_wr_data (wr_data),
         .o_error_count (error_count)
@@ -97,6 +101,76 @@ module tb_stream_decoder;
             errors += queue_out.size();
         end
 
+        // Test 3: burst truncated mid-word -> padded to a word boundary
+        repeat (10) @(negedge clk);
+        $display("Test 3: Truncated burst (6 bytes) is padded with zeros to 8 bytes");
+        queue_out.delete();
+        err0 = error_count;
+        push_idle(2);
+        push_start();
+        for (int i = 0; i < 6; i++) push_byte(8'(8'h10 + i));
+        push_idle(4);
+        repeat (40) @(negedge clk);
+        expect_bytes('{8'h10, 8'h11, 8'h12, 8'h13, 8'h14, 8'h15, 8'h00, 8'h00});
+        if (error_count == err0) begin
+            $display("ERROR: truncated burst was not counted in o_error_count");
+            errors++;
+        end
+
+        // Test 4: symbol with an 8b10b error inside a burst is still written (keeps the length)
+        repeat (10) @(negedge clk);
+        $display("Test 4: Errored symbol inside a burst keeps the message length");
+        queue_out.delete();
+        push_start();
+        for (int i = 0; i < 4; i++) begin
+            test_data = '{default:0, valid: 1'b1, is_k: 1'b0, data: 8'(8'h20 + i)};
+            if (i == 2) test_data.code_err = 1'b1;
+            queue_in.push_back(test_data);
+        end
+        push_idle(4);
+        repeat (40) @(negedge clk);
+        expect_bytes('{8'h20, 8'h21, 8'h22, 8'h23});
+
+        // Test 5: nothing is written while unlocked; losing lock mid-burst pads the word
+        repeat (10) @(negedge clk);
+        $display("Test 5: Ignored while unlocked; lock lost mid-burst is padded");
+        queue_out.delete();
+        link_locked = 1'b0;
+        push_start();
+        for (int i = 0; i < 4; i++) push_byte(8'(8'h30 + i));
+        push_idle(2);
+        repeat (20) @(negedge clk);
+        expect_bytes('{});
+        link_locked = 1'b1;
+        push_start();
+        for (int i = 0; i < 3; i++) push_byte(8'(8'h40 + i));
+        while (queue_in.size() != 0) @(negedge clk);
+        link_locked = 1'b0;  // lock drops while the burst is still going
+        for (int i = 0; i < 4; i++) push_byte(8'(8'h50 + i));
+        repeat (20) @(negedge clk);
+        link_locked = 1'b1;
+        push_idle(4);
+        repeat (20) @(negedge clk);
+        expect_bytes('{8'h40, 8'h41, 8'h42, 8'h00});
+
+        // Test 6: a write dropped because the FIFO is full does not shift later words
+        repeat (10) @(negedge clk);
+        $display("Test 6: Write dropped on FIFO full is re-padded to a word boundary");
+        queue_out.delete();
+        push_start();
+        for (int i = 0; i < 8; i++) push_byte(8'(8'h60 + i));
+        push_idle(6);
+        while (!wren) @(negedge clk);
+        repeat (2) @(negedge clk);
+        fifo_full = 1'b1;  // exactly one write lands while full
+        @(negedge clk);
+        fifo_full = 1'b0;
+        repeat (40) @(negedge clk);
+        if (queue_out.size() != 8) begin
+            $display("ERROR: Expected 8 accepted bytes (7 data + 1 pad), found %0d", queue_out.size());
+            errors++;
+        end
+
         // repeat (8) begin
         //     i_in = #1 ~i_in;
         //     @(posedge clk);
@@ -143,11 +217,40 @@ module tb_stream_decoder;
         end
     end
 
+    // models the FIFO: a write presented while full is not accepted
     always_ff @(posedge clk) begin
-        if (wren) begin
+        if (wren && !fifo_full) begin
             queue_out.push_back(wr_data);
         end
     end
+
+    logic [7:0] err0;
+
+    function automatic void push_idle(int n);
+        for (int i = 0; i < n; i++) queue_in.push_back('{default:0, valid: 1'b1, is_k: 1'b1, data: 8'hBC});
+    endfunction
+
+    function automatic void push_start();
+        queue_in.push_back('{default:0, valid: 1'b1, is_k: 1'b1, data: 8'h3C});
+    endfunction
+
+    function automatic void push_byte(logic [7:0] b);
+        queue_in.push_back('{default:0, valid: 1'b1, is_k: 1'b0, data: b});
+    endfunction
+
+    function automatic void expect_bytes(logic [7:0] exp[]);
+        if (queue_out.size() != exp.size()) begin
+            $display("ERROR: Expected %0d output bytes, found %0d", exp.size(), queue_out.size());
+            errors++;
+            return;
+        end
+        foreach (exp[i]) begin
+            if (queue_out[i] !== exp[i]) begin
+                $display("ERROR: Output byte %0d: expected %h, got %h", i, exp[i], queue_out[i]);
+                errors++;
+            end
+        end
+    endfunction
 
     // protocol_pkg::rxtx_data_t test_data_2 [0:7] = '{
     //     '{valid: 1'b1, is_k: 1'b1, data: 8'hBC}, // MESSAGE_START

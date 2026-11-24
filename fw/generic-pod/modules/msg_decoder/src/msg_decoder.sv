@@ -3,7 +3,10 @@
 
 import protocol_pkg::*;
 
-module msg_decoder (
+module msg_decoder #(
+    // sys_clk cycles to wait for the next word of a message before dropping it
+    parameter int pWORD_TIMEOUT = 256
+) (
     input wire i_clk,
     input wire i_rst_n,
 
@@ -108,6 +111,23 @@ module msg_decoder (
         end
     end
 
+    // Inter-word timeout. A message's words arrive back to back (about one per 20 sys_clk at the
+    // line rate), so a long gap mid-message means the rest was lost upstream (truncated burst).
+    // Drop it instead of taking the next message's words as its remainder.
+    localparam int lpWAIT_W = $clog2(pWORD_TIMEOUT + 1);
+    logic [lpWAIT_W-1:0] wait_cntr;
+    logic                word_timeout;
+
+    assign word_timeout = (wait_cntr == lpWAIT_W'(pWORD_TIMEOUT));
+
+    always_ff @(posedge i_clk) begin
+        if (!i_rst_n || cstate == stIDLE || cstate == stCHECKCRC || (o_msg_ack && i_msg_rdy)) begin
+            wait_cntr <= '0;
+        end else if (!word_timeout) begin
+            wait_cntr <= wait_cntr + 1'b1;
+        end
+    end
+
     // Counter logic for logging errors (e.g. CRC mismatch, invalid header, etc.)
     logic reset_error, inc_error;
     logic [7:0] error_cntr;
@@ -200,6 +220,12 @@ module msg_decoder (
                 inc_error = 1'b1;
             end
         endcase
+        // mid-message with no word for too long: drop the partial message
+        if ((cstate == stHEADER || cstate == stPAYLOAD || cstate == stCRC) && word_timeout &&
+            !i_msg_rdy) begin
+            nstate    = stIDLE;
+            inc_error = 1'b1;
+        end
     end
 
     assign o_cmd                 = cmd;

@@ -9,7 +9,9 @@
 // The "host" is a second pod_protocol instance standing in for the main unit: its
 // out-bound path carries commands, its in-bound path carries the pod's responses.
 // The DUT runs the same echo loopback as src/top.sv. The serial link has a programmable bit delay (exercises the
-// lvds_rxtx bit-slip alignment search) and can flip a single bit (exercises CRC).
+// lvds_rxtx bit-slip alignment search) and can flip a single bit (exercises CRC). Link recovery is
+// exercised by truncating a message burst (forcing an idle symbol mid-message) and by changing the
+// line delay at run time (loss of lock and re-alignment).
 //
 // Vendor IP is replaced by the behavioral models in sim/models/.
 
@@ -104,6 +106,12 @@ module tb_pod_protocol;
         .o_link_locked (dut_locked)
     );
 
+    // Count pod loss-of-lock events (lock dropping after reset)
+    int dut_lock_drops = 0;
+    always @(negedge dut_locked) begin
+        if (rst_n) dut_lock_drops++;
+    end
+
     typedef enum logic [1:0] {
         stIDLE,
         stCMD,
@@ -144,6 +152,10 @@ module tb_pod_protocol;
     // ────────────────────────────────────────────────
     int test_errors = 0;
     int test_num = 0;
+    // Recovery phases: commands/responses with no scoreboard entry are counted, not errors
+    bit loose = 1'b0;
+    int stray_cmds = 0;
+    int stray_rsps = 0;
 
     // Independent byte-wise CRC-32: poly 0x04C11DB7, init 0xFFFFFFFF, MSB-first, no final XOR
     function automatic crc_t ref_crc(cmd_rsp_t m);
@@ -193,8 +205,12 @@ module tb_pod_protocol;
         if (rst_n && dut_cmd_valid && !dut_cmd_valid_d) begin
             dut_cmd_count++;
             if (exp_at_dut.size() == 0) begin
-                $display("%0t: ERROR! [pod] unexpected command, tag %0d", $time, dut_cmd.hdr.tag);
-                test_errors++;
+                if (loose) begin
+                    stray_cmds++;
+                end else begin
+                    $display("%0t: ERROR! [pod] unexpected command, tag %0d", $time, dut_cmd.hdr.tag);
+                    test_errors++;
+                end
             end else begin
                 test_errors += compare_msg("pod", exp_at_dut.pop_front(), dut_cmd);
             end
@@ -208,9 +224,13 @@ module tb_pod_protocol;
             if (rst_n && host_rx_valid) begin
                 host_rsp_count++;
                 if (exp_at_host.size() == 0) begin
-                    $display("%0t: ERROR! [host] unexpected response, tag %0d", $time,
-                             host_rx_msg.hdr.tag);
-                    test_errors++;
+                    if (loose) begin
+                        stray_rsps++;
+                    end else begin
+                        $display("%0t: ERROR! [host] unexpected response, tag %0d", $time,
+                                 host_rx_msg.hdr.tag);
+                        test_errors++;
+                    end
                 end else begin
                     test_errors += compare_msg("host", exp_at_host.pop_front(), host_rx_msg);
                 end
@@ -277,6 +297,8 @@ module tb_pod_protocol;
         #1000;  // let the link go idle
     endtask
 
+    localparam int lpDELAYS[3] = '{2, 13, 8};  // run-time line delay changes for Test 11
+
     task automatic reset_and_lock(int delay_bits);
         int t = 0;
         rst_n = 1'b0;
@@ -308,6 +330,36 @@ module tb_pod_protocol;
         flip_h2d = 1'b0;
     endtask
 
+    // Replace the host's outgoing symbol with an idle (K28.5) `after_syms` symbols after the host
+    // starts a message: the pod sees the burst end early (a truncated message), and the rest of the
+    // message arrives outside any burst
+    task automatic truncate_next_msg(int after_syms);
+        @(posedge frame_clk iff (u_host.datain.is_k && u_host.datain.data == pMESSAGE_START.data));
+        repeat (after_syms) @(posedge frame_clk);
+        #1;
+        force u_host.datain = pSYNC_STREAM;
+        @(posedge frame_clk);
+        #1;
+        release u_host.datain;
+    endtask
+
+    // Wait for both ends to report lock (or give up)
+    task automatic wait_locked(string why, int max_ns = 50_000);
+        int t = 0;
+        while (!(host_locked && dut_locked) && t < max_ns) begin
+            @(posedge frame_clk);
+            t += 2 * lpFRAME_HALF_NS;
+        end
+        if (!(host_locked && dut_locked)) begin
+            $display("%0t: ERROR! link did not re-lock (%s): host=%0b pod=%0b", $time, why,
+                     host_locked, dut_locked);
+            test_errors++;
+        end else begin
+            $display("    %s: locked after %0d ns", why, t);
+        end
+        repeat (20) @(posedge frame_clk);
+    endtask
+
     function automatic int dut_msg_errors();
         return int'(u_dut.u_msg_decoder.error_cntr);
     endfunction
@@ -325,6 +377,7 @@ module tb_pod_protocol;
     initial begin
         int err0;
         int start_cmds;
+        int drops0;
         cmd_rsp_t m;
 
         $dumpfile("tb_pod_protocol.vcd");
@@ -374,6 +427,7 @@ module tb_pod_protocol;
         $display("Test %0d: bit error on the line -> CRC reject, link recovers", test_num);
         err0 = dut_msg_errors();
         start_cmds = dut_cmd_count;
+        drops0 = dut_lock_drops;
         m = make_cmd(8, 8'h60, 8'h04);
         fork
             host_send(m, 0);  // not expected to arrive
@@ -382,6 +436,7 @@ module tb_pod_protocol;
         #20_000;
         check(dut_cmd_count == start_cmds, "corrupted command was accepted by the pod");
         check(dut_msg_errors() > err0, "pod msg_decoder did not count an error for the corrupted command");
+        check(dut_lock_drops == drops0, "a single bit error dropped link lock");
         host_send(make_cmd(3, 8'h61, 8'h05));
         wait_idle();
 
@@ -410,6 +465,59 @@ module tb_pod_protocol;
         check(dut_cmd_count == start_cmds, "command with oversize length was accepted by the pod");
         host_send(make_cmd(2, 8'h81, 8'h09));
         wait_idle();
+
+        test_num = 9;
+        $display("");
+        $display("Test %0d: truncated message burst -> dropped, FIFO words re-aligned", test_num);
+        // truncation points 5..8 symbols in leave the in-bound FIFO at each byte position
+        for (int k = 0; k < 4; k++) begin
+            err0 = dut_msg_errors();
+            start_cmds = dut_cmd_count;
+            m = make_cmd(8, 8'(8'h90 + k), 8'h0A);
+            fork
+                host_send(m, 0);  // not expected to arrive
+                truncate_next_msg(5 + k);
+            join
+            #10_000;  // idle: lets the pod's msg_decoder time out of the truncated message
+            check(dut_cmd_count == start_cmds, "truncated command was accepted by the pod");
+            check(dut_msg_errors() > err0, "pod msg_decoder did not count an error for the truncated command");
+            host_send(make_cmd(3, 8'(8'h98 + k), 8'h0B));
+            host_send(make_cmd(0, 8'(8'h9C + k), 8'h0C));
+            wait_idle();
+        end
+
+        test_num = 10;
+        $display("");
+        $display("Test %0d: truncated burst followed by back-to-back traffic recovers", test_num);
+        // no idle gap after the truncated message, so following commands may be lost while the
+        // pod resyncs (CRC / header-marker search); the link must still come back
+        loose = 1'b1;
+        start_cmds = dut_cmd_count;
+        fork
+            host_send(make_cmd(pMAX_PAYLOAD_DW, 8'hA0, 8'h0D), 0);
+            truncate_next_msg(6);
+        join
+        for (int i = 0; i < 8; i++) host_send(make_cmd($urandom_range(0, 4), 8'(8'hA1 + i), 8'h0E), 0);
+        #60_000;
+        $display("    %0d of 8 back-to-back commands survived the resync", dut_cmd_count - start_cmds);
+        loose = 1'b0;
+        host_send(make_cmd(5, 8'hAA, 8'h0F));
+        host_send(make_cmd(0, 8'hAB, 8'h10));
+        wait_idle();
+
+        test_num = 11;
+        $display("");
+        $display("Test %0d: line phase change -> loss of lock, re-alignment, link recovers", test_num);
+        foreach (lpDELAYS[i]) begin
+            drops0 = dut_lock_drops;
+            link_delay_bits = lpDELAYS[i];
+            for (int t = 0; t < 20_000 && dut_lock_drops == drops0; t += 40) @(posedge frame_clk);
+            check(dut_lock_drops > drops0, $sformatf("pod did not drop lock after line delay -> %0d", lpDELAYS[i]));
+            wait_locked($sformatf("line delay -> %2d bits", lpDELAYS[i]));
+            host_send(make_cmd(4, 8'(8'hB0 + i), 8'h11));
+            host_send(make_cmd(0, 8'(8'hB8 + i), 8'h12));
+            wait_idle();
+        end
 
         // Final report
         $display("");
