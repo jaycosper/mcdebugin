@@ -68,7 +68,7 @@ function(add_quartus_custom_flow)
 
         add_custom_command(
             OUTPUT ${POF_FILE}
-            COMMAND ${QUARTUS_SH_EXECUTABLE} quartus_pfg
+            COMMAND ${QUARTUS_PFG_EXECUTABLE}
                     -c ${PFG_FILE} ${SOF_FILE} ${POF_FILE}
             DEPENDS ${SOF_FILE} ${PFG_FILE}
             COMMENT "Converting .sof → .pof using ${ARG_PFG_CONFIG}"
