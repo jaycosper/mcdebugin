@@ -62,7 +62,10 @@ foreach(SRC ${GLOBAL_SOURCES})
 endforeach()
 list(SORT GLOBAL_SOURCES)
 string(REPLACE ";" "\n" file_content "${GLOBAL_SOURCES}")
-file(WRITE "${CMAKE_BINARY_DIR}/${PROJECT_NAME}-src-generated.f" "${file_content}\n")
+# write via a temp file so the list keeps its timestamp unless it changes (Quartus flow depends on it)
+file(WRITE "${CMAKE_BINARY_DIR}/${PROJECT_NAME}-src-generated.f.tmp" "${file_content}\n")
+configure_file("${CMAKE_BINARY_DIR}/${PROJECT_NAME}-src-generated.f.tmp"
+    "${CMAKE_BINARY_DIR}/${PROJECT_NAME}-src-generated.f" COPYONLY)
 message(STATUS "Generated file list: ${CMAKE_BINARY_DIR}/${PROJECT_NAME}-src-generated.f")
 
 # Generate .f for IP files
@@ -71,5 +74,8 @@ foreach(SRC ${GLOBAL_IP})
 endforeach()
 list(SORT GLOBAL_IP)
 string(REPLACE ";" "\n" file_content "${GLOBAL_IP}")
-file(WRITE "${CMAKE_BINARY_DIR}/${PROJECT_NAME}-ip-generated.f" "${file_content}\n")
+# write via a temp file so the list keeps its timestamp unless it changes (Quartus flow depends on it)
+file(WRITE "${CMAKE_BINARY_DIR}/${PROJECT_NAME}-ip-generated.f.tmp" "${file_content}\n")
+configure_file("${CMAKE_BINARY_DIR}/${PROJECT_NAME}-ip-generated.f.tmp"
+    "${CMAKE_BINARY_DIR}/${PROJECT_NAME}-ip-generated.f" COPYONLY)
 message(STATUS "Generated file list: ${CMAKE_BINARY_DIR}/${PROJECT_NAME}-ip-generated.f")

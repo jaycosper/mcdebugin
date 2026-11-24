@@ -52,7 +52,8 @@ if(Quartus_FOUND)
     add_quartus_custom_flow(
         PROJECT      ${MODULE_NAME}
         TCL_SCRIPT   ${PROJECT_TOP_DIR}/prj/top.tcl
-        SOURCES      ${FPGA_SOURCES}
+        SOURCES      ${GLOBAL_SOURCES}
+        DEPENDS      ${PROJECT_DIR}/${MODULE_NAME}.sdc ${GLOBAL_IP}
         #PFG_CONFIG   flash_config.pfg          # ← add this line if you want POF
     )
 else()
