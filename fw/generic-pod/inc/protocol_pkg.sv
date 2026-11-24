@@ -60,5 +60,21 @@ package protocol_pkg;
     parameter int pMAX_PAYLOAD_DW = 32; // test case 32 DW = 128B
 
     parameter crc_t pCRC_POLY = 'h04C11DB7;
+    parameter crc_t pCRC_INIT = 'hFFFFFFFF;
+
+    // CRC-32 over the header word and each payload word, in transmit order.
+    // Non-reflected, MSB-first, init 0xFFFFFFFF, no final XOR (same as CRC-32/MPEG-2).
+    // Feeding a word is equivalent to feeding its 4 bytes MSB-byte first.
+    function automatic crc_t crc32_update(crc_t crc, msg_data_t data);
+        crc_t c = crc;
+        for (int i = pMSG_DATA_WIDTH - 1; i >= 0; i--) begin
+            if (c[pMSG_CRC_WIDTH-1] ^ data[i]) begin
+                c = (c << 1) ^ pCRC_POLY;
+            end else begin
+                c = c << 1;
+            end
+        end
+        return c;
+    endfunction
 
 endpackage

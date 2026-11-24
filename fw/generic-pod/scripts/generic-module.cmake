@@ -5,7 +5,7 @@ function(create_module_targets)
     # Define the arguments
     set(options)
     set(oneValueArgs MODULE_NAME MODULE_DIR TESTBENCH)
-    set(multiValueArgs SOURCES)
+    set(multiValueArgs SOURCES SIM_SOURCES)
 
     cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
@@ -29,6 +29,12 @@ function(create_module_targets)
     else()
         set(fSOURCES "")
         message(STATUS "Creating targets for module '${fMODULE_NAME}' with no sources")
+    endif()
+
+    # Optional sim-only sources (submodules, behavioral IP models); compiled into
+    # the testbench but not linted, formatted, or added to GLOBAL_SOURCES
+    if(ARG_SIM_SOURCES)
+        message(STATUS "Module '${fMODULE_NAME}' sim-only sources: ${ARG_SIM_SOURCES}")
     endif()
 
     # Handle optional testcases
@@ -98,7 +104,7 @@ function(create_module_targets)
         # Add a target to run all testcases
         add_custom_target(
             sim-${fMODULE_NAME}
-            COMMAND ${VERILOG_SIMULATOR} ${fSOURCES} ${fMODULE_SIM_TESTBENCH} ${MODULE_SIM_OPTIONS}
+            COMMAND ${VERILOG_SIMULATOR} ${fSOURCES} ${ARG_SIM_SOURCES} ${fMODULE_SIM_TESTBENCH} ${MODULE_SIM_OPTIONS}
             COMMAND ${SIM_ARTIFACTS_PATH}/${SIM_EXE_NAME}
             COMMENT "Running all simulation testcases for ${fMODULE_NAME}"
         )

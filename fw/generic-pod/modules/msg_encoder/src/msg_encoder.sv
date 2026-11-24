@@ -26,6 +26,7 @@ module msg_encoder (
     logic [7:0] data_length; // maximum payload + header + CRC is 256 bytes, so 8 bits is sufficient to count data words
     logic latch_payload_length;
     logic rsp_complete;
+    crc_t crc_calc;  // running CRC over header + payload words
 
     // State transition logic
     always_ff @(posedge i_clk) begin
@@ -41,6 +42,9 @@ module msg_encoder (
         end else begin
             if (latch_payload_length) begin
                 data_length <= i_rsp.hdr.payload_length + $bits(data_length)'(1); // latch payload length from header, add 1 for header
+                crc_calc <= pCRC_INIT;
+            end else if (cstate == stSEND && o_msg_wren) begin
+                crc_calc <= crc32_update(crc_calc, o_msg_data);
             end
         end
     end
@@ -85,7 +89,9 @@ module msg_encoder (
         case (cstate)
             stIDLE: begin
                 nstate = stIDLE;
-                if (i_rsp_ready && !i_msg_stall) begin
+                // accept the request even while the FIFO is full; stHEADER waits for !i_msg_stall
+                // (gating here silently dropped single-cycle i_rsp_ready pulses)
+                if (i_rsp_ready) begin
                     nstate = stHEADER;
                 end
             end
@@ -115,7 +121,7 @@ module msg_encoder (
             stCRC: begin
                 nstate = stCRC;
                 o_msg_wren = i_msg_stall ? 1'b0 : 1'b1;
-                o_msg_data = pMSG_DATA_WIDTH'('hCAFED00D);
+                o_msg_data = crc_calc;
                 if (!i_msg_stall) begin
                     nstate = stIDLE;
                     rsp_complete = 1'b1;

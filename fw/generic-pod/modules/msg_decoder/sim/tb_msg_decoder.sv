@@ -56,6 +56,22 @@ module tb_msg_decoder;
 
     protocol_pkg::cmd_rsp_t test_msg;
 
+
+    // Reference CRC-32 (byte-wise, independent of protocol_pkg::crc32_update):
+    // poly 0x04C11DB7, init 0xFFFFFFFF, MSB-first, no final XOR, over header + payload words
+    function automatic protocol_pkg::crc_t ref_crc(protocol_pkg::cmd_rsp_t m);
+        logic [31:0] c = 32'hFFFF_FFFF;
+        logic [31:0] w;
+        for (int i = -1; i < int'(m.hdr.payload_length); i++) begin
+            w = (i < 0) ? 32'(m.hdr) : m.payload[i];
+            for (int b = 3; b >= 0; b--) begin
+                c ^= {w[b*8 +: 8], 24'h0};
+                repeat (8) c = c[31] ? ((c << 1) ^ 32'h04C1_1DB7) : (c << 1);
+            end
+        end
+        return c;
+    endfunction
+
     function automatic int check_output(protocol_pkg::cmd_rsp_t expected_msg);
         int errors = 0;
         if (cmd.hdr == expected_msg.hdr) begin
@@ -94,9 +110,9 @@ module tb_msg_decoder;
         test_msg.hdr.payload_length = 0;
         test_msg.hdr.tag = 1;
         test_msg.hdr.cmd_rsp = 10;
-        test_msg.crc = 'hDEADBEEF; // dummy CRC for now
 
         push_message(test_msg.hdr, 0); // header with no stall
+        test_msg.crc = ref_crc(test_msg);
         push_message(test_msg.crc, 0); // CRC with no stall
         // clock DUT and check output
         while (!cmd_valid) @(negedge clk); // wait for DUT to finish processing
@@ -120,13 +136,13 @@ module tb_msg_decoder;
         test_msg.hdr.payload_length = 4;
         test_msg.hdr.tag = 2;
         test_msg.hdr.cmd_rsp = 11;
-        test_msg.crc = 'hDEADBEEF; // dummy CRC for now
 
         push_message(test_msg.hdr, 0); // header with no stall
         for (int i=0; i<test_msg.hdr.payload_length; i++) begin
             test_msg.payload[i] = i+1; // incrementing payload data
             push_message(test_msg.payload[i], 0); // payload data with no stall
         end
+        test_msg.crc = ref_crc(test_msg);
         push_message(test_msg.crc, 0); // CRC with no stall
 
         // clock DUT and check output
@@ -151,13 +167,13 @@ module tb_msg_decoder;
         test_msg.hdr.payload_length = $size(test_msg.hdr.payload_length)'(protocol_pkg::pMAX_PAYLOAD_DW); // max payload length
         test_msg.hdr.tag = 3;
         test_msg.hdr.cmd_rsp = 12;
-        test_msg.crc = 'hDEADBEEF; // dummy CRC for now
 
         push_message(test_msg.hdr, 0); // header with no stall
         for (int i=0; i<test_msg.hdr.payload_length; i++) begin
             test_msg.payload[i] = {16'(i), 16'(protocol_pkg::pMAX_PAYLOAD_DW-i-1)}; // decrementing payload data
             push_message(test_msg.payload[i], 0); // payload data with no stall
         end
+        test_msg.crc = ref_crc(test_msg);
         push_message(test_msg.crc, 0); // CRC with no stall
 
         // clock DUT and check output
@@ -182,13 +198,13 @@ module tb_msg_decoder;
         test_msg.hdr.payload_length = 8;
         test_msg.hdr.tag = 4;
         test_msg.hdr.cmd_rsp = 13;
-        test_msg.crc = 'hDEADBEEF; // dummy CRC for now
 
         push_message(test_msg.hdr, 2);
         for (int i=0; i<test_msg.hdr.payload_length; i++) begin
             test_msg.payload[i] = {4{ 8'($urandom_range(0, 255) )}}; // random payload data
             push_message(test_msg.payload[i], 2);
         end
+        test_msg.crc = ref_crc(test_msg);
         push_message(test_msg.crc, 2);
 
         // clock DUT and check output
@@ -213,13 +229,13 @@ module tb_msg_decoder;
         test_msg.hdr.payload_length = 8;
         test_msg.hdr.tag = 5;
         test_msg.hdr.cmd_rsp = 14;
-        test_msg.crc = 'hDEADBEEF; // dummy CRC for now
 
         push_message(test_msg.hdr, $urandom_range(0, 5));
         for (int i=0; i<test_msg.hdr.payload_length; i++) begin
             test_msg.payload[i] = $urandom_range(0, 255); // random payload data
             push_message(test_msg.payload[i], $urandom_range(0, 5));
         end
+        test_msg.crc = ref_crc(test_msg);
         push_message(test_msg.crc, $urandom_range(0, 5));
 
         // clock DUT and check output
@@ -234,6 +250,34 @@ module tb_msg_decoder;
         @(negedge clk); // wait for DUT to finish processing
         cmd_complete = 1'b0;
         while (cmd_valid) @(negedge clk); // wait for DUT to finish processing
+
+        repeat (10) @(negedge clk);
+        test_num = 6;
+        $display("");
+        $display("Test %0d: Message with bad CRC is dropped", test_num);
+        test_msg.hdr.marker = protocol_pkg::pHEADER_MARKER_VALID;
+        test_msg.hdr.payload_length = 2;
+        test_msg.hdr.tag = 6;
+        test_msg.hdr.cmd_rsp = 15;
+        push_message(test_msg.hdr, 0);
+        for (int i=0; i<test_msg.hdr.payload_length; i++) begin
+            test_msg.payload[i] = 32'(i) ^ 32'h5A5A_0000;
+            push_message(test_msg.payload[i], 0);
+        end
+        test_msg.crc = ref_crc(test_msg) ^ 32'h1;  // corrupt one bit
+        push_message(test_msg.crc, 0);
+        repeat (50) begin
+            @(negedge clk);
+            if (cmd_valid) begin
+                $display("%0t: ERROR! Command with bad CRC was accepted", $time);
+                test_errors++;
+                break;
+            end
+        end
+        if (fifo.size() != 0) begin
+            $display("%0t: ERROR! Bad-CRC message not fully consumed (%0d items left)", $time, fifo.size());
+            test_errors += fifo.size();
+        end
 
         // Final report
         $display("");

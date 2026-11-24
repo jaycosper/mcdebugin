@@ -26,6 +26,7 @@ module msg_decoder (
     cmd_rsp_t cmd;
     logic latch_hdr, latch_payload, latch_crc;
     logic set_cmd_in_progress, clear_cmd_in_progress, cmd_in_progress;
+    crc_t crc_calc;  // running CRC over header + payload words
 
     // State transition logic
     always_ff @(posedge i_clk) begin
@@ -41,12 +42,15 @@ module msg_decoder (
             cmd.hdr <= '0;
             cmd.crc <= '0;
             cmd_in_progress <= 1'b0;
+            crc_calc <= pCRC_INIT;
         end else begin
             if (latch_hdr) begin
                 cmd.hdr <= i_msg; // latch header
+                crc_calc <= crc32_update(pCRC_INIT, i_msg);
             end
             if (latch_payload) begin
                 cmd.payload[payload_cntr[4:0]] <= i_msg; // latch payload data
+                crc_calc <= crc32_update(crc_calc, i_msg);
             end
             if (latch_crc) begin
                 cmd.crc <= i_msg; // latch CRC
@@ -147,9 +151,9 @@ module msg_decoder (
                 end
             end
             stCHECKCRC: begin
-                // Calc CRC and compare with expected value (stubbed for now)
+                // Compare received CRC with CRC calculated over header + payload
                 nstate = stIDLE; // go back to idle after CRC check
-                if (cmd.crc != 'hDEADBEEF) begin // dummy CRC check
+                if (cmd.crc != crc_calc) begin
                     inc_error = 1'b1; // increment error counter on CRC mismatch
                 end else begin
                     set_cmd_in_progress = 1'b1;

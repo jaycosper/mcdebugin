@@ -26,6 +26,8 @@ module pod_protocol (
 logic link_locked;
 rxtx_data_t datain, dataout;
 
+assign o_link_locked = link_locked;  // i_frame_clk domain
+
 // physical interface
 lvds_rxtx u_lvds_rxtx (
     .i_clk          (i_clk),
