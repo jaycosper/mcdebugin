@@ -73,7 +73,7 @@ The command set must stay CPU-generic (addresses, data, pins, modes) so that new
 | Part | Prototype | Production |
 |------|-----------|------------|
 | Handheld MCU | STM32F429 (Nucleo-F429ZI) | TBD (design to STM32-class constraints: no LVDS, no SERDES; USART up to ~11 Mbit/s, SPI up to ~45 Mbit/s) |
-| Pod FPGA | Intel MAX 10 10M08 (EK-10M08E144 kit) | TBD; must also fit a Z80 core for emulation mode |
+| Pod FPGA | Intel MAX 10 10M08 (EK-10M08E144 kit) | Target: 10M08 in the 8 x 8 mm M153 package (largest MAX 10 in that package); internal config flash, no external flash. See §9 item 14 |
 
 # 3. Operating Modes (Pod)
 
@@ -86,10 +86,11 @@ The handheld starts every target bus activity. Each command runs one bus cycle o
   - **Watchdog kick:** off, or a periodic write of a value to an address (I/O or memory), with a configurable period.
   - **DRAM refresh:** off (default), or continuous Z80 refresh cycles while idle.
 - **Target inputs:** the pod honors `/WAIT` during cycles. It reports `/RESET`, `/INT`, `/NMI` and `/BUSREQ` as pin states.
+- **No target clock:** test mode keeps working on the pod's internal clock (§5.1), so ROM/RAM can still be read on a board whose clock circuit is dead.
 
 ## 3.2 Emulation (Run) mode
 
-The pod runs on its own and behaves exactly like the target processor: it resets and runs the board's own code at the target clock (for example, a Z80 core in the FPGA).
+The pod runs on its own and behaves exactly like the target processor: it resets and runs the board's own code at the target clock (for example, a Z80 core in the FPGA). Emulation follows the target clock strictly: if the target clock stops, emulation stops, as a real CPU would, and the pod reports the clock loss.
 
 While emulation runs, the handheld polls and displays:
 - status and mode
@@ -149,6 +150,18 @@ Handheld controls:
 | Power | Auto-select: powered from the handheld over the cable, senses target +5 V | Reports target voltage; must not back-power an unpowered target |
 | Probe input | Digital probe level from the handheld, sampled once per bus cycle for signature analysis | Fixed cable delay (~15–20 ns) compensated by the sample point; up to ~3.3 MHz sample rate (3-T-state cycles at 10 MHz) |
 
+## 5.1 Target clock and bus timing
+
+Design note: `fw/generic-pod/docs/clocking.md`.
+
+| Specification | Value | Notes |
+|---------------|-------|-------|
+| Clock monitoring | Detect the target clock, measure frequency and variation, detect loss and glitches; report all of them | Feeds the "Clock" function (§8) and the target-clock LED |
+| Clock source | **Auto** (default), **Target**, or **Internal**; selected from the handheld | Auto: use the target clock; fall back to internal when no target edge arrives within a time-out, and tell the handheld |
+| Internal clock | Programmable frequency, range TBD (e.g. 0.5–10 MHz) | Used by test mode only; emulation always follows the target clock |
+| Bus timing | Meets Z80 AC timing (outputs, input setup/hold) referenced to the target clock edges, at all supported clock rates | Pod output delay from a target clock edge is expected to be ~45–60 ns, inside the Z80H datasheet maxima (to be verified, §9 item 13) |
+| Operation without target clock | Test mode fully functional on the internal clock | - |
+
 # 6. Handheld ↔ Pod Link
 
 ## 6.1 Link requirements
@@ -159,7 +172,10 @@ Handheld controls:
 | Protocol model | Strict request/response, **poll-only**: the pod never sends unsolicited messages. One command outstanding at a time. |
 | Cable length | ~1 m |
 | Cable conductors | Low pin count: link pairs + probe level pair (handheld→pod) + power/GND (target ≤ 10 conductors) |
-| Handheld constraint | Must be drivable by an STM32-class MCU peripheral (USART or SPI) through external line drivers |
+| Physical layer | **UART over LVDS, 10 Mbit/s**, 8N1, full duplex: 2 pairs (handheld TX → pod RX, pod TX → handheld RX) |
+| Handheld side | STM32 USART (APB2 USART1/6, OVER8=1) + DMA, through external LVDS driver/receiver ICs (the STM32 has no LVDS I/O). 10 Mbit/s exact needs PCLK2 = 90 MHz (SYSCLK 180 MHz); at 168 MHz the nearest rates are 10.5 or 9.33 Mbit/s |
+| Pod side | FPGA native LVDS I/O, no transceivers; UART receiver oversamples on sys_clk |
+| Framing | Message boundaries by idle gap (USART idle-line detect on the handheld) plus header marker/length |
 | Integrity | Every message CRC-protected; link must recover from a lost or corrupted message without a power cycle |
 | Message format | Header (marker, payload length, tag, cmd/rsp code) + up to 128 B payload + CRC-32/MPEG-2 (matches the STM32 hardware CRC unit) |
 
@@ -175,17 +191,29 @@ These set the link rate. Block operations run on the pod, so only commands and r
 | Status poll during emulation | ≥ 10 Hz (20 Hz preferred) | ~16 B each way per poll |
 | Live pin display | ≥ 10 Hz refresh | ~16 B each way per poll |
 | RAM test | Bounded by target bus speed | 1 command, 1 result (plus failure list) |
+| Scripted single commands (custom routines issuing one read/write/pin-state per command) | As fast as practical: ~20,000 round trips/s | ~24 B per round trip; round-trip time sets the rate, not throughput |
 
 ## 6.3 Derived link rate
 
-- The ROM dump is the most demanding item. At ~10 line bits per byte (UART framing), 70 KB is ~0.7 Mbit. With per-message turnaround on the handheld and SD write time inside the same 2 s budget, the link needs **≥ 1 Mbit/s line rate (minimum)**.
-- Every other item fits within that rate by a wide margin.
+- **Throughput minimum:** the ROM dump is the most demanding throughput item. At ~10 line bits per byte (UART framing), 70 KB is ~0.7 Mbit. With per-message turnaround and SD write time inside the 2 s budget, the link needs ≥ 1 Mbit/s.
+- **Round-trip latency:** scripts that issue many small commands are limited by round-trip time, so a faster link helps directly:
 
-**Candidate physical layers** (decision open, see §9):
+| Link rate | Small round trip (~24 B) | Block round trip (12 B cmd + 136 B rsp) | 64 K single reads by script |
+|-----------|--------------------------|------------------------------------------|-----------------------------|
+| 1 Mbit/s | ~0.26 ms | ~1.5 ms | ~17 s |
+| 3 Mbit/s | ~0.10 ms | ~0.5 ms | ~7 s |
+| **10 Mbit/s** | **~0.04 ms** | **~0.17 ms** | **~3 s** |
+
+(UART 10 bits/byte plus ~20 µs handheld/pod turnaround.)
+
+- **Decision:** 10 Mbit/s, the fastest UART rate an STM32F429 supports.
+- **Per-cycle pin capture is not a link requirement:** 40 pins on every bus cycle is ~80+ Mbit/s. If needed, the pod captures into its block RAM and the handheld reads the buffer afterward.
+
+**Physical layers considered:**
 
 | Option | Pairs | Max rate (STM32F429) | Notes |
 |--------|-------|----------------------|-------|
-| UART over LVDS/RS-485 transceivers | 2 (TX, RX) | ~10 Mbit/s | Full duplex, simple; idle gaps give message framing |
+| **UART over LVDS (selected)** | 2 (TX, RX) | ~10–11.25 Mbit/s | Full duplex, simple; idle gaps give message framing |
 | SPI over LVDS transceivers | 4 (SCK, MOSI, MISO, CS) | ~20–45 Mbit/s | Master-initiated only (fits poll-only); more pairs; pod must have the response ready |
 | Current pod firmware: 250 Mbit/s soft-LVDS, 8b10b | 2+ | n/a | **Not drivable by an STM32**; would need an FPGA/bridge in the handheld |
 
@@ -218,7 +246,8 @@ Common to all target CPUs. The pod answers every command with exactly one respon
 
 - **Clock**
     - Detect and report the target clock frequency and variation
-    - Report "no clock detected"
+    - Report "no clock detected"; offer to continue on the pod's internal clock
+    - Report clock glitches (pulses shorter than the minimum Z80 clock high/low time)
 - **Read/Write** at any address, memory or I/O space:
     - RAM, ROM, switches, I/O ports, sound ports, etc.
 - **RAM (read/write)**
@@ -274,7 +303,7 @@ Reference: https://arcarc.xmission.com/Web%20Archives/ionpool.net%20(Dec-31-2020
 
 | # | Item | Notes |
 |---|------|-------|
-| 1 | **Link physical layer and rate** | Minimum 1 Mbit/s (§6.3). Pick UART vs SPI over LVDS, and the rate. Then rework the pod's `lvds_rxtx`/`stream_*` layer; the message layer stays. |
+| 1 | Link implementation | **Decided:** UART over LVDS at 10 Mbit/s (§6). Remaining: pick handheld LVDS driver/receiver parts; rework the pod's `lvds_rxtx`/`stream_*` layer into a UART PHY (message layer stays); choose a pod sys_clk that oversamples 10 Mbit/s cleanly. |
 | 2 | Breakpoints in emulation mode | TBD. Users mostly lack target source code and are looking for bad ICs and broken/shorted traces, so the use case is unclear. Revisit if a concrete use appears. |
 | 3 | Signature analysis details | Probe front-end design (thresholds, input protection, floating detection); pod sample point vs cable delay; manual-compatible stimulus setups (later); pulse injection (TBD) |
 | 4 | Z80 core for emulation mode | Fit in the pod FPGA with the test-mode logic (10M08 = 8K LEs; T80-class core ≈ 2–3K LEs) |
@@ -285,3 +314,6 @@ Reference: https://arcarc.xmission.com/Web%20Archives/ionpool.net%20(Dec-31-2020
 | 9 | Scripting language for custom routines | - |
 | 10 | Battery | Optional; decide for v1 or later |
 | 11 | Level translation | +5 V drive on all pins at 10 MHz bus timing; candidate parts |
+| 12 | Drive the target CLK line when the target clock is absent | Would feed other board logic that needs the clock (e.g. `/WAIT` generators). Risk of fighting an oscillator stuck at a level: needs a series resistor and is off by default. In or out of v1? |
+| 13 | Bus timing margins | Verify the pod's clock-to-output and input-sampling budget against the Zilog Z80 datasheet AC tables. Add an optional programmable output delay if a board depends on real-Z80 minimum delays |
+| 14 | Pod FPGA and Z80 core | Target 10M08-M153 (8 x 8 mm, 0.5 mm pitch: check PCB escape routing, microvias). Measured on 10M08: A-Z80 1,837 LEs (GPL-2.0, combinational loops, clocked by the target clock) vs T80 2,237 LEs (BSD-style, synchronous, clock enable, Fmax 64.6 MHz). Clocking scheme favours T80 (maintained MiSTer version with dual-edge enables) |
