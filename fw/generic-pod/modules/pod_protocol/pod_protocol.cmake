@@ -8,17 +8,11 @@ set(SOURCES
     ${INCLUDE_DIR}/protocol_pkg.sv
     ${CMAKE_CURRENT_LIST_DIR}/src/${MODULE_NAME}.sv
 )
-# # sim/lint-only sources: submodules + behavioral models of the vendor IP (Verilator can't run the Quartus IP)
+# # sim/lint-only sources: submodules
 set(MODULE_SIM_SOURCES
-    ${MODULES_DIR}/lvds_rxtx/src/lvds_rxtx.sv
-    ${MODULES_DIR}/v8b10b/src/encoder_8b10b.v
-    ${MODULES_DIR}/v8b10b/src/decoder_8b10b.v
-    ${MODULES_DIR}/stream_decoder/src/stream_decoder.sv
-    ${MODULES_DIR}/stream_encoder/src/stream_encoder.sv
+    ${MODULES_DIR}/uart_phy/src/uart_phy.sv
     ${MODULES_DIR}/msg_decoder/src/msg_decoder.sv
     ${MODULES_DIR}/msg_encoder/src/msg_encoder.sv
-    ${PROJECT_TOP_DIR}/sim/models/sim_softlvds.sv
-    ${PROJECT_TOP_DIR}/sim/models/sim_dcfifo_mixed.sv
 )
 # # module-specific lint options
 set(MODULE_SVLINT_OPTIONS )

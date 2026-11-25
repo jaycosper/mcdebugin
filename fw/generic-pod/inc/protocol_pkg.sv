@@ -1,34 +1,13 @@
 `default_nettype none
 `timescale 1ns / 1ps
 
+// Handheld <-> pod message layer.
+//
+// A message is a header word, payload_length payload words, then a CRC word. Words are 32 bits
+// and go on the wire least-significant byte first (the STM32's native byte order, so the handheld
+// can DMA a uint32_t array). Message boundaries are recovered from the header length; a line idle
+// gap (uart_phy o_rx_idle) aborts a partial message and re-aligns the byte stream.
 package protocol_pkg;
-
-    parameter int pRXTX_DATA_WIDTH    = 8;
-    parameter int pENCODED_DATA_WIDTH = pRXTX_DATA_WIDTH + 2;
-
-    typedef struct packed {
-        logic                        valid;
-        logic [pRXTX_DATA_WIDTH-1:0] data;
-        logic                        is_k;
-        logic                        disp;
-        // debug from decoder
-        logic                        code_err;
-        logic                        disp_err;
-    } rxtx_data_t;
-
-    typedef struct packed {
-        logic                           valid;
-        logic [pENCODED_DATA_WIDTH-1:0] data;
-        logic                           disp;
-        // debug from encoder
-        logic                           kin_err;
-    } symbol_t;
-
-    parameter rxtx_data_t pK28_1 = '{default: 0, data: 'h3C, is_k: 1'b1};
-    parameter rxtx_data_t pK28_5 = '{default: 0, data: 'hBC, is_k: 1'b1};
-
-    parameter rxtx_data_t pSYNC_STREAM = pK28_5;
-    parameter rxtx_data_t pMESSAGE_START = pK28_1;
 
     parameter int pMSG_DATA_WIDTH = 32;
     typedef logic [pMSG_DATA_WIDTH-1:0] msg_data_t;
@@ -40,7 +19,7 @@ package protocol_pkg;
 
     typedef struct packed {
         logic [pMARKER_WIDTH-1:0]         marker;
-        logic [pPAYLOAD_LENGTH_WIDTH-1:0] payload_length;
+        logic [pPAYLOAD_LENGTH_WIDTH-1:0] payload_length;  // in 32-bit words
         logic [pTAG_WIDTH-1:0]            tag;
         logic [pCMD_RSP_WIDTH-1:0]        cmd_rsp;
     } header_t;
@@ -51,32 +30,42 @@ package protocol_pkg;
     parameter int pMSG_CRC_WIDTH = 32;
     typedef logic [pMSG_CRC_WIDTH-1:0] crc_t;
 
+    // Payload buffer size (words). Buffers are block RAM, so this can grow (up to 255 words with
+    // an 8-bit payload_length) without costing logic.
+    parameter int pMAX_PAYLOAD_DW = 32;  // 128 B
+    parameter int pPAYLOAD_ADDR_WIDTH = $clog2(pMAX_PAYLOAD_DW);
+
+    // Whole message as one packed value: testbench convenience only (the RTL streams words
+    // through block RAM)
     typedef struct packed {
         header_t                         hdr;
-        // this needs to be packed array
         msg_data_t [pMAX_PAYLOAD_DW-1:0] payload;
         crc_t                            crc;
     } cmd_rsp_t;
 
-    // 64KB max message size minus header and CRC overhead:
-    // parameter int pMAX_PAYLOAD_BYTES =
-    //     2**pPAYLOAD_LENGTH_WIDTH - $size(header_t)/8 - $size(crc_t)/8;
-    parameter int pMAX_PAYLOAD_DW = 32;  // test case 32 DW = 128B
-
     parameter crc_t pCRC_POLY = 'h04C11DB7;
     parameter crc_t pCRC_INIT = 'hFFFFFFFF;
 
-    // CRC-32 over the header word and each payload word, in transmit order.
-    // Non-reflected, MSB-first, init 0xFFFFFFFF, no final XOR (same as CRC-32/MPEG-2).
-    // Feeding a word is equivalent to feeding its 4 bytes MSB-byte first.
-    function automatic crc_t crc32_update(crc_t crc, msg_data_t data);
+    // CRC-32 over the header word and each payload word, in message order.
+    // Non-reflected, MSB-first, init 0xFFFFFFFF, no final XOR (CRC-32/MPEG-2): the same as
+    // writing each word to the STM32 F4 CRC unit. A word is fed as its 4 bytes MSB-byte first
+    // (independent of the LSB-first wire order).
+    function automatic crc_t crc32_update_byte(crc_t crc, logic [7:0] data);
         crc_t c = crc;
-        for (int i = pMSG_DATA_WIDTH - 1; i >= 0; i--) begin
+        for (int i = 7; i >= 0; i--) begin
             if (c[pMSG_CRC_WIDTH-1] ^ data[i]) begin
                 c = (c << 1) ^ pCRC_POLY;
             end else begin
                 c = c << 1;
             end
+        end
+        return c;
+    endfunction
+
+    function automatic crc_t crc32_update(crc_t crc, msg_data_t data);
+        crc_t c = crc;
+        for (int b = pMSG_DATA_WIDTH / 8 - 1; b >= 0; b--) begin
+            c = crc32_update_byte(c, data[b*8+:8]);
         end
         return c;
     endfunction

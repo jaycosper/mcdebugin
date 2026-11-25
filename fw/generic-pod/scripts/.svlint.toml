@@ -1,5 +1,5 @@
 [option]
-exclude_paths = ["modules/v8b10b/"]
+exclude_paths = []
 textwidth = 100
 copyright_linenum = 1
 copyright_year = "1234"
