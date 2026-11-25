@@ -1,292 +1,248 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
+// Testbench for msg_encoder: writes response payloads through the RAM write port, requests the
+// response, and checks the transmitted byte stream (header with forced marker, payload, CRC; each
+// word LSB first) against a reference. The byte sink is either always ready (worst case for the
+// byte-serial CRC) or ready at random / UART-like intervals.
 module tb_msg_encoder;
+    import protocol_pkg::*;
 
-    // ────────────────────────────────────────────────
-    // Signals
-    // ────────────────────────────────────────────────
-    logic clk   = 0;
+    logic clk = 0;
     logic rst_n = 0;
+    always #4 clk = ~clk;  // 125 MHz
 
-    protocol_pkg::msg_data_t msg, fifo_wdata;
-    logic fifo_wren, fifo_full, msg_stall, enable_stall;
-    protocol_pkg::cmd_rsp_t test_rsp;
-    logic test_rsp_ready, rsp_sent;
-    logic [7:0] error_count;
+    localparam longint lpTB_TEST_TIMEOUT_NS = 5_000_000;
+    initial begin
+        #(lpTB_TEST_TIMEOUT_NS);
+        $display("%0t: ERROR! Testbench timeout reached. Ending simulation.", $time);
+        $display("│       FAIL ─ timeout         │");
+        $finish;
+    end
 
     // ────────────────────────────────────────────────
     // DUT
     // ────────────────────────────────────────────────
-    msg_encoder dut (
-        .i_clk          (clk),
-        .i_rst_n        (rst_n),
-        // Response
-        .i_rsp          (test_rsp),
-        .i_rsp_ready    (test_rsp_ready),
-        .o_rsp_sent     (rsp_sent),
-        // FIFO interface signals
-        .o_msg_wren     (fifo_wren),
-        .o_msg_data     (fifo_wdata),
-        .i_msg_stall    (msg_stall)
+    logic wr_en = 1'b0;
+    logic [pPAYLOAD_ADDR_WIDTH-1:0] wr_addr = '0;
+    msg_data_t wr_data = '0;
+    header_t rsp_hdr = '0;
+    logic rsp_ready = 1'b0, rsp_sent;
+    logic [7:0] tx_data;
+    logic tx_valid, tx_ready;
+    logic [7:0] error_count;
+
+    msg_encoder u_dut (
+        .i_clk        (clk),
+        .i_rst_n      (rst_n),
+        .i_rsp_wr_en  (wr_en),
+        .i_rsp_wr_addr(wr_addr),
+        .i_rsp_wr_data(wr_data),
+        .i_rsp_hdr    (rsp_hdr),
+        .i_rsp_ready  (rsp_ready),
+        .o_rsp_sent   (rsp_sent),
+        .o_tx_data    (tx_data),
+        .o_tx_valid   (tx_valid),
+        .i_tx_ready   (tx_ready),
+        .o_error_count(error_count)
     );
 
+    // ────────────────────────────────────────────────
+    // Byte sink: ready pattern selectable per test
+    // ────────────────────────────────────────────────
+    typedef enum {
+        SINK_ALWAYS,
+        SINK_RANDOM,
+        SINK_UART
+    } sink_mode_t;
+    sink_mode_t sink_mode = SINK_ALWAYS;
+    int uart_cntr = 0;
+    logic [7:0] rx_bytes[$];
+    int gaps_in_msg = 0;  // cycles with valid low between bytes of one message
 
-    // 100 MHz clock (just for style — not required for this DUT)
-    localparam int lpCLK_FREQ_MHZ = 125;
-    localparam int lpCLK_PERIOD_NS = 2 * 1000 / lpCLK_FREQ_MHZ;
-    always #(lpCLK_PERIOD_NS/2) clk = ~clk;
+    always @(posedge clk) begin
+        if (tx_valid && tx_ready) rx_bytes.push_back(tx_data);
+    end
 
-    // Test timeout logic to prevent infinite simulation runs
-    localparam int lpTB_TEST_TIMEOUT_NS = 100_000; // 100 microseconds
-    int to_counter = 0;
-    always_ff @(posedge clk) begin
-        if (to_counter >= lpTB_TEST_TIMEOUT_NS) begin
-            $display("%0t: ERROR! Testbench timeout reached. Ending simulation.", $time);
-            $finish;
-        end else begin
-            to_counter += lpCLK_PERIOD_NS;
-        end
+    // ready: always, random 50 %, or one byte per 12-13 clocks (10 Mbit/s 8N1 at 125 MHz)
+    always @(negedge clk) begin
+        case (sink_mode)
+            SINK_ALWAYS: tx_ready = 1'b1;
+            SINK_RANDOM: tx_ready = 1'($urandom_range(0, 1));
+            default: begin
+                uart_cntr = (uart_cntr + 1) % 125;
+                tx_ready  = (uart_cntr % 12 == 0) && uart_cntr != 120;
+            end
+        endcase
     end
 
     // ────────────────────────────────────────────────
-    // Reset & stimulus
+    // Reference model
     // ────────────────────────────────────────────────
     int test_errors = 0;
-    int test_num = 0;
-    int signed expected_msg_size = 0;
-    protocol_pkg::msg_data_t test_data;
 
-
-    // Reference CRC-32 (byte-wise, independent of protocol_pkg::crc32_update):
-    // poly 0x04C11DB7, init 0xFFFFFFFF, MSB-first, no final XOR, over header + payload words
-    function automatic protocol_pkg::crc_t ref_crc(protocol_pkg::cmd_rsp_t m);
+    function automatic crc_t ref_crc(cmd_rsp_t m);
         logic [31:0] c = 32'hFFFF_FFFF;
         logic [31:0] w;
         for (int i = -1; i < int'(m.hdr.payload_length); i++) begin
             w = (i < 0) ? 32'(m.hdr) : m.payload[i];
             for (int b = 3; b >= 0; b--) begin
-                c ^= {w[b*8 +: 8], 24'h0};
+                c ^= {w[b*8+:8], 24'h0};
                 repeat (8) c = c[31] ? ((c << 1) ^ 32'h04C1_1DB7) : (c << 1);
             end
         end
         return c;
     endfunction
 
-    function automatic int check_output(protocol_pkg::cmd_rsp_t expected_msg);
-        int errors = 0;
-        protocol_pkg::header_t hdr;
-        protocol_pkg::msg_data_t data;
-        protocol_pkg::crc_t crc;
-
-        $display("*** Checking output message... ***");
-
-        hdr = fifo.pop_front(); // header
-        if (hdr != expected_msg.hdr) begin
-            $display("%0t: ERROR! Header mismatch. Expected %h but got %h", $time, expected_msg.hdr, hdr);
-            errors++;
-        end
-        if (hdr.payload_length > 0) begin
-            for (int i=0; i<hdr.payload_length; i++) begin
-                data = fifo.pop_front(); // payload data
-                if (data != expected_msg.payload[i]) begin
-                    $display("%0t: ERROR! Payload data mismatch at index %0d. Expected %h but got %h", $time, i, expected_msg.payload[i], data);
-                    errors++;
-                end
-            end
-        end
-        crc = fifo.pop_front(); // CRC
-        if (crc != ref_crc(expected_msg)) begin
-            $display("%0t: ERROR! CRC mismatch. Expected %h but got %h", $time, ref_crc(expected_msg), crc);
-            errors++;
-        end
-        if (errors == 0) $display("\t\t... OK!");
-        return errors;
+    function automatic cmd_rsp_t make_rsp(int len, logic [7:0] tag);
+        cmd_rsp_t m = '0;
+        m.hdr.marker = pHEADER_MARKER_VALID;
+        m.hdr.payload_length = 8'(len);
+        m.hdr.tag = tag;
+        m.hdr.cmd_rsp = 8'($urandom());
+        for (int i = 0; i < len && i < pMAX_PAYLOAD_DW; i++) m.payload[i] = $urandom();
+        m.crc = ref_crc(m);
+        return m;
     endfunction
 
+    // Send one response and check the bytes that come out
+    task automatic send_and_check(cmd_rsp_t m, logic [7:0] marker_in = 8'h00);
+        logic [31:0] w;
+        int n = int'(m.hdr.payload_length);
+        int t = 0;
+        rx_bytes.delete();
+        // load the payload RAM
+        for (int i = 0; i < n; i++) begin
+            @(negedge clk);
+            wr_en   = 1'b1;
+            wr_addr = pPAYLOAD_ADDR_WIDTH'(i);
+            wr_data = m.payload[i];
+        end
+        @(negedge clk);
+        wr_en = 1'b0;
+        // request it (header marker is replaced by the encoder)
+        rsp_hdr = m.hdr;
+        rsp_hdr.marker = marker_in;
+        rsp_ready = 1'b1;
+        @(negedge clk);
+        rsp_ready = 1'b0;
+        rsp_hdr   = '0;  // the encoder must have latched it
+        while (!rsp_sent && t < 100_000) begin
+            @(posedge clk);
+            t++;
+        end
+        if (!rsp_sent) begin
+            $display("%0t: ERROR! tag %0d: o_rsp_sent never pulsed", $time, m.hdr.tag);
+            test_errors++;
+            return;
+        end
+        @(posedge clk);
+        if (rx_bytes.size() != 4 * (n + 2)) begin
+            $display("%0t: ERROR! tag %0d: %0d bytes sent, expected %0d", $time, m.hdr.tag,
+                     rx_bytes.size(), 4 * (n + 2));
+            test_errors++;
+            return;
+        end
+        for (int i = -1; i <= n; i++) begin
+            w = {rx_bytes[4*(i+1)+3], rx_bytes[4*(i+1)+2], rx_bytes[4*(i+1)+1], rx_bytes[4*(i+1)]};
+            if (i < 0 && w != 32'(m.hdr)) begin
+                $display("%0t: ERROR! header: expected %h got %h", $time, m.hdr, w);
+                test_errors++;
+            end else if (i >= 0 && i < n && w != m.payload[i]) begin
+                $display("%0t: ERROR! tag %0d payload[%0d]: expected %h got %h", $time, m.hdr.tag,
+                         i, m.payload[i], w);
+                test_errors++;
+            end else if (i == n && w != m.crc) begin
+                $display("%0t: ERROR! tag %0d CRC: expected %h got %h", $time, m.hdr.tag, m.crc, w);
+                test_errors++;
+            end
+        end
+    endtask
+
+    // valid must not drop inside a message (the handheld frames messages by line idle)
+    logic in_msg = 1'b0;
+    always @(posedge clk) begin
+        if (rsp_ready) in_msg <= 1'b1;
+        if (rsp_sent) in_msg <= 1'b0;
+        if (in_msg && !tx_valid && !rsp_sent) gaps_in_msg++;
+    end
+
+    function automatic void check(bit cond, string msg);
+        if (!cond) begin
+            $display("%0t: ERROR! %s", $time, msg);
+            test_errors++;
+        end
+    endfunction
+
+    // ────────────────────────────────────────────────
+    // Tests
+    // ────────────────────────────────────────────────
     initial begin
+        cmd_rsp_t m;
+        int e0, g0;
+
         $dumpfile("tb_msg_encoder.vcd");
         $dumpvars(0, tb_msg_encoder);
-
-        // Reset phase
-        rst_n = 0;
-        repeat (4) @(negedge clk);
-        rst_n = 1;
-        repeat (4) @(negedge clk);
 
         $display("┌──────────────────────────────┐");
         $display("│   Starting self-check test   │");
         $display("└──────────────────────────────┘");
 
-        test_num = 1;
-        $display("Test %0d: Simple response with no payload", test_num);
-        enable_stall = 1'b0; // no stalls for this test
-        // load queue
-        test_rsp.hdr.marker = protocol_pkg::pHEADER_MARKER_VALID;
-        test_rsp.hdr.payload_length = 0;
-        test_rsp.hdr.tag = 1;
-        test_rsp.hdr.cmd_rsp = 10;
-        test_rsp.crc = '0; // ignored: encoder computes the CRC
-        test_rsp_ready = 1'b1; // indicate response is ready
-        expected_msg_size = 2; // header + CRC only, no payload
+        repeat (10) @(posedge clk);
+        rst_n = 1'b1;
+        repeat (5) @(posedge clk);
 
-        // clock DUT and check output
-        while (!rsp_sent) @(negedge clk); // wait for DUT to finish processing
-        test_rsp_ready = 1'b0;
-        if (fifo.size() != expected_msg_size) begin
-            $display("%0t: ERROR! Unexpected message data packets to be sent! Found %0d, expected %0d items", $time, fifo.size(), expected_msg_size);
-            test_errors += (expected_msg_size > fifo.size()) ? (expected_msg_size - fifo.size()) : fifo.size() - expected_msg_size;
-        end
-        test_errors += check_output(test_rsp);
+        $display("Test 1: lengths 0, 1, max; sink always ready (1 byte per clock)");
+        sink_mode = SINK_ALWAYS;
+        send_and_check(make_rsp(0, 8'h01));
+        send_and_check(make_rsp(1, 8'h02));
+        send_and_check(make_rsp(pMAX_PAYLOAD_DW, 8'h03));
 
-        repeat (10) @(negedge clk);
-        test_num = 2;
-        $display("");
-        $display("Test %0d: Simple response with nominal payload", test_num);
-        // load queue
-        test_rsp.hdr.marker = protocol_pkg::pHEADER_MARKER_VALID;
-        test_rsp.hdr.payload_length = 4;
-        test_rsp.hdr.tag = 2;
-        test_rsp.hdr.cmd_rsp = 11;
-        test_rsp.payload[0] = 'h1122_3344;
-        test_rsp.payload[1] = 'h5566_7788;
-        test_rsp.payload[2] = 'h99AA_BBCC;
-        test_rsp.payload[3] = 'hDDEE_FF00;
-        test_rsp.crc = '0; // ignored: encoder computes the CRC
-        test_rsp_ready = 1'b1; // indicate response is ready
-        expected_msg_size = 6; // header + 4 payload items + CRC
+        $display("Test 2: marker field from the system is ignored (forced to %h)",
+                 pHEADER_MARKER_VALID);
+        send_and_check(make_rsp(2, 8'h10), 8'h00);
+        send_and_check(make_rsp(2, 8'h11), 8'h5A);
 
-        // clock DUT and check output
-        while (!rsp_sent) @(negedge clk); // wait for DUT to finish processing
-        test_rsp_ready = 1'b0;
-        if (fifo.size() != expected_msg_size) begin
-            $display("%0t: ERROR! Unexpected message data packets to be sent! Found %0d, expected %0d items", $time, fifo.size(), expected_msg_size);
-            test_errors += (expected_msg_size > fifo.size()) ? (expected_msg_size - fifo.size()) : fifo.size() - expected_msg_size;
-        end
-        test_errors += check_output(test_rsp);
+        $display("Test 3: 20 random lengths, random backpressure");
+        sink_mode = SINK_RANDOM;
+        for (int i = 0; i < 20; i++) send_and_check(make_rsp($urandom_range(0, pMAX_PAYLOAD_DW), 8'(8'h20 + i)));
 
-        repeat (10) @(negedge clk);
-        test_num = 3;
-        $display("");
-        $display("Test %0d: Response with payload length at max limit", test_num);
-        // load queue
-        test_rsp.hdr.marker = protocol_pkg::pHEADER_MARKER_VALID;
-        test_rsp.hdr.payload_length = $size(test_rsp.hdr.payload_length)'(protocol_pkg::pMAX_PAYLOAD_DW); // max payload length
-        test_rsp.hdr.tag = 3;
-        test_rsp.hdr.cmd_rsp = 12;
-        for (int i=0; i<protocol_pkg::pMAX_PAYLOAD_DW; i++) begin
-            test_rsp.payload[i] = $urandom; // random payload data
-        end
-        test_rsp.crc = '0; // ignored: encoder computes the CRC
-        test_rsp_ready = 1'b1; // indicate response is ready
-        expected_msg_size = 1 + protocol_pkg::pMAX_PAYLOAD_DW + 1; // header + max payload items + CRC
+        $display("Test 4: 5 random lengths, UART-paced sink; no gaps inside a message");
+        sink_mode = SINK_UART;
+        g0 = gaps_in_msg;
+        for (int i = 0; i < 5; i++) send_and_check(make_rsp($urandom_range(0, pMAX_PAYLOAD_DW), 8'(8'h40 + i)));
+        check(gaps_in_msg == g0, $sformatf("tx_valid dropped %0d time(s) inside a message",
+                                           gaps_in_msg - g0));
 
-        // clock DUT and check output
-        while (!rsp_sent) @(negedge clk); // wait for DUT to finish processing
-        test_rsp_ready = 1'b0;
-        if (fifo.size() != expected_msg_size) begin
-            $display("%0t: ERROR! Unexpected message data packets to be sent! Found %0d, expected %0d items", $time, fifo.size(), expected_msg_size);
-            test_errors += (expected_msg_size > fifo.size()) ? (expected_msg_size - fifo.size()) : fifo.size() - expected_msg_size;
-        end
-        test_errors += check_output(test_rsp);
-
-        repeat (10) @(negedge clk);
-        test_num = 4;
-        $display("");
-        $display("Test %0d: Response with payload and random data stalls", test_num);
-        enable_stall = 1'b1; // random stalls for this test
-        // load queue
-        test_rsp.hdr.marker = protocol_pkg::pHEADER_MARKER_VALID;
-        test_rsp.hdr.payload_length = 8;
-        test_rsp.hdr.tag = 4;
-        test_rsp.hdr.cmd_rsp = 13;
-        for (int i=0; i<test_rsp.hdr.payload_length; i++) begin
-            test_rsp.payload[i] = $urandom; // random payload data
-        end
-        test_rsp.crc = '0; // ignored: encoder computes the CRC
-        test_rsp_ready = 1'b1; // indicate response is ready
-        expected_msg_size = 1 + 32'(test_rsp.hdr.payload_length) + 1; // header + payload items + CRC
-
-        // clock DUT and check output
-        while (!rsp_sent) @(negedge clk); // wait for DUT to finish processing
-        test_rsp_ready = 1'b0;
-        if (fifo.size() != expected_msg_size) begin
-            $display("%0t: ERROR! Unexpected message data packets to be sent! Found %0d, expected %0d items", $time, fifo.size(), expected_msg_size);
-            test_errors += (expected_msg_size > fifo.size()) ? (expected_msg_size - fifo.size()) : fifo.size() - expected_msg_size;
-        end
-        test_errors += check_output(test_rsp);
-        enable_stall = 1'b0;
-
-        repeat (10) @(negedge clk);
-        test_num = 5;
-        $display("");
-        $display("Test %0d: Response with full payload and random data stalls", test_num);
-        enable_stall = 1'b1; // random stalls for this test
-        // load queue
-        test_rsp.hdr.marker = protocol_pkg::pHEADER_MARKER_VALID;
-        test_rsp.hdr.payload_length = $size(test_rsp.hdr.payload_length)'(protocol_pkg::pMAX_PAYLOAD_DW); // max payload length
-        test_rsp.hdr.tag = 5;
-        test_rsp.hdr.cmd_rsp = 14;
-        for (int i=0; i<protocol_pkg::pMAX_PAYLOAD_DW; i++) begin
-            test_rsp.payload[i] = $urandom; // random payload data
-        end
-        test_rsp.crc = '0; // ignored: encoder computes the CRC
-        test_rsp_ready = 1'b1; // indicate response is ready
-        expected_msg_size = 1 + protocol_pkg::pMAX_PAYLOAD_DW + 1; // header + max payload items + CRC
-
-        // clock DUT and check output
-        while (!rsp_sent) @(negedge clk); // wait for DUT to finish processing
-        test_rsp_ready = 1'b0;
-        if (fifo.size() != expected_msg_size) begin
-            $display("%0t: ERROR! Unexpected message data packets to be sent! Found %0d, expected %0d items", $time, fifo.size(), expected_msg_size);
-            test_errors += (expected_msg_size > fifo.size()) ? (expected_msg_size - fifo.size()) : fifo.size() - expected_msg_size;
-        end
-        test_errors += check_output(test_rsp);
-        enable_stall = 1'b0;
+        $display("Test 5: oversize payload_length -> nothing sent, o_rsp_sent, error counted");
+        sink_mode = SINK_ALWAYS;
+        e0 = int'(error_count);
+        rx_bytes.delete();
+        m = make_rsp(0, 8'h50);
+        @(negedge clk);
+        rsp_hdr = m.hdr;
+        rsp_hdr.payload_length = 8'(pMAX_PAYLOAD_DW + 1);
+        rsp_ready = 1'b1;
+        @(negedge clk);
+        rsp_ready = 1'b0;
+        repeat (3) @(posedge clk);
+        check(rx_bytes.size() == 0, $sformatf("%0d bytes sent for an oversize response",
+                                              rx_bytes.size()));
+        check(int'(error_count) == e0 + 1, "oversize response not counted");
+        send_and_check(make_rsp(3, 8'h51));  // and the encoder still works
 
         // Final report
         $display("");
-        $display("%d Test(s) completed at %0t", test_num, $time);
+        $display("Tests completed at %0t", $time);
         $display("┌──────────────────────────────┐");
-        if (test_errors == 0)
-            $display("│       PASS ─ All checks OK   │");
-        else
-            $display("│       FAIL ─ %0d errors      │", test_errors);
+        if (test_errors == 0) $display("│       PASS ─ All checks OK   │");
+        else $display("│       FAIL ─ %0d errors      │", test_errors);
         $display("└──────────────────────────────┘");
 
         #100;
         $finish;
     end
 
-    // ────────────────────────────────────────────────
-    // Self-checking logic
-    // ────────────────────────────────────────────────
-    int errors = 0;
-    protocol_pkg::msg_data_t fifo [$];
-
-    // FIFO logic
-    always_ff @(posedge clk) begin
-        if (fifo_wren) begin
-            if (fifo_full) begin
-                fifo.push_back('X);
-            end else begin
-                fifo.push_back(fifo_wdata); // add the item to the FIFO
-            end
-        end
-    end
-
-    assign msg_stall = fifo_full;
-
-    always_ff @(posedge clk) begin
-        if (enable_stall) begin
-            if ($urandom_range(0, 1) == 1) begin
-                fifo_full <= 1'b1;
-            end else begin
-                fifo_full <= 1'b0;
-            end
-        end else begin
-            fifo_full <= 1'b0;
-        end
-    end
-
 endmodule
+
+`default_nettype wire

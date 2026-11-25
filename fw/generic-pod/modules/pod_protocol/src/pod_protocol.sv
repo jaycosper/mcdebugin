@@ -3,166 +3,131 @@
 
 import protocol_pkg::*;
 
-module pod_protocol (
-    input  wire      i_clk,
-    input  wire      i_frame_clk,
-    input  wire      i_rst_n,
-    // physical interface
-    output logic     o_lvds_clk,
-    input  wire      i_lvds_rx,
-    output logic     o_lvds_tx,
-    // system interfaces - command
-    output logic     o_cmd_valid,
-    output cmd_rsp_t o_cmd,
-    input  wire      i_cmd_complete,
-    // system interfaces - response
-    input  wire      i_rsp_ready,
-    input  cmd_rsp_t i_rsp,
-    output logic     o_rsp_sent,
-    // misc
-    output logic     o_link_locked
+// Pod side of the handheld link: UART (over LVDS I/O) + message layer, all in the i_clk domain.
+//
+//   i_link_rx -> uart_phy -> msg_decoder -> command header + payload RAM (read port) -> system
+//   system -> response payload RAM (write port) + header -> msg_encoder -> uart_phy -> o_link_tx
+//
+// Command handshake: o_cmd_valid rises when a command passes its CRC; o_cmd_hdr and the payload
+// (i_cmd_rd_addr -> o_cmd_rd_data, one cycle latency) are stable until the system pulses
+// i_cmd_complete.
+// Response handshake: write the payload through i_rsp_wr_*, then pulse i_rsp_ready with i_rsp_hdr
+// valid in that cycle; don't write the payload again until o_rsp_sent pulses.
+module pod_protocol #(
+    parameter int pCLK_HZ             = 125_000_000,
+    parameter int pBAUD               = 10_000_000,
+    parameter int pIDLE_BITS          = 40,
+    // o_link_active stays high this long after the last good command (~0.5 s at 125 MHz)
+    parameter int pACTIVE_HOLD_CYCLES = 2 ** 26
+) (
+    input wire i_clk,
+    input wire i_rst_n,
+
+    // serial link
+    input  wire  i_link_rx,
+    output logic o_link_tx,
+
+    // command to the system
+    output logic                                o_cmd_valid,
+    output header_t                             o_cmd_hdr,
+    input  wire                                 i_cmd_complete,
+    input  wire       [pPAYLOAD_ADDR_WIDTH-1:0] i_cmd_rd_addr,
+    output msg_data_t                           o_cmd_rd_data,
+
+    // response from the system
+    input  wire                                 i_rsp_wr_en,
+    input  wire       [pPAYLOAD_ADDR_WIDTH-1:0] i_rsp_wr_addr,
+    input  msg_data_t                           i_rsp_wr_data,
+    input  header_t                             i_rsp_hdr,
+    input  wire                                 i_rsp_ready,
+    output logic                                o_rsp_sent,
+
+    // status
+    output logic       o_link_active,      // a good command arrived recently
+    output logic [7:0] o_rx_error_count,   // UART framing errors
+    output logic [7:0] o_cmd_error_count,  // dropped commands (CRC, header, truncated, busy)
+    output logic [7:0] o_rsp_error_count   // responses not sent (oversize)
 );
 
-    logic link_locked;
-    rxtx_data_t datain, dataout;
+    logic [7:0] rx_data, tx_data;
+    logic rx_valid, rx_err, rx_idle;
+    logic tx_valid, tx_ready;
 
-    assign o_link_locked = link_locked;  // i_frame_clk domain
-
-    // physical interface
-    lvds_rxtx u_lvds_rxtx (
-        .i_clk      (i_clk),
-        .i_rst_n    (i_rst_n),
-        .i_frame_clk(i_frame_clk),
-
-        .o_lvds_clk(o_lvds_clk),
-        .i_lvds_rx (i_lvds_rx),
-        .o_lvds_tx (o_lvds_tx),
-
-        // clocked in i_frame_clk domain
-        .o_link_locked(link_locked),
-        .i_datain     (datain),
-        .o_dataout    (dataout)
+    uart_phy #(
+        .pCLK_HZ   (pCLK_HZ),
+        .pBAUD     (pBAUD),
+        .pIDLE_BITS(pIDLE_BITS)
+    ) u_uart_phy (
+        .i_clk     (i_clk),
+        .i_rst_n   (i_rst_n),
+        .i_rx      (i_link_rx),
+        .o_tx      (o_link_tx),
+        .o_rx_data (rx_data),
+        .o_rx_valid(rx_valid),
+        .o_rx_err  (rx_err),
+        .o_rx_idle (rx_idle),
+        .i_tx_data (tx_data),
+        .i_tx_valid(tx_valid),
+        .o_tx_ready(tx_ready)
     );
-
-    // In-bound (IB) message path:
-    //   LVDS RX -> stream decoder -> IB FIFO -> message decoder -> (command FIFO) -> system
-    logic        ib_wren;
-    logic [ 7:0] ib_data;
-    logic [ 7:0] error_count;
-    logic        ib_fifo_full;
-    logic        ib_fifo_empty;
-    logic [31:0] ib_fifo_rd_data;
-    logic        ib_ack;
-
-    stream_decoder u_stream_decoder (
-        .i_clk        (i_frame_clk),
-        .i_rst_n      (i_rst_n),
-        .i_link_locked(link_locked),
-        .i_data       (dataout),
-        .i_fifo_full  (ib_fifo_full),
-        .o_wren       (ib_wren),
-        .o_wr_data    (ib_data),
-        .o_error_count(error_count)
-    );
-
-
-    ib_xclk_fifo u_ib_msg_fifo (
-        .wrclk  (i_frame_clk),
-        .wrreq  (ib_wren),
-        .wrfull (ib_fifo_full),
-        .data   (ib_data),
-        .rdclk  (i_clk),
-        .rdreq  (ib_ack),
-        .q      (ib_fifo_rd_data),
-        .rdempty(ib_fifo_empty)
-    );
-
-    cmd_rsp_t cmd;
-    logic     cmd_valid;
-    logic     cmd_complete = 1'b0;
 
     msg_decoder u_msg_decoder (
         .i_clk         (i_clk),
         .i_rst_n       (i_rst_n),
-        .i_msg_rdy     (!ib_fifo_empty),
-        .i_msg         (ib_fifo_rd_data),
-        .o_msg_ack     (ib_ack),
-        .o_cmd         (o_cmd),
+        .i_rx_data     (rx_data),
+        .i_rx_valid    (rx_valid),
+        .i_rx_idle     (rx_idle),
+        .o_cmd_hdr     (o_cmd_hdr),
         .o_cmd_valid   (o_cmd_valid),
-        .i_cmd_complete(i_cmd_complete)
+        .i_cmd_complete(i_cmd_complete),
+        .i_cmd_rd_addr (i_cmd_rd_addr),
+        .o_cmd_rd_data (o_cmd_rd_data),
+        .o_error_count (o_cmd_error_count)
     );
-
-    // ******
-    // Process Commands and generate responses here
-    //  // TODO: this needs to be in here if I want to test -- maybe TESTMODE/LOOPBACK flag
-    //  always_ff @(posedge lvds_clk_slow) begin
-    //      if (!sys_rst_n) begin
-    //          gen_data <= '0; // Reset the data to be transmitted
-    //      end else begin
-    //          if (sw_state[3] || !link_locked) begin
-    //              gen_data <= pSYNC_STREAM; // K28.5 until locked or switch 3 active
-    //          end else begin
-    //              if (gen_data.data == 8'hFF) begin
-    //                  gen_data <= pMESSAGE_START; // Transmit K28.1 after reaching max data value
-    //              end else if (gen_data == pMESSAGE_START) begin
-    //                  gen_data.is_k <= 1'b0;
-    //                  gen_data.data <= 'h0;
-    //              end else begin
-    //                  gen_data.is_k <= 1'b0;
-    //                  gen_data.data <= gen_data.data + 1'b1; // Increment TX data
-    //              end
-    //              gen_data.data <= gen_data.data + 1'b1; // Increment TX data
-    //          end
-    //      end
-    //  end
-    // ******
-
-    // Out-bound (OB) message path:
-    //   system -> (response FIFO) -> message encoder -> OB FIFO -> stream encoder -> LVDS TX
-    logic        ob_fifo_wren;
-    logic [31:0] ob_fifo_wr_data;
-    logic        ob_fifo_full;
 
     msg_encoder u_msg_encoder (
-        .i_clk      (i_clk),
-        .i_rst_n    (i_rst_n),
-        // System response interface
-        .i_rsp      (i_rsp),
-        .i_rsp_ready(i_rsp_ready),
-        .o_rsp_sent (o_rsp_sent),
-        // FIFO interface signals
-        .o_msg_wren (ob_fifo_wren),
-        .o_msg_data (ob_fifo_wr_data),
-        .i_msg_stall(ob_fifo_full)
+        .i_clk        (i_clk),
+        .i_rst_n      (i_rst_n),
+        .i_rsp_wr_en  (i_rsp_wr_en),
+        .i_rsp_wr_addr(i_rsp_wr_addr),
+        .i_rsp_wr_data(i_rsp_wr_data),
+        .i_rsp_hdr    (i_rsp_hdr),
+        .i_rsp_ready  (i_rsp_ready),
+        .o_rsp_sent   (o_rsp_sent),
+        .o_tx_data    (tx_data),
+        .o_tx_valid   (tx_valid),
+        .i_tx_ready   (tx_ready),
+        .o_error_count(o_rsp_error_count)
     );
 
-    logic       ob_fifo_empty;
-    logic [7:0] ob_data;
-    logic       ob_ack;
+    // UART framing errors
+    always_ff @(posedge i_clk) begin
+        if (!i_rst_n) begin
+            o_rx_error_count <= '0;
+        end else if (rx_valid && rx_err) begin
+            o_rx_error_count <= o_rx_error_count + 8'd1;
+        end
+    end
 
-    ob_xclk_fifo u_ob_msg_fifo (
-        .wrclk  (i_clk),
-        .wrreq  (ob_fifo_wren),
-        .wrfull (ob_fifo_full),
-        .data   (ob_fifo_wr_data),
-        .rdclk  (i_frame_clk),
-        .rdreq  (ob_ack),
-        .q      (ob_data),
-        .rdempty(ob_fifo_empty)
-    );
+    // Link activity: hold after each new good command
+    localparam int lpHOLD_W = $clog2(pACTIVE_HOLD_CYCLES + 1);
+    logic [lpHOLD_W-1:0] active_cntr;
+    logic                cmd_valid_d;
 
-    logic ob_wren, ob_msg_ready;
-    logic [7:0] ob_error_count;
-    assign ob_msg_ready = !ob_fifo_empty;
-
-    stream_encoder u_stream_encoder (
-        .i_clk      (i_frame_clk),
-        .i_rst_n    (i_rst_n),
-        .i_msg_ready(ob_msg_ready),
-        .o_rden     (ob_ack),
-        .i_rd_data  (ob_data),
-        .o_data     (datain)
-    );
+    always_ff @(posedge i_clk) begin
+        if (!i_rst_n) begin
+            active_cntr <= '0;
+            cmd_valid_d <= 1'b0;
+        end else begin
+            cmd_valid_d <= o_cmd_valid;
+            if (o_cmd_valid && !cmd_valid_d) begin
+                active_cntr <= lpHOLD_W'(pACTIVE_HOLD_CYCLES);
+            end else if (active_cntr != '0) begin
+                active_cntr <= active_cntr - 1'b1;
+            end
+        end
+    end
+    assign o_link_active = (active_cntr != '0);
 
 endmodule
 

@@ -166,10 +166,7 @@ if {$make_assignments} {
     set_location_assignment PIN_130 -to i_switch[4]
     set_location_assignment PIN_131 -to i_switch[5]
 
-    # LVDS forwarded clock + data (example locations – check your board schematic!)
-    set_location_assignment PIN_56 -to o_lvds_clk
-    set_instance_assignment -name IO_STANDARD "LVDS" -to o_lvds_clk
-
+    # Link: UART over LVDS (example locations – check your board schematic!)
     set_location_assignment PIN_58 -to i_lvds_rx
     set_instance_assignment -name IO_STANDARD "LVDS" -to i_lvds_rx
 

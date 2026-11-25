@@ -10,17 +10,10 @@ set_time_format -unit ns -decimal_places 3
 create_clock -name {i_clk} -period 20.000 -waveform {0.000 10.000} [get_ports {i_clk}]
 
 # main_pll outputs (from the PLL's own settings):
-#   clk[0] = 125 MHz sys_clk      -- system logic and soft-LVDS fast (DDR bit) clock
-#   clk[1] =  25 MHz lvds frame   -- 8b10b symbol clock and soft-LVDS sync clock
-# Both come from one PLL at an integer ratio, so they are related clocks: transfers between
-# them (soft-LVDS serializer/deserializer, cross-clock FIFOs) are timed, not cut.
+#   clk[0] = 125 MHz sys_clk      -- all logic, including the UART link
+#   clk[1] =  25 MHz              -- unused since the link moved to UART
 derive_pll_clocks
 derive_clock_uncertainty
-
-# Forwarded LVDS clock: sys_clk driven straight out to o_lvds_clk
-create_generated_clock -name {lvds_fwd_clk} \
-    -source [get_pins {u_clk|altpll_component|auto_generated|pll1|clk[0]}] \
-    [get_ports {o_lvds_clk}]
 
 #**************************************************************
 # Asynchronous I/O
@@ -36,12 +29,11 @@ set_false_path -from [get_ports {i_switch[*]}]
 set_false_path -to [get_ports {o_leds[*]}]
 
 #**************************************************************
-# LVDS link data (intentionally unconstrained for now)
+# Link: UART over LVDS (10 Mbit/s, asynchronous)
 #**************************************************************
 
-# o_lvds_tx (DDR, 250 Mbps) is launched by sys_clk and forwarded with lvds_fwd_clk; its
-# set_output_delay depends on the main unit's receiver setup/hold, which is not yet defined.
-# i_lvds_rx arrives with no clock of its own (phase relative to sys_clk is unknown), and
-# lvds_rxtx word-aligns at runtime, so there is no meaningful set_input_delay yet.
-# Both stay unconstrained (not false-pathed) so they remain visible in the unconstrained-paths
-# report until the link's clocking scheme is specified.
+# i_lvds_rx is asynchronous to sys_clk and goes through a 2-flop synchronizer in uart_phy, which
+# samples each 100 ns bit at mid-bit. o_lvds_tx is a registered output whose bits last 100 ns;
+# pin-to-pin skew of a few ns is irrelevant to the handheld's UART.
+set_false_path -from [get_ports {i_lvds_rx}]
+set_false_path -to [get_ports {o_lvds_tx}]

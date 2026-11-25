@@ -3,171 +3,161 @@
 
 import protocol_pkg::*;
 
+// Out-bound message encoder: response header + payload in block RAM -> byte stream (uart_phy).
+//
+// The system writes the response payload through the RAM write port (i_rsp_wr_*), then pulses
+// i_rsp_ready for one cycle with i_rsp_hdr valid in that cycle (the header is latched; its marker
+// field is ignored and replaced with pHEADER_MARKER_VALID). The payload RAM must not be written
+// again until o_rsp_sent pulses. A response whose payload_length exceeds pMAX_PAYLOAD_DW is not
+// sent at all: o_rsp_sent still pulses and the error counter increments.
+//
+// The message is sent header, payload, CRC, each word LSB byte first, with no gaps (the
+// handheld's receiver uses line idle as the end of a message). The CRC is updated a byte per
+// clock over the 4 cycles after a word is loaded; sending a word takes at least 4 cycles, so the
+// CRC is final when it is sent.
 module msg_encoder (
     input wire i_clk,
     input wire i_rst_n,
 
-    // System response interface
-    input  cmd_rsp_t i_rsp,
-    input  wire      i_rsp_ready,
-    output logic     o_rsp_sent,
+    // response payload RAM write port
+    input wire                                 i_rsp_wr_en,
+    input wire       [pPAYLOAD_ADDR_WIDTH-1:0] i_rsp_wr_addr,
+    input msg_data_t                           i_rsp_wr_data,
 
-    // FIFO interface signals
-    output wire                        o_msg_wren,
-    output wire  [pMSG_DATA_WIDTH-1:0] o_msg_data,
-    input  logic                       i_msg_stall
+    // response request
+    input  header_t i_rsp_hdr,
+    input  wire     i_rsp_ready,
+    output logic    o_rsp_sent,
+
+    // bytes to send (uart_phy, valid/ready)
+    output logic [7:0] o_tx_data,
+    output logic       o_tx_valid,
+    input  wire        i_tx_ready,
+
+    // status
+    output logic [7:0] o_error_count
 );
 
-    // State machine for decoding incoming messages
-    // Once locked, data transmission is expected to be stable
     typedef enum logic [1:0] {
         stIDLE,
-        stHEADER,
-        stSEND,
+        stSEND,  // header and payload words
         stCRC
     } state_t;
-    state_t nstate, cstate;
+    state_t                                state;
 
-    // maximum payload + header + CRC is 256 bytes, so 8 bits is sufficient to count data words
-    logic      [7:0] data_length;
-    logic            latch_payload_length;
-    logic            rsp_complete;
-    crc_t            crc_calc;  // running CRC over header + payload words
-    // Next word to send (header, then payload words), loaded one cycle ahead so the payload word
-    // select and the CRC update are in separate clock cycles (125 MHz timing)
-    msg_data_t       cur_word;
-    localparam int lpIDX_W = $clog2(pMAX_PAYLOAD_DW);
+    msg_data_t                             cur_word;  // word being sent
+    logic      [                      1:0] byte_idx;
+    logic      [pPAYLOAD_LENGTH_WIDTH-1:0] words_left;  // payload words still to load
+    logic      [pPAYLOAD_LENGTH_WIDTH-1:0] rd_addr;
+    msg_data_t                             rd_data;
+    header_t                               hdr_out;
+    logic                                  word_done;
+    logic                                  crc_start;
+    logic                                  crc_from_init;
+    msg_data_t                             crc_word;  // word fed to the CRC on crc_start
+    crc_t                                  crc_calc;
+    logic      [                      7:0] error_cntr;
 
-    // State transition logic
-    always_ff @(posedge i_clk) begin
-        if (!i_rst_n) begin
-            cstate <= stIDLE;
-        end else begin
-            cstate <= nstate;
-        end
-    end
+    assign hdr_out = {
+        pHEADER_MARKER_VALID, i_rsp_hdr.payload_length, i_rsp_hdr.tag, i_rsp_hdr.cmd_rsp
+    };
 
-    always_ff @(posedge i_clk) begin
-        if (!i_rst_n) begin
-        end else begin
-            if (latch_payload_length) begin
-                data_length <= i_rsp.hdr.payload_length + $bits(
-                    data_length
-                )'(1);  // latch payload length from header, add 1 for header
-                crc_calc <= pCRC_INIT;
-            end else if (cstate == stSEND && o_msg_wren) begin
-                crc_calc <= crc32_update(crc_calc, cur_word);
-            end
-        end
-    end
-
-    // Preload the word to send: header while latching, then payload[n] after word n is written
-    // (word 0 is the header, word n is payload[n-1])
-    always_ff @(posedge i_clk) begin
-        if (latch_payload_length) begin
-            cur_word <= i_rsp.hdr;
-        end else if (cstate == stSEND && o_msg_wren) begin
-            cur_word <= (data_cntr < pPAYLOAD_LENGTH_WIDTH'(pMAX_PAYLOAD_DW)) ?
-                i_rsp.payload[data_cntr[lpIDX_W-1:0]] : '0;
-        end
-    end
-    // Counter logic for counting payload data words
-    logic reset_cntr, inc_cntr;
-    logic [pPAYLOAD_LENGTH_WIDTH-1:0] data_cntr;
-
-    always_ff @(posedge i_clk) begin
-        if (reset_cntr) begin
-            data_cntr <= 'h0;
-        end else if (inc_cntr) begin
-            data_cntr <= data_cntr + 1'b1;
-        end
-    end
-
-    // Counter logic for logging errors (e.g. CRC mismatch, invalid header, etc.)
-    logic       reset_error;
-    logic       inc_error;
-    logic [7:0] error_cntr;
-
-    assign reset_error = !i_rst_n;  // || <TBD>
-
-    always_ff @(posedge i_clk) begin
-        if (reset_error) begin
-            error_cntr <= 'h0;
-        end else if (inc_error) begin
-            error_cntr <= error_cntr + 1'b1;
-        end
-    end
-
-    // State transition logic
-    always_comb begin
-        nstate               = cstate;
-        o_msg_data           = '0;
-        o_msg_wren           = 1'b0;
-        latch_payload_length = 1'b0;
-        reset_cntr           = 1'b0;
-        inc_cntr             = 1'b0;
-        rsp_complete         = 1'b0;
-        inc_error            = 1'b0;
-
-        case (cstate)
-            stIDLE: begin
-                nstate = stIDLE;
-                // accept the request even while the FIFO is full; stHEADER waits for !i_msg_stall
-                // (gating here silently dropped single-cycle i_rsp_ready pulses)
-                if (i_rsp_ready) begin
-                    nstate = stHEADER;
-                end
-            end
-            stHEADER: begin
-                // wait for time before checking data
-                nstate               = stHEADER;
-                latch_payload_length = 1'b1;
-                reset_cntr           = 1'b1;
-                if (!i_msg_stall) begin
-                    nstate = stSEND;
-                end
-            end
-            stSEND: begin
-                nstate     = stSEND;
-                o_msg_wren = i_msg_stall ? 1'b0 : 1'b1;
-                o_msg_data = cur_word;
-                inc_cntr   = i_msg_stall ? 1'b0 : 1'b1;
-                if (!i_msg_stall && data_cntr >= data_length - 1) begin
-                    nstate = stCRC;
-                end
-                if (data_length > $size(
-                        data_length
-                    )'(pMAX_PAYLOAD_DW) + 1'b1) begin  // payload length + header exceeds max
-                    nstate       = stIDLE;
-                    inc_error    = 1'b1;
-                    rsp_complete = 1'b1;
-                end
-            end
-            stCRC: begin
-                nstate     = stCRC;
-                o_msg_wren = i_msg_stall ? 1'b0 : 1'b1;
-                o_msg_data = crc_calc;
-                if (!i_msg_stall) begin
-                    nstate       = stIDLE;
-                    rsp_complete = 1'b1;
-                end
-            end
-            default: begin
-                nstate    = stIDLE;
-                inc_error = 1'b1;
-            end
-        endcase
-    end
+    assign o_tx_valid = (state != stIDLE);
+    assign o_tx_data = cur_word[byte_idx*8+:8];
+    assign word_done = o_tx_valid && i_tx_ready && byte_idx == 2'd3;
 
     always_ff @(posedge i_clk) begin
         if (!i_rst_n) begin
+            state      <= stIDLE;
+            byte_idx   <= '0;
+            words_left <= '0;
+            rd_addr    <= '0;
             o_rsp_sent <= 1'b0;
+            error_cntr <= '0;
         end else begin
             o_rsp_sent <= 1'b0;
-            if (rsp_complete) begin
-                o_rsp_sent <= 1'b1;
+            if (o_tx_valid && i_tx_ready) begin
+                byte_idx <= byte_idx + 2'd1;
             end
+            case (state)
+                stIDLE: begin
+                    byte_idx <= '0;
+                    if (i_rsp_ready) begin
+                        if (i_rsp_hdr.payload_length >
+                            pPAYLOAD_LENGTH_WIDTH'(pMAX_PAYLOAD_DW)) begin
+                            error_cntr <= error_cntr + 8'd1;
+                            o_rsp_sent <= 1'b1;
+                        end else begin
+                            cur_word   <= hdr_out;
+                            words_left <= i_rsp_hdr.payload_length;
+                            rd_addr    <= '0;  // payload[0] is read while the header is sent
+                            state      <= stSEND;
+                        end
+                    end
+                end
+                stSEND: begin
+                    if (word_done) begin
+                        if (words_left != '0) begin
+                            cur_word   <= rd_data;
+                            words_left <= words_left - 1'b1;
+                            rd_addr    <= rd_addr + 1'b1;
+                        end else begin
+                            cur_word <= crc_calc;
+                            state    <= stCRC;
+                        end
+                    end
+                end
+                stCRC: begin
+                    if (word_done) begin
+                        o_rsp_sent <= 1'b1;
+                        state      <= stIDLE;
+                    end
+                end
+                default: begin
+                    state <= stIDLE;
+                end
+            endcase
         end
+    end
+
+    assign o_error_count = error_cntr;
+
+    // ────────────────────────────────────────────────
+    // CRC: header + payload words, one byte per clock (MSB byte first)
+    // ────────────────────────────────────────────────
+    assign crc_from_init = (state == stIDLE) && i_rsp_ready &&
+        (i_rsp_hdr.payload_length <= pPAYLOAD_LENGTH_WIDTH'(pMAX_PAYLOAD_DW));
+    assign crc_start = crc_from_init || (state == stSEND && word_done && words_left != '0);
+    assign crc_word = crc_from_init ? msg_data_t'(hdr_out) : rd_data;
+
+    logic [23:0] crc_bytes;  // remaining bytes of the word, MSB first
+    logic [ 1:0] crc_left;
+
+    always_ff @(posedge i_clk) begin
+        if (!i_rst_n) begin
+            crc_calc <= pCRC_INIT;
+            crc_left <= '0;
+        end else if (crc_start) begin
+            crc_calc  <= crc32_update_byte(crc_from_init ? pCRC_INIT : crc_calc, crc_word[31:24]);
+            crc_bytes <= crc_word[23:0];
+            crc_left  <= 2'd3;
+        end else if (crc_left != '0) begin
+            crc_calc  <= crc32_update_byte(crc_calc, crc_bytes[23:16]);
+            crc_bytes <= {crc_bytes[15:0], 8'h00};
+            crc_left  <= crc_left - 2'd1;
+        end
+    end
+
+    // ────────────────────────────────────────────────
+    // Payload buffer (M9K): written by the system, read while sending
+    // ────────────────────────────────────────────────
+    (* ramstyle = "M9K" *) msg_data_t rsp_ram[pMAX_PAYLOAD_DW];
+
+    always_ff @(posedge i_clk) begin
+        if (i_rsp_wr_en) begin
+            rsp_ram[i_rsp_wr_addr] <= i_rsp_wr_data;
+        end
+        rd_data <= rsp_ram[rd_addr[pPAYLOAD_ADDR_WIDTH-1:0]];
     end
 
 endmodule

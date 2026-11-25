@@ -5,7 +5,6 @@
 get_filename_component(MODULE_NAME ${CMAKE_CURRENT_LIST_FILE} NAME_WE)
 # # module source files
 set(SOURCES
-    ${INCLUDE_DIR}/protocol_pkg.sv
     ${CMAKE_CURRENT_LIST_DIR}/src/${MODULE_NAME}.sv
 )
 # # module-specific lint options

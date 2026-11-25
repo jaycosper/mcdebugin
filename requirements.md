@@ -303,7 +303,7 @@ Reference: https://arcarc.xmission.com/Web%20Archives/ionpool.net%20(Dec-31-2020
 
 | # | Item | Notes |
 |---|------|-------|
-| 1 | Link implementation | **Decided:** UART over LVDS at 10 Mbit/s (§6). Remaining: pick handheld LVDS driver/receiver parts; rework the pod's `lvds_rxtx`/`stream_*` layer into a UART PHY (message layer stays); choose a pod sys_clk that oversamples 10 Mbit/s cleanly. |
+| 1 | Link implementation | **Decided:** UART over LVDS at 10 Mbit/s (§6). Pod side implemented (`uart_phy`, 125 MHz sys_clk with a fractional bit timer; idle gap ≥ 40 bit times = message boundary, so the handheld must send each message without pausing that long). Remaining: handheld LVDS driver/receiver parts; fail-safe biasing on the pod's LVDS receiver so an unplugged cable idles high. |
 | 2 | Breakpoints in emulation mode | TBD. Users mostly lack target source code and are looking for bad ICs and broken/shorted traces, so the use case is unclear. Revisit if a concrete use appears. |
 | 3 | Signature analysis details | Probe front-end design (thresholds, input protection, floating detection); pod sample point vs cable delay; manual-compatible stimulus setups (later); pulse injection (TBD) |
 | 4 | Z80 core for emulation mode | Fit in the pod FPGA with the test-mode logic (10M08 = 8K LEs; T80-class core ≈ 2–3K LEs) |
