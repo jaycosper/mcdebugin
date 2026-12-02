@@ -1,6 +1,7 @@
-# Pin assignments for the pod board: MAX 10 10M08SCM153C8G (8 x 8 mm M153 MBGA, 0.5 mm pitch)
+# Pin assignments for the pod board: MAX 10 10M08SAM153C8G (8 x 8 mm M153 MBGA, 0.5 mm pitch).
+# The 10M08SCM153C8G (no ADC) has the same user I/O balls.
 #
-# Ball map and rationale: docs/pod-pinout.md. Source this from the project Tcl after project_new.
+# Ball map and rationale: docs/pod-pinout.md; parts and board decisions: docs/pod-hardware.md. Source this from the project Tcl after project_new.
 #
 # Orientation: not rotated. Ball A1 (package pin-1 corner) points toward Z80 DIP pin 1, so the FPGA's
 # left edge (banks 1A/1B/2) faces DIP pins 1-20, its right edge (banks 6/5) faces pins 40-21, its top
@@ -52,6 +53,28 @@ set_location_assignment PIN_B12  -to {io_tgt_a[8]}       ;# DIP 38 A8      bank 
 set_location_assignment PIN_A11  -to {io_tgt_a[9]}       ;# DIP 39 A9      bank 8
 set_location_assignment PIN_A9   -to {io_tgt_a[10]}      ;# DIP 40 A10     bank 8
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to io_tgt_*
+
+# ---- Level translators: five 74LVC8T245, A side = FPGA (3.3 V), B side = target (+5 V from DIP pin 11) ----
+# Index: 0 = D0-D7, 1 = A0-A7, 2 = A8-A15, 3 = CPU outputs (/M1 /MREQ /IORQ /RD /WR /RFSH /HALT /BUSACK),
+# 4 = CPU inputs (CLK /WAIT /INT /NMI /BUSREQ /RESET). DIR = 1: A -> B (pod drives the target).
+# OE_n = 1: both sides Hi-Z; each OE_n has an external pull-up so the translators stay off until configured.
+set_location_assignment PIN_E2   -to {o_xlat_dir[0]}      ;# D0-D7, toggles every read/write
+set_location_assignment PIN_H3   -to {o_xlat_oe_n[0]}
+set_location_assignment PIN_C14  -to {o_xlat_dir[1]}      ;# A0-A7
+set_location_assignment PIN_E14  -to {o_xlat_oe_n[1]}
+set_location_assignment PIN_B6   -to {o_xlat_dir[2]}      ;# A8-A15
+set_location_assignment PIN_B7   -to {o_xlat_oe_n[2]}
+set_location_assignment PIN_L11  -to {o_xlat_dir[3]}      ;# CPU outputs
+set_location_assignment PIN_K11  -to {o_xlat_oe_n[3]}
+set_location_assignment PIN_L5   -to {o_xlat_dir[4]}      ;# CPU inputs
+set_location_assignment PIN_J5   -to {o_xlat_oe_n[4]}
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to o_xlat_*
+
+# ---- Status LED (active low) ----
+set_location_assignment PIN_B11  -to o_led_n
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to o_led_n
+
+# Target +5 V sense: divider into ANAIN1 (ball D4), dedicated ADC input, assigned by the ADC IP, not here.
 
 # ---- Board clock: oscillator into dedicated clock input CLK1p (bank 2), feeds main_pll ----
 set_location_assignment PIN_K4   -to i_osc_clk
