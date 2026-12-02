@@ -19,6 +19,12 @@ void USART6_IRQHandler(void);
 #define TX_FLAGS \
     (DMA_HIFCR_CTCIF6 | DMA_HIFCR_CHTIF6 | DMA_HIFCR_CTEIF6 | DMA_HIFCR_CDMEIF6 | DMA_HIFCR_CFEIF6)
 
+// Transceiver enables (docs/hw-spec.md §1.5)
+#define PHY_PORT      GPIOF
+#define PHY_DE_PIN    15u  // active high
+#define PHY_RE_PIN    14u  // active low
+#define PHY_SETTLE_US 10u  // enable/disable times are tens of ns; generous
+
 // DMA buffers must be in SRAM (not CCM): .bss is.
 static uint32_t tx_buf[POD_MSG_MAX_WORDS];
 static uint32_t rx_dma[RX_DMA_BYTES / 4u];
@@ -33,7 +39,17 @@ static void rx_arm(void) {
     RX_STREAM->CR |= DMA_SxCR_EN;
 }
 
+static void phy_init(void) {
+    RCC->AHB1ENR |= RCC_AHB1ENR_GPIOFEN;
+    (void)RCC->AHB1ENR;
+    // output levels first, so the pins come up with driver off and receiver off
+    PHY_PORT->BSRR = (1u << (PHY_DE_PIN + 16u)) | (1u << PHY_RE_PIN);
+    gpio_config(PHY_PORT, PHY_DE_PIN, GPIO_MODE_OUT, 0, GPIO_PULL_NONE, GPIO_SPEED_LOW);
+    gpio_config(PHY_PORT, PHY_RE_PIN, GPIO_MODE_OUT, 0, GPIO_PULL_NONE, GPIO_SPEED_LOW);
+}
+
 void pod_uart_init(void) {
+    phy_init();
     RCC->AHB1ENR |= RCC_AHB1ENR_GPIOGEN | RCC_AHB1ENR_DMA2EN;
     RCC->APB2ENR |= RCC_APB2ENR_USART6EN;
     (void)RCC->APB2ENR;
@@ -129,6 +145,33 @@ static void uart_flush_rx(void *ctx) {
     NVIC_DisableIRQ(USART6_IRQn);
     mailbox_len = 0;
     NVIC_EnableIRQ(USART6_IRQn);
+}
+
+void pod_uart_set_driver(bool on) {
+    PHY_PORT->BSRR = on ? (1u << PHY_DE_PIN) : (1u << (PHY_DE_PIN + 16u));
+}
+
+void pod_uart_set_receiver(bool on) {
+    PHY_PORT->BSRR = on ? (1u << (PHY_RE_PIN + 16u)) : (1u << PHY_RE_PIN);
+}
+
+bool pod_uart_driver_on(void) { return (PHY_PORT->ODR & (1u << PHY_DE_PIN)) != 0; }
+
+bool pod_uart_receiver_on(void) { return (PHY_PORT->ODR & (1u << PHY_RE_PIN)) == 0; }
+
+void pod_uart_link_enable(bool on) {
+    if (on) {
+        pod_uart_set_receiver(true);
+        bsp_delay_us(PHY_SETTLE_US);
+        pod_uart_set_driver(true);
+    } else {
+        pod_uart_set_driver(false);
+        bsp_delay_us(PHY_SETTLE_US);
+        pod_uart_set_receiver(false);
+    }
+    // anything that arrived while the receiver output was switching is not a response
+    bsp_delay_us(PHY_SETTLE_US);
+    uart_flush_rx(NULL);
 }
 
 static uint32_t uart_now_us(void *ctx) {
