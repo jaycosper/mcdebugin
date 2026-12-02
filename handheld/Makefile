@@ -1,0 +1,75 @@
+# Handheld (STM32) firmware. Wraps two CMake + Ninja build trees:
+#   _build/host    native gcc: unit tests (with address/UB sanitizers)
+#   _build/target  arm-none-eabi-gcc: firmware for the board in scripts/toolchain-arm-none-eabi.cmake
+#
+# Options (cached in the build tree until 'make clean'):
+#   GENERATOR=Ninja            CMake generator ("Unix Makefiles" works too)
+#   ARM_TOOLCHAIN_DIR=<bin>    where arm-none-eabi-gcc lives, if not on PATH
+#   SANITIZE=OFF               host build without sanitizers
+
+HOST_DIR   := _build/host
+TARGET_DIR := _build/target
+GENERATOR  ?= Ninja
+
+HOST_ARGS   := $(if $(SANITIZE),-DMCD_SANITIZE=$(SANITIZE))
+TARGET_ARGS := -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/scripts/toolchain-arm-none-eabi.cmake \
+               $(if $(ARM_TOOLCHAIN_DIR),-DARM_TOOLCHAIN_DIR=$(ARM_TOOLCHAIN_DIR))
+
+.PHONY: all init-host init-target test build flash format format-check lint precheck clean distclean help
+
+all: test build
+
+# Configure once (a failed configure is removed so it is retried); afterwards the generated build reruns CMake itself when a .cmake file changes.
+init-host:
+	@test -f $(HOST_DIR)/CMakeCache.txt || cmake -S . -B $(HOST_DIR) -G "$(GENERATOR)" $(HOST_ARGS) \
+		|| { rm -rf $(HOST_DIR); exit 1; }
+
+init-target:
+	@test -f $(TARGET_DIR)/CMakeCache.txt || cmake -S . -B $(TARGET_DIR) -G "$(GENERATOR)" $(TARGET_ARGS) \
+		|| { rm -rf $(TARGET_DIR); exit 1; }
+
+# Build and run every module's unit tests
+test: init-host
+	@cmake --build $(HOST_DIR) --target unit-tests
+	@ctest --test-dir $(HOST_DIR) --output-on-failure
+
+# One module's unit tests, e.g. make test-pod_client
+test-%: init-host
+	@cmake --build $(HOST_DIR) --target test-$*
+
+# Firmware: _build/target/handheld.elf/.bin/.hex
+build: init-target
+	@cmake --build $(TARGET_DIR)
+
+# Program over the Nucleo's ST-LINK (OpenOCD)
+flash: init-target
+	@cmake --build $(TARGET_DIR) --target flash
+
+format: init-host
+	@cmake --build $(HOST_DIR) --target format
+
+format-check: init-host
+	@cmake --build $(HOST_DIR) --target format-check
+
+lint: init-host
+	@cmake --build $(HOST_DIR) --target lint
+
+precheck: format-check lint test
+
+clean:
+	rm -rf _build
+
+# also drop the fetched CMSIS sources (.deps)
+distclean: clean
+	rm -rf .deps
+
+help:
+	@echo "make test           build + run all unit tests (host)"
+	@echo "make test-<module>  one module's unit tests, e.g. make test-pod_client"
+	@echo "make build          firmware -> _build/target/handheld.elf (arm-none-eabi-gcc)"
+	@echo "make flash          build and program over ST-LINK (openocd)"
+	@echo "make format         clang-format in place;  make format-check  to only check"
+	@echo "make lint           cppcheck"
+	@echo "make precheck       format-check + lint + test"
+	@echo "make clean          remove _build;  make distclean  also removes .deps (CMSIS)"
+	@echo "Options: GENERATOR=Ninja|\"Unix Makefiles\"  ARM_TOOLCHAIN_DIR=<bin>  SANITIZE=OFF"
