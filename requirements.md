@@ -177,7 +177,7 @@ Design note: `fw/generic-pod/docs/clocking.md`.
 | Pod side | FPGA native LVDS I/O, no transceivers; UART receiver oversamples on sys_clk |
 | Framing | Message boundaries by idle gap (USART idle-line detect on the handheld) plus header marker/length |
 | Integrity | Every message CRC-protected; link must recover from a lost or corrupted message without a power cycle |
-| Message format | Header (marker, payload length, tag, cmd/rsp code) + up to 128 B payload + CRC-32/MPEG-2 (matches the STM32 hardware CRC unit) |
+| Message format | Header (marker, payload length, tag, cmd/rsp code) + up to 256 B payload (128 B of memory data per READ/WRITE) + CRC-32/MPEG-2 (matches the STM32 hardware CRC unit) |
 
 ## 6.2 Performance requirements
 
@@ -218,6 +218,8 @@ These set the link rate. Block operations run on the pod, so only commands and r
 | Current pod firmware: 250 Mbit/s soft-LVDS, 8b10b | 2+ | n/a | **Not drivable by an STM32**; would need an FPGA/bridge in the handheld |
 
 # 7. Command Set (initial)
+
+Encoding (codes, payload layouts, error responses): `docs/pod-commands.md`.
 
 Common to all target CPUs. The pod answers every command with exactly one response.
 
