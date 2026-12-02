@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "crc32_mpeg2.h"
+
 // docs/pod-link-protocol.md §2
 static const uint32_t kVector1[] = {0xA5000001u};
 static const uint32_t kVector2[] = {0xA5020701u, 0x12345678u, 0xDEADBEEFu};
@@ -138,13 +140,42 @@ static pod_result_t check_unknown(pod_cmd_t *cmd) {
     return r == POD_RES_OK ? POD_RES_MISMATCH : r;
 }
 
+#define ROM_CRC_END        0x00FFu
+#define ROM_CRC_PASSES     2u
+#define ROM_CRC_POLL_US    200u
+#define ROM_CRC_TIMEOUT_US 100000u
+
+static pod_result_t check_rom_crc(pod_cmd_t *cmd, pod_test_status_t *st) {
+    pod_result_t r = pod_cmd_rom_crc(cmd, 0, ROM_CRC_END, ROM_CRC_PASSES);
+    if (r != POD_RES_OK) {
+        return r;
+    }
+    r = pod_cmd_test_wait(cmd, st, ROM_CRC_POLL_US, ROM_CRC_TIMEOUT_US);
+    if (r == POD_RES_TIMEOUT) {
+        pod_cmd_stop_test(cmd, st);
+    }
+    if (r != POD_RES_OK) {
+        return r;
+    }
+    uint32_t crc = CRC32_MPEG2_INIT;
+    for (uint32_t i = 0; i <= ROM_CRC_END; i++) {
+        crc = crc32_mpeg2_update_byte(crc, 0xFFu);
+    }
+    if (st->kind != PODT_ROM_CRC || !st->done || st->passes != ROM_CRC_PASSES || st->crc_changed ||
+        st->crc_last != crc || st->err_count != 0) {
+        return POD_RES_MISMATCH;
+    }
+    return POD_RES_OK;
+}
+
 pod_result_t pod_bringup_commands(pod_cmd_t *cmd, pod_bringup_cmd_results_t *out) {
     memset(out, 0, sizeof *out);
     out->status = check_status(cmd, &out->status_info);
     out->clock = check_clock(cmd, &out->clock_info);
     out->read = check_read(cmd);
     out->unknown = check_unknown(cmd);
-    const pod_result_t all[] = {out->status, out->clock, out->read, out->unknown};
+    out->rom_crc = check_rom_crc(cmd, &out->test_status);
+    const pod_result_t all[] = {out->status, out->clock, out->read, out->unknown, out->rom_crc};
     for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
         if (all[i] != POD_RES_OK) {
             return all[i];

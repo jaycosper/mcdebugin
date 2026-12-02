@@ -16,6 +16,12 @@
 // Fold one word into a running CRC.
 uint32_t crc32_mpeg2_update(uint32_t crc, uint32_t word);
 
+// Fold one byte in, MSB first (the pod's crc32_update_byte; used for ROM CRC / read-loop CRCs).
+uint32_t crc32_mpeg2_update_byte(uint32_t crc, uint8_t byte);
+
+// CRC of n bytes in order, starting from CRC32_MPEG2_INIT.
+uint32_t crc32_mpeg2_bytes(const uint8_t *bytes, size_t n);
+
 // CRC of n words, starting from CRC32_MPEG2_INIT. Matches the pod_crc_fn signature (pod_link.h).
 uint32_t crc32_mpeg2_words(const uint32_t *words, size_t n);
 

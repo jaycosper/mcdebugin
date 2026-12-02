@@ -28,6 +28,17 @@ void console_write(const char *s, size_t n) {
     }
 }
 
+int console_getc(void) {
+    uint32_t sr = USART3->SR;
+    if (sr & (USART_SR_RXNE | USART_SR_ORE | USART_SR_FE | USART_SR_NE)) {
+        uint8_t c = (uint8_t)USART3->DR;  // SR then DR read also clears the error flags
+        if (sr & USART_SR_RXNE) {
+            return c;
+        }
+    }
+    return -1;
+}
+
 int console_printf(const char *fmt, ...) {
     char buf[256];
     va_list ap;

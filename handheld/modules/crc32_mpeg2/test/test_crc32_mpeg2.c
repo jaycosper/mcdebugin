@@ -52,6 +52,15 @@ static void test_residue_zero(void) {
     TEST_ASSERT_EQ_U32(0u, crc32_mpeg2_words(msg, 4));
 }
 
+// The public bytewise API (pod ROM CRC) against the catalogue check value and the local reference.
+static void test_bytes_check_value(void) {
+    const uint8_t s[] = "123456789";
+    TEST_ASSERT_EQ_U32(0x0376E6E7u, crc32_mpeg2_bytes(s, 9));
+    TEST_ASSERT_EQ_U32(update_byte(0xCAFEF00Du, 0x5Au),
+                       crc32_mpeg2_update_byte(0xCAFEF00Du, 0x5Au));
+    TEST_ASSERT_EQ_U32(CRC32_MPEG2_INIT, crc32_mpeg2_bytes(s, 0));
+}
+
 int main(void) {
     RUN_TEST(test_vector_header_only);
     RUN_TEST(test_vector_with_payload);
@@ -59,5 +68,6 @@ int main(void) {
     RUN_TEST(test_catalogue_check_value);
     RUN_TEST(test_word_equals_four_bytes);
     RUN_TEST(test_residue_zero);
+    RUN_TEST(test_bytes_check_value);
     return TEST_REPORT();
 }

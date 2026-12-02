@@ -49,7 +49,9 @@ typedef struct {
     pod_result_t clock;    // GET_CLOCK: no target clock, running on internal, tick 125 MHz
     pod_result_t read;     // READ 128 bytes of memory at 0: all 0xFF
     pod_result_t unknown;  // unassigned code 0x7E: error response ERR_UNKNOWN_CMD
+    pod_result_t rom_crc;  // background ROM_CRC of 0x0000-0x00FF, 2 passes: done, CRC of 0xFFs
     pod_status_info_t status_info;
+    pod_test_status_t test_status;
     pod_clock_info_t clock_info;
 } pod_bringup_cmd_results_t;
 
