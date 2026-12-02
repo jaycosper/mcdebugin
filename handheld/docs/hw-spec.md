@@ -141,6 +141,11 @@ kit with 3.3 V single-ended signals:
   within 10 % of the cable impedance (datasheet).
 - **ESD protection** at the cable connector: the SN65LVDS180's bus pins are not rated for
   connector-level ESD. Choose a low-capacitance TVS array (open).
+- **Clock accuracy:** this Nucleo's probe runs J-Link OB firmware, which provides no 8 MHz MCO,
+  so SYSCLK comes from the 16 MHz HSI (factory-trimmed to about ±1 % at 25 °C, much wider over
+  temperature). The 10 Mbit/s UART tolerates a few % of total error between both ends, so this is
+  fine on the bench. The handheld design needs a crystal (HSE) anyway. On the Nucleo, fitting the
+  X3 crystal footprint (MB1137) or an external 8 MHz clock on PH0 restores HSE.
 - **Pod detect:** a signal (or periodic GET_STATUS) to enable the driver only while a pod is
   connected.
 
