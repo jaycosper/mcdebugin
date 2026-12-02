@@ -20,17 +20,17 @@ typedef struct {
 typedef struct {
     // simulated clock
     uint32_t now;
-    uint32_t tick_us;           // advance per now_us() call (default 1)
-    uint32_t response_delay_us; // time from send to response becoming receivable (default 20)
+    uint32_t tick_us;            // advance per now_us() call (default 1)
+    uint32_t response_delay_us;  // time from send to response becoming receivable (default 20)
 
     // fault injection, each consumed one event at a time
-    unsigned drop_commands;     // commands lost on the way to the pod
-    unsigned drop_responses;    // responses lost on the way back
-    unsigned corrupt_responses; // responses with one bit flipped (CRC error)
-    unsigned stale_responses;   // send an extra valid response with the previous tag first
-    unsigned refuse_sends;      // transport send() returns false
-    unsigned rewrite_response;  // apply rewrite_xor to the next response payload word 0 (and
-    uint32_t rewrite_xor;       //   recompute the CRC, so it is valid but wrong)
+    unsigned drop_commands;      // commands lost on the way to the pod
+    unsigned drop_responses;     // responses lost on the way back
+    unsigned corrupt_responses;  // responses with one bit flipped (CRC error)
+    unsigned stale_responses;    // send an extra valid response with the previous tag first
+    unsigned refuse_sends;       // transport send() returns false
+    unsigned rewrite_response;   // apply rewrite_xor to the next response payload word 0 (and
+    uint32_t rewrite_xor;        //   recompute the CRC, so it is valid but wrong)
 
     // pod state
     uint8_t mode;
@@ -42,7 +42,7 @@ typedef struct {
     // pod-side counters, like the pod's own
     unsigned rx_good;
     unsigned rx_crc_errors;
-    unsigned rx_dropped;        // bad marker / length / short / framing
+    unsigned rx_dropped;  // bad marker / length / short / framing
     unsigned last_tag_seen;
 
     // last frame as received, for byte-level checks

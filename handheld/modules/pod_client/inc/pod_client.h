@@ -35,23 +35,23 @@ typedef struct {
 } pod_client_config_t;
 
 #define POD_CLIENT_DEFAULT_TIMEOUT_US 2000u
-#define POD_CLIENT_DEFAULT_ATTEMPTS 3u
+#define POD_CLIENT_DEFAULT_ATTEMPTS   3u
 
 typedef struct {
-    uint32_t commands;    // pod_client_start() calls accepted
-    uint32_t sends;       // messages sent, including retries
-    uint32_t retries;     // sends after a time-out
-    uint32_t ok;          // commands completed with a valid response
-    uint32_t failed;      // commands that ran out of attempts
-    uint32_t timeouts;    // attempts that timed out
-    uint32_t send_busy;   // transport refused a send
-    uint32_t rx_frames;   // frames received
+    uint32_t commands;   // pod_client_start() calls accepted
+    uint32_t sends;      // messages sent, including retries
+    uint32_t retries;    // sends after a time-out
+    uint32_t ok;         // commands completed with a valid response
+    uint32_t failed;     // commands that ran out of attempts
+    uint32_t timeouts;   // attempts that timed out
+    uint32_t send_busy;  // transport refused a send
+    uint32_t rx_frames;  // frames received
     uint32_t rx_short;
     uint32_t rx_marker;
     uint32_t rx_length;
     uint32_t rx_framing;
     uint32_t rx_crc;
-    uint32_t rx_stale;    // valid message with the wrong tag
+    uint32_t rx_stale;       // valid message with the wrong tag
     uint32_t rx_unexpected;  // valid message while no command was outstanding
 } pod_client_stats_t;
 
@@ -86,8 +86,8 @@ void pod_client_init(pod_client_t *c, const pod_transport_t *transport, pod_crc_
 pod_result_t pod_client_start(pod_client_t *c, uint8_t code, const uint32_t *payload,
                               uint8_t len_words);
 
-// Advance the outstanding command. Returns POD_RES_PENDING while waiting, POD_RES_OK with *rsp filled
-// when a valid response with the matching tag arrives, or POD_RES_TIMEOUT after the last
+// Advance the outstanding command. Returns POD_RES_PENDING while waiting, POD_RES_OK with *rsp
+// filled when a valid response with the matching tag arrives, or POD_RES_TIMEOUT after the last
 // attempt timed out. With nothing outstanding it drains (and counts) stray frames and returns
 // POD_RES_ARG.
 pod_result_t pod_client_poll(pod_client_t *c, pod_response_t *rsp);

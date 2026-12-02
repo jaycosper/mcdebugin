@@ -6,7 +6,12 @@
 
 enum { GPIO_MODE_IN = 0u, GPIO_MODE_OUT = 1u, GPIO_MODE_AF = 2u, GPIO_MODE_ANALOG = 3u };
 enum { GPIO_PULL_NONE = 0u, GPIO_PULL_UP = 1u, GPIO_PULL_DOWN = 2u };
-enum { GPIO_SPEED_LOW = 0u, GPIO_SPEED_MEDIUM = 1u, GPIO_SPEED_HIGH = 2u, GPIO_SPEED_VERY_HIGH = 3u };
+enum {
+    GPIO_SPEED_LOW = 0u,
+    GPIO_SPEED_MEDIUM = 1u,
+    GPIO_SPEED_HIGH = 2u,
+    GPIO_SPEED_VERY_HIGH = 3u
+};
 
 // Configure one pin; af is ignored unless mode is GPIO_MODE_AF. Push-pull output type.
 static inline void gpio_config(GPIO_TypeDef *port, unsigned pin, uint32_t mode, uint32_t af,

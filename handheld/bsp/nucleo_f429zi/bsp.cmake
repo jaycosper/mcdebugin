@@ -22,6 +22,7 @@ set(BSP_SOURCES
     ${BOARD_DIR}/src/console.c
     ${BOARD_DIR}/src/crc_hw.c
     ${BOARD_DIR}/src/pod_uart.c
+    ${BOARD_DIR}/src/syscalls.c
 )
 add_library(bsp OBJECT ${BSP_SOURCES})
 target_include_directories(bsp PUBLIC ${BOARD_DIR}/inc)

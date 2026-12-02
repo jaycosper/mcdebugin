@@ -20,10 +20,10 @@
 #include "pod_bringup.h"
 #include "pod_uart.h"
 
-#define CYCLES_PER_US (BSP_SYSCLK_HZ / 1000000u)
-#define FAULT_WAIT_US 1000u
+#define CYCLES_PER_US  (BSP_SYSCLK_HZ / 1000000u)
+#define FAULT_WAIT_US  1000u
 #define LATENCY_ROUNDS 1000u
-#define RANDOM_BATCH 200u
+#define RANDOM_BATCH   200u
 
 static pod_client_t client;
 static pod_cmd_t cmd;
@@ -83,18 +83,20 @@ static void test_commands(void) {
     const pod_clock_info_t *clk = &res.clock_info;
     report("[5] GET_STATUS", res.status);
     if (res.status == POD_RES_OK) {
-        console_printf("    pod type %u, firmware %u.%u.%u git %07lx%s, mode %u, link rx errors %u, "
-                       "dropped cmds %u, dropped rsps %u\r\n",
-                       st->pod_type, st->fw_major, st->fw_minor, st->fw_patch,
-                       (unsigned long)st->git_hash, st->git_state ? "-dirty" : "", st->mode,
-                       st->link_rx_errors, st->link_dropped_cmds, st->link_dropped_rsps);
+        console_printf(
+            "    pod type %u, firmware %u.%u.%u git %07lx%s, mode %u, link rx errors %u, "
+            "dropped cmds %u, dropped rsps %u\r\n",
+            st->pod_type, st->fw_major, st->fw_minor, st->fw_patch, (unsigned long)st->git_hash,
+            st->git_state ? "-dirty" : "", st->mode, st->link_rx_errors, st->link_dropped_cmds,
+            st->link_dropped_rsps);
     }
     report("[5] GET_CLOCK (no target: absent, internal)", res.clock);
     if (res.clock == POD_RES_OK || res.clock == POD_RES_MISMATCH) {
-        console_printf("    present %u, internal %u, target %lu Hz, losses %u, glitches %u, "
-                       "tick %lu Hz\r\n",
-                       clk->present, clk->internal, (unsigned long)pod_clock_hz(clk), clk->losses,
-                       clk->glitches, (unsigned long)clk->tick_hz);
+        console_printf(
+            "    present %u, internal %u, target %lu Hz, losses %u, glitches %u, "
+            "tick %lu Hz\r\n",
+            clk->present, clk->internal, (unsigned long)pod_clock_hz(clk), clk->losses,
+            clk->glitches, (unsigned long)clk->tick_hz);
     }
     report("[5] READ 128 bytes = 0xFF", res.read);
     report("[5] unassigned code -> ERR_UNKNOWN_CMD", res.unknown);
@@ -123,14 +125,15 @@ static void test_latency(void) {
         return;
     }
     uint32_t avg = (uint32_t)(sum / ok);
-    console_printf("[6] latency, 8-byte ECHO, %lu/%u ok: min %lu.%02lu us, avg %lu.%02lu us, "
-                   "max %lu.%02lu us (target ~40 us)\r\n",
-                   (unsigned long)ok, LATENCY_ROUNDS, (unsigned long)(min / CYCLES_PER_US),
-                   (unsigned long)(min % CYCLES_PER_US * 100u / CYCLES_PER_US),
-                   (unsigned long)(avg / CYCLES_PER_US),
-                   (unsigned long)(avg % CYCLES_PER_US * 100u / CYCLES_PER_US),
-                   (unsigned long)(max / CYCLES_PER_US),
-                   (unsigned long)(max % CYCLES_PER_US * 100u / CYCLES_PER_US));
+    console_printf(
+        "[6] latency, 8-byte ECHO, %lu/%u ok: min %lu.%02lu us, avg %lu.%02lu us, "
+        "max %lu.%02lu us (target ~40 us)\r\n",
+        (unsigned long)ok, LATENCY_ROUNDS, (unsigned long)(min / CYCLES_PER_US),
+        (unsigned long)(min % CYCLES_PER_US * 100u / CYCLES_PER_US),
+        (unsigned long)(avg / CYCLES_PER_US),
+        (unsigned long)(avg % CYCLES_PER_US * 100u / CYCLES_PER_US),
+        (unsigned long)(max / CYCLES_PER_US),
+        (unsigned long)(max % CYCLES_PER_US * 100u / CYCLES_PER_US));
 }
 
 static void run_suite(void) {
@@ -145,15 +148,15 @@ static void print_totals(const pod_bringup_stats_t *s) {
     const pod_client_stats_t *c = &client.stats;
     pod_uart_stats_t u;
     pod_uart_get_stats(&u);
-    console_printf("[3] rounds %lu ok %lu mismatch %lu timeout %lu other %lu | sends %lu retries %lu "
-                   "crc %lu framing %lu stale %lu | uart frames %lu ore %lu fe %lu ne %lu drop %lu\r\n",
-                   (unsigned long)s->rounds, (unsigned long)s->ok, (unsigned long)s->mismatches,
-                   (unsigned long)s->timeouts, (unsigned long)s->other_errors,
-                   (unsigned long)c->sends, (unsigned long)c->retries, (unsigned long)c->rx_crc,
-                   (unsigned long)c->rx_framing, (unsigned long)c->rx_stale,
-                   (unsigned long)u.frames, (unsigned long)u.overruns,
-                   (unsigned long)u.framing_errors, (unsigned long)u.noise_errors,
-                   (unsigned long)u.dropped_frames);
+    console_printf(
+        "[3] rounds %lu ok %lu mismatch %lu timeout %lu other %lu | sends %lu retries %lu "
+        "crc %lu framing %lu stale %lu | uart frames %lu ore %lu fe %lu ne %lu drop %lu\r\n",
+        (unsigned long)s->rounds, (unsigned long)s->ok, (unsigned long)s->mismatches,
+        (unsigned long)s->timeouts, (unsigned long)s->other_errors, (unsigned long)c->sends,
+        (unsigned long)c->retries, (unsigned long)c->rx_crc, (unsigned long)c->rx_framing,
+        (unsigned long)c->rx_stale, (unsigned long)u.frames, (unsigned long)u.overruns,
+        (unsigned long)u.framing_errors, (unsigned long)u.noise_errors,
+        (unsigned long)u.dropped_frames);
 }
 
 int main(void) {
@@ -162,9 +165,10 @@ int main(void) {
     pod_uart_init();
     bsp_led_set(BSP_LED_BLUE, !bsp_clock_from_hse());
 
-    console_printf("\r\nMcDebugin handheld %s%s - pod link bring-up, USART6 %lu bit/s, clock %s\r\n",
-                   MCD_GIT_SHA, MCD_GIT_DIRTY ? "-dirty" : "", (unsigned long)POD_UART_BAUD,
-                   bsp_clock_from_hse() ? "HSE" : "HSI (no ST-LINK MCO)");
+    console_printf(
+        "\r\nMcDebugin handheld %s%s - pod link bring-up, USART6 %lu bit/s, clock %s\r\n",
+        MCD_GIT_SHA, MCD_GIT_DIRTY ? "-dirty" : "", (unsigned long)POD_UART_BAUD,
+        bsp_clock_from_hse() ? "HSE" : "HSI (no ST-LINK MCO)");
 
     pod_client_init(&client, pod_uart_transport(), crc_hw_words, NULL);
     pod_cmd_init(&cmd, &client);
