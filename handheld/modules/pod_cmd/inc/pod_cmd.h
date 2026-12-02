@@ -1,0 +1,106 @@
+// Typed handheld API for the pod command set v0.1 (docs/pod-commands.md).
+//
+// Each call runs one command through pod_client (time-out and retry included) and checks the
+// response: the command's own code with the documented payload length gives POD_RES_OK; the
+// error form (code | 0x80, one word) gives POD_RES_POD_ERROR with the pod's error code and detail
+// in cmd->err / cmd->err_detail; anything else gives POD_RES_BAD_RESPONSE.
+//
+// Bus commands (READ/WRITE/FILL) get a longer time-out that scales with the number of bus cycles
+// (POD_CMD_US_PER_CYCLE each), since the pod responds only once all cycles are done.
+#ifndef POD_CMD_H
+#define POD_CMD_H
+
+#include "pod_client.h"
+
+// Time-out allowance per bus cycle: a 3-4 T-state machine cycle at >= ~0.5 MHz.
+#define POD_CMD_US_PER_CYCLE 8u
+
+typedef struct {
+    pod_client_t *client;
+    uint8_t err;         // enum pod_err of the last POD_RES_POD_ERROR, else 0
+    uint8_t err_detail;  // e.g. offending payload word index for POD_ERR_BAD_PARAM
+    pod_response_t rsp;  // last raw response
+} pod_cmd_t;
+
+void pod_cmd_init(pod_cmd_t *cmd, pod_client_t *client);
+
+// Any command. expect_words < 0 accepts any success payload length. timeout_us = 0 keeps the
+// client's configured time-out.
+pod_result_t pod_cmd_raw(pod_cmd_t *cmd, uint8_t code, const uint32_t *payload, uint8_t len_words,
+                         int expect_words, uint32_t timeout_us);
+
+const char *pod_err_str(uint8_t err);
+
+// ---- Pod and mode -------------------------------------------------------------------------
+
+typedef struct {
+    uint8_t pod_type;  // 1 = Z80
+    uint8_t fw_major, fw_minor, fw_patch;
+    uint32_t git_hash;  // 28 bits
+    uint8_t git_state;  // 0 clean, 0xF dirty
+    uint8_t mode;       // enum pod_mode
+    bool clk_present;
+    bool clk_internal;
+    bool test_running;
+    bool tgt_power;
+    uint16_t tgt_mv;
+    uint8_t link_rx_errors;
+    uint8_t link_dropped_cmds;
+    uint8_t link_dropped_rsps;
+} pod_status_info_t;
+
+pod_result_t pod_cmd_get_status(pod_cmd_t *cmd, pod_status_info_t *out);
+pod_result_t pod_cmd_get_mode(pod_cmd_t *cmd, uint8_t *mode);
+// *now (may be NULL) receives the mode in effect afterwards.
+pod_result_t pod_cmd_set_mode(pod_cmd_t *cmd, uint8_t mode, uint8_t *now);
+
+// ---- Clock ----------------------------------------------------------------------------------
+
+typedef struct {
+    bool present;
+    bool valid;
+    bool internal;
+    uint8_t losses;
+    uint16_t glitches;
+    uint32_t period;  // pod ticks, window average
+    uint32_t high;
+    uint32_t low;
+    uint32_t min_period;
+    uint32_t max_period;
+    uint32_t tick_hz;  // pod tick frequency
+} pod_clock_info_t;
+
+pod_result_t pod_cmd_get_clock(pod_cmd_t *cmd, pod_clock_info_t *out);
+
+// Target clock frequency in Hz from a GET_CLOCK result, 0 if not measured.
+uint32_t pod_clock_hz(const pod_clock_info_t *clk);
+
+typedef struct {
+    uint8_t source;         // enum pod_clk_src
+    uint32_t nco_step;      // internal clock, see pod_nco_step()
+    uint32_t loss_timeout;  // ticks, 0 = never
+} pod_clock_cfg_t;
+
+pod_result_t pod_cmd_get_clock_cfg(pod_cmd_t *cmd, pod_clock_cfg_t *out);
+pod_result_t pod_cmd_set_clock_cfg(pod_cmd_t *cmd, const pod_clock_cfg_t *cfg, bool clear_counts);
+
+pod_result_t pod_cmd_get_bus(pod_cmd_t *cmd, uint16_t *wait_limit, uint8_t *i_reg);
+pod_result_t pod_cmd_set_bus(pod_cmd_t *cmd, uint16_t wait_limit, uint8_t i_reg);
+
+// ---- Bus access (TEST mode) ----------------------------------------------------------------
+// ba: POD_BA(addr, space, fixed). *bs (may be NULL) receives the bus status word.
+
+// n = 1..POD_MAX_RW_BYTES bytes into buf.
+pod_result_t pod_cmd_read(pod_cmd_t *cmd, uint32_t ba, uint8_t *buf, uint16_t n, uint32_t *bs);
+pod_result_t pod_cmd_write(pod_cmd_t *cmd, uint32_t ba, const uint8_t *buf, uint16_t n,
+                           uint32_t *bs);
+// count = 1..65536 write cycles of value.
+pod_result_t pod_cmd_fill(pod_cmd_t *cmd, uint32_t ba, uint32_t count, uint8_t value,
+                          uint32_t *bs);
+
+// ---- Bring-up -----------------------------------------------------------------------------
+
+// ECHO: payload comes back unchanged, else POD_RES_MISMATCH.
+pod_result_t pod_cmd_echo(pod_cmd_t *cmd, const uint32_t *payload, uint8_t len_words);
+
+#endif  // POD_CMD_H

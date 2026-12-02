@@ -2,6 +2,7 @@
 # listed here. Order does not matter (dependencies are resolved by target name).
 
 include(${MODULES_DIR}/crc32_mpeg2/crc32_mpeg2.cmake)
-include(${MODULES_DIR}/pod_link/pod_link.cmake)
+include(${MODULES_DIR}/pod_msg/pod_msg.cmake)
 include(${MODULES_DIR}/pod_client/pod_client.cmake)
+include(${MODULES_DIR}/pod_cmd/pod_cmd.cmake)
 include(${MODULES_DIR}/pod_bringup/pod_bringup.cmake)

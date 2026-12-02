@@ -1,21 +1,23 @@
-#include "pod_link.h"
+#include "pod_msg.h"
 
 #include <string.h>
 
-const char *pod_status_str(pod_status_t status) {
-    switch (status) {
-        case POD_OK: return "ok";
-        case POD_PENDING: return "pending";
-        case POD_ERR_ARG: return "bad argument";
-        case POD_ERR_SHORT: return "short frame";
-        case POD_ERR_MARKER: return "bad marker";
-        case POD_ERR_LENGTH: return "bad length";
-        case POD_ERR_FRAMING: return "framing";
-        case POD_ERR_CRC: return "crc";
-        case POD_ERR_TAG: return "tag mismatch";
-        case POD_ERR_BUSY: return "busy";
-        case POD_ERR_TIMEOUT: return "timeout";
-        case POD_ERR_MISMATCH: return "mismatch";
+const char *pod_result_str(pod_result_t result) {
+    switch (result) {
+        case POD_RES_OK: return "ok";
+        case POD_RES_PENDING: return "pending";
+        case POD_RES_ARG: return "bad argument";
+        case POD_RES_SHORT: return "short frame";
+        case POD_RES_MARKER: return "bad marker";
+        case POD_RES_LENGTH: return "bad length";
+        case POD_RES_FRAMING: return "framing";
+        case POD_RES_CRC: return "crc";
+        case POD_RES_TAG: return "tag mismatch";
+        case POD_RES_BUSY: return "busy";
+        case POD_RES_TIMEOUT: return "timeout";
+        case POD_RES_MISMATCH: return "mismatch";
+        case POD_RES_POD_ERROR: return "pod error";
+        case POD_RES_BAD_RESPONSE: return "bad response";
     }
     return "?";
 }
@@ -39,23 +41,23 @@ void pod_msg_retag(uint32_t *buf, uint8_t tag, pod_crc_fn crc) {
     buf[1 + len] = crc(buf, 1u + len);
 }
 
-pod_status_t pod_msg_decode(const uint32_t *buf, size_t nbytes, pod_crc_fn crc, pod_hdr_t *hdr) {
+pod_result_t pod_msg_decode(const uint32_t *buf, size_t nbytes, pod_crc_fn crc, pod_hdr_t *hdr) {
     if (nbytes < POD_MSG_MIN_BYTES) {
-        return POD_ERR_SHORT;
+        return POD_RES_SHORT;
     }
     pod_hdr_t h = pod_hdr_unpack(buf[0]);
     if (h.marker != POD_MARKER) {
-        return POD_ERR_MARKER;
+        return POD_RES_MARKER;
     }
     if (h.len_words > POD_MAX_PAYLOAD_WORDS) {
-        return POD_ERR_LENGTH;
+        return POD_RES_LENGTH;
     }
     if (nbytes != pod_msg_words(h.len_words) * 4u) {
-        return POD_ERR_FRAMING;
+        return POD_RES_FRAMING;
     }
     if (crc(buf, 1u + h.len_words) != buf[1 + h.len_words]) {
-        return POD_ERR_CRC;
+        return POD_RES_CRC;
     }
     *hdr = h;
-    return POD_OK;
+    return POD_RES_OK;
 }

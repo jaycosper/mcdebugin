@@ -1,10 +1,12 @@
 # CLAUDE.md (handheld)
 
-STM32 firmware for the McDebugin handheld, the link master. See `README.md` for layout, build commands and bring-up. Link spec: `../docs/pod-link-protocol.md`. Where it and `../fw/generic-pod/inc/protocol_pkg.sv` disagree, the pod sources are authoritative.
+STM32 firmware for the McDebugin handheld, the link master. See `README.md` for layout, build commands and bring-up. Link spec: `../docs/pod-link-protocol.md`; command set: `../docs/pod-commands.md`. Where they and the pod sources (`../fw/generic-pod/`) disagree, the pod sources are authoritative.
+
+Protocol constants come from `../fw/common/pod_link.h` (owned by the pod side; the `pod_defs` CMake target). Include it; never copy constants from it or redefine them. The handheld's own names avoid it: results are `pod_result_t`/`POD_RES_*`, whereas `POD_ERR_*` are the pod's error codes from that header.
 
 ## Working rules
 
-- Another agent owns `../fw/` and works in a separate worktree. From here, treat `../fw/`, `../docs/pod-link-protocol.md` and `../requirements.md` as read-only. Report protocol changes to the user instead of editing them. Pick up pod changes with `git merge create-generic-pod`.
+- Another agent owns `../fw/` and works in a separate worktree. From here, treat `../fw/` (including `fw/common/`), `../docs/` and `../requirements.md` as read-only. Report protocol changes to the user instead of editing them. Pick up pod changes with `git merge create-generic-pod`.
 - Stage explicit paths (`git add handheld/...`), never `-A` or `-a`.
 
 ## Commands (from `handheld/`)
@@ -12,8 +14,8 @@ STM32 firmware for the McDebugin handheld, the link master. See `README.md` for 
 ```sh
 make test                 # host unit tests (CTest, ASan/UBSan)
 make test-<module>        # one module
-make build                # firmware, _build/target/handheld.elf
-make flash                # OpenOCD over ST-LINK
+make build                # firmware: _build/target/handheld.elf (link bring-up), blinky.elf (LED hello world)
+make flash                # OpenOCD over ST-LINK (handheld);  make flash-blinky
 make precheck             # format-check + lint + test
 ```
 
@@ -22,7 +24,7 @@ make precheck             # format-check + lint + test
 ## Architecture
 
 - `modules/<name>/` are portable C11, with no hardware access and no dynamic allocation. Each one has `<name>.cmake` (copy an existing one), which calls `create_module_targets()` (`scripts/generic-module.cmake`) to create the library and the `test_<name>`, `test-<name>`, `format-<name>` and `lint-<name>` targets. **A module is not built until it is listed in `prj/sources.cmake`.**
-- Hardware is injected. The CRC is a `pod_crc_fn`: `crc_hw_words` on target, `crc32_mpeg2_words` on host. Link I/O goes through `pod_transport_t`: `bsp/<board>/src/pod_uart.c` on target, `test/support/fake_pod.c` on host. `fake_pod` models the pod's silent-drop rules and has fault injection. Simulated time advances by `tick_us` on each `now_us()` call, so blocking loops terminate.
+- Hardware is injected. The CRC is a `pod_crc_fn`: `crc_hw_words` on target, `crc32_mpeg2_words` on host. Link I/O goes through `pod_transport_t`: `bsp/<board>/src/pod_uart.c` on target, `test/support/fake_pod.c` on host. `fake_pod` models the pod's silent-drop rules and its v0.1 command dispatcher, and has fault injection. When the pod adds or changes commands, update `fake_pod` to match `fw/generic-pod/modules/pod_cmd`. Simulated time advances by `tick_us` on each `now_us()` call, so blocking loops terminate.
 - Unit tests use `test/support/mcd_test.h` (`RUN_TEST`, `TEST_ASSERT_*`, `return TEST_REPORT();`). There are no external test dependencies.
 - `bsp/<board>/` holds register-level CMSIS code (no HAL). It is built as OBJECT libraries so its strong IRQ handlers override the startup file's weak ones. CMSIS and ST device files are fetched into `.deps/` by `scripts/cmsis.cmake`.
 - Target builds select the board through `MCD_PLATFORM`, which `scripts/toolchain-arm-none-eabi.cmake` sets. Host builds use `MCD_PLATFORM=host` and build only the modules and tests.
@@ -32,4 +34,4 @@ make precheck             # format-check + lint + test
 
 - Code passes `-Wall -Wextra -Wpedantic -Werror -Wshadow -Wstrict-prototypes -Wmissing-prototypes`. Interrupt handlers need a prototype.
 - Format with `.clang-format` (Google-based, 4-space indent, 100 columns).
-- Use the `pod_`/`crc32_`/`bsp_` prefix of the owning module. Results are `pod_status_t`.
+- Use the `pod_`/`crc32_`/`bsp_` prefix of the owning module. Results are `pod_result_t`.

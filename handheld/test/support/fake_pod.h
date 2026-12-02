@@ -1,7 +1,9 @@
-// Host model of the pod's link behaviour, behind a pod_transport_t (docs/pod-link-protocol.md
-// §4, §7). Each send() is one idle-terminated frame. The fake validates it the way the pod does
-// (silently dropping bad ones) and queues the echo response: same header, payload copied, fresh
-// CRC. Faults can be injected. Time is simulated: every now_us() call advances it by tick_us.
+// Host model of the pod behind a pod_transport_t (docs/pod-link-protocol.md §4, §7 and
+// docs/pod-commands.md v0.1). Each send() is one idle-terminated frame. The fake validates it the
+// way the pod does (silently dropping bad ones) and answers like the v0.1 command dispatcher:
+// ECHO, status/mode/clock/bus get and set, READ/WRITE/FILL on a 64 KB memory and I/O space
+// (0xFF until written; no target clock, so BS reports INTERNAL), error responses otherwise.
+// Faults can be injected. Time is simulated: every now_us() call advances it by tick_us.
 #ifndef FAKE_POD_H
 #define FAKE_POD_H
 
@@ -29,6 +31,13 @@ typedef struct {
     unsigned refuse_sends;      // transport send() returns false
     unsigned rewrite_response;  // apply rewrite_xor to the next response payload word 0 (and
     uint32_t rewrite_xor;       //   recompute the CRC, so it is valid but wrong)
+
+    // pod state
+    uint8_t mode;
+    uint32_t clock_cfg[3];
+    uint32_t bus_cfg;
+    uint8_t mem[65536];
+    uint8_t io[65536];
 
     // pod-side counters, like the pod's own
     unsigned rx_good;

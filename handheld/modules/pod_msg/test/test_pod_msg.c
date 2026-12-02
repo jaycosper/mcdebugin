@@ -1,6 +1,6 @@
 #include "crc32_mpeg2.h"
 #include "mcd_test.h"
-#include "pod_link.h"
+#include "pod_msg.h"
 
 #define CRC crc32_mpeg2_words
 
@@ -43,8 +43,8 @@ static void test_encode_in_place(void) {
 static void test_encode_max_and_oversize(void) {
     uint32_t payload[POD_MAX_PAYLOAD_WORDS + 1] = {0};
     uint32_t buf[POD_MSG_MAX_WORDS + 1];
-    TEST_ASSERT_EQ_INT(POD_MSG_MAX_WORDS, pod_msg_encode(buf, 0, 0, payload, 32, CRC));
-    TEST_ASSERT_EQ_INT(0, pod_msg_encode(buf, 0, 0, payload, 33, CRC));
+    TEST_ASSERT_EQ_INT(POD_MSG_MAX_WORDS, pod_msg_encode(buf, 0, 0, payload, POD_MAX_PAYLOAD_WORDS, CRC));
+    TEST_ASSERT_EQ_INT(0, pod_msg_encode(buf, 0, 0, payload, POD_MAX_PAYLOAD_WORDS + 1, CRC));
 }
 
 static void test_retag(void) {
@@ -62,7 +62,7 @@ static void test_decode_ok(void) {
     uint32_t buf[POD_MSG_MAX_WORDS];
     size_t n = pod_msg_encode(buf, 0x42, 0x99, payload, 2, CRC);
     pod_hdr_t h = {0};
-    TEST_ASSERT_EQ_INT(POD_OK, pod_msg_decode(buf, n * 4, CRC, &h));
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_msg_decode(buf, n * 4, CRC, &h));
     TEST_ASSERT_EQ_U32(0x42u, h.code);
     TEST_ASSERT_EQ_U32(0x99u, h.tag);
     TEST_ASSERT_EQ_U32(2u, h.len_words);
@@ -73,25 +73,26 @@ static void test_decode_errors(void) {
     pod_hdr_t h;
     size_t n = pod_msg_encode(buf, 0x01, 0x07, (const uint32_t[]){1, 2}, 2, CRC);
 
-    TEST_ASSERT_EQ_INT(POD_ERR_SHORT, pod_msg_decode(buf, 0, CRC, &h));
-    TEST_ASSERT_EQ_INT(POD_ERR_SHORT, pod_msg_decode(buf, 7, CRC, &h));
+    TEST_ASSERT_EQ_INT(POD_RES_SHORT, pod_msg_decode(buf, 0, CRC, &h));
+    TEST_ASSERT_EQ_INT(POD_RES_SHORT, pod_msg_decode(buf, 7, CRC, &h));
     // byte count not matching the header: one short, one long, not a word multiple
-    TEST_ASSERT_EQ_INT(POD_ERR_FRAMING, pod_msg_decode(buf, n * 4 - 4, CRC, &h));
-    TEST_ASSERT_EQ_INT(POD_ERR_FRAMING, pod_msg_decode(buf, n * 4 + 4, CRC, &h));
-    TEST_ASSERT_EQ_INT(POD_ERR_FRAMING, pod_msg_decode(buf, n * 4 - 1, CRC, &h));
+    TEST_ASSERT_EQ_INT(POD_RES_FRAMING, pod_msg_decode(buf, n * 4 - 4, CRC, &h));
+    TEST_ASSERT_EQ_INT(POD_RES_FRAMING, pod_msg_decode(buf, n * 4 + 4, CRC, &h));
+    TEST_ASSERT_EQ_INT(POD_RES_FRAMING, pod_msg_decode(buf, n * 4 - 1, CRC, &h));
 
     buf[2] ^= 0x00010000u;  // single bit flip in the payload
-    TEST_ASSERT_EQ_INT(POD_ERR_CRC, pod_msg_decode(buf, n * 4, CRC, &h));
+    TEST_ASSERT_EQ_INT(POD_RES_CRC, pod_msg_decode(buf, n * 4, CRC, &h));
     buf[2] ^= 0x00010000u;
-    TEST_ASSERT_EQ_INT(POD_OK, pod_msg_decode(buf, n * 4, CRC, &h));
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_msg_decode(buf, n * 4, CRC, &h));
 
     uint32_t bad_marker = buf[0] ^ 0x01000000u;
     uint32_t saved = buf[0];
     buf[0] = bad_marker;
-    TEST_ASSERT_EQ_INT(POD_ERR_MARKER, pod_msg_decode(buf, n * 4, CRC, &h));
+    TEST_ASSERT_EQ_INT(POD_RES_MARKER, pod_msg_decode(buf, n * 4, CRC, &h));
 
-    buf[0] = pod_hdr_pack(0x01, 0x07, 33);
-    TEST_ASSERT_EQ_INT(POD_ERR_LENGTH, pod_msg_decode(buf, 35 * 4, CRC, &h));
+    buf[0] = pod_hdr_pack(0x01, 0x07, POD_MAX_PAYLOAD_WORDS + 1);
+    TEST_ASSERT_EQ_INT(POD_RES_LENGTH,
+                       pod_msg_decode(buf, (POD_MAX_PAYLOAD_WORDS + 3) * 4, CRC, &h));
     buf[0] = saved;
 }
 
@@ -108,16 +109,24 @@ static void test_roundtrip_all_lengths(void) {
         size_t n = pod_msg_encode(buf, len, (uint8_t)(len * 3), payload, len, CRC);
         TEST_ASSERT_EQ_INT(len + 2, n);
         pod_hdr_t h;
-        TEST_ASSERT_EQ_INT(POD_OK, pod_msg_decode(buf, n * 4, CRC, &h));
+        TEST_ASSERT_EQ_INT(POD_RES_OK, pod_msg_decode(buf, n * 4, CRC, &h));
         TEST_ASSERT_EQ_U32(len, h.len_words);
         TEST_ASSERT_EQ_MEM(payload, buf + 1, (size_t)len * 4);
     }
 }
 
+// The shared constants from fw/common/pod_link.h are what this layer is sized by.
+static void test_shared_constants(void) {
+    TEST_ASSERT_EQ_U32(0xA5u, POD_MARKER);
+    TEST_ASSERT_EQ_U32(64u, POD_MAX_PAYLOAD_WORDS);
+    TEST_ASSERT_EQ_U32(264u, POD_MSG_MAX_BYTES);
+    TEST_ASSERT_EQ_U32(pod_hdr_pack(0x01, 0x07, 0x02), POD_HDR(0x01, 0x07, 0x02));
+}
+
 static void test_status_str(void) {
-    TEST_ASSERT(strcmp(pod_status_str(POD_OK), "ok") == 0);
-    TEST_ASSERT(strcmp(pod_status_str(POD_ERR_TIMEOUT), "timeout") == 0);
-    TEST_ASSERT(strcmp(pod_status_str((pod_status_t)999), "?") == 0);
+    TEST_ASSERT(strcmp(pod_result_str(POD_RES_OK), "ok") == 0);
+    TEST_ASSERT(strcmp(pod_result_str(POD_RES_TIMEOUT), "timeout") == 0);
+    TEST_ASSERT(strcmp(pod_result_str((pod_result_t)999), "?") == 0);
 }
 
 int main(void) {
@@ -130,6 +139,7 @@ int main(void) {
     RUN_TEST(test_decode_ok);
     RUN_TEST(test_decode_errors);
     RUN_TEST(test_roundtrip_all_lengths);
+    RUN_TEST(test_shared_constants);
     RUN_TEST(test_status_str);
     return TEST_REPORT();
 }

@@ -35,43 +35,43 @@ static bool send_attempt(pod_client_t *c) {
     return true;
 }
 
-pod_status_t pod_client_start(pod_client_t *c, uint8_t code, const uint32_t *payload,
+pod_result_t pod_client_start(pod_client_t *c, uint8_t code, const uint32_t *payload,
                               uint8_t len_words) {
     if (c->busy) {
-        return POD_ERR_BUSY;
+        return POD_RES_BUSY;
     }
     c->tx_words = pod_msg_encode(c->tx, code, 0, payload, len_words, c->crc);
     if (c->tx_words == 0) {
-        return POD_ERR_ARG;
+        return POD_RES_ARG;
     }
     c->attempts = 0;
     if (!send_attempt(c)) {
-        return POD_ERR_BUSY;
+        return POD_RES_BUSY;
     }
     c->busy = true;
     c->stats.commands++;
-    return POD_OK;
+    return POD_RES_OK;
 }
 
-static void count_rx_error(pod_client_stats_t *s, pod_status_t st) {
+static void count_rx_error(pod_client_stats_t *s, pod_result_t st) {
     switch (st) {
-        case POD_ERR_SHORT: s->rx_short++; break;
-        case POD_ERR_MARKER: s->rx_marker++; break;
-        case POD_ERR_LENGTH: s->rx_length++; break;
-        case POD_ERR_FRAMING: s->rx_framing++; break;
-        case POD_ERR_CRC: s->rx_crc++; break;
+        case POD_RES_SHORT: s->rx_short++; break;
+        case POD_RES_MARKER: s->rx_marker++; break;
+        case POD_RES_LENGTH: s->rx_length++; break;
+        case POD_RES_FRAMING: s->rx_framing++; break;
+        case POD_RES_CRC: s->rx_crc++; break;
         default: break;
     }
 }
 
-pod_status_t pod_client_poll(pod_client_t *c, pod_response_t *rsp) {
+pod_result_t pod_client_poll(pod_client_t *c, pod_response_t *rsp) {
     const pod_transport_t *t = c->transport;
     size_t n;
     while ((n = t->receive(t->ctx, c->rx, sizeof c->rx)) != 0) {
         c->stats.rx_frames++;
         pod_hdr_t h;
-        pod_status_t st = pod_msg_decode(c->rx, n, c->crc, &h);
-        if (st != POD_OK) {
+        pod_result_t st = pod_msg_decode(c->rx, n, c->crc, &h);
+        if (st != POD_RES_OK) {
             count_rx_error(&c->stats, st);
             continue;
         }
@@ -89,34 +89,34 @@ pod_status_t pod_client_poll(pod_client_t *c, pod_response_t *rsp) {
         memcpy(rsp->payload, c->rx + 1, (size_t)h.len_words * sizeof(uint32_t));
         c->busy = false;
         c->stats.ok++;
-        return POD_OK;
+        return POD_RES_OK;
     }
 
     if (!c->busy) {
-        return POD_ERR_ARG;
+        return POD_RES_ARG;
     }
     if ((uint32_t)(t->now_us(t->ctx) - c->sent_at_us) < c->cfg.timeout_us) {
-        return POD_PENDING;
+        return POD_RES_PENDING;
     }
     c->stats.timeouts++;
     if (c->attempts >= c->cfg.max_attempts) {
         c->busy = false;
         c->stats.failed++;
-        return POD_ERR_TIMEOUT;
+        return POD_RES_TIMEOUT;
     }
     c->stats.retries++;
     send_attempt(c);
-    return POD_PENDING;
+    return POD_RES_PENDING;
 }
 
-pod_status_t pod_client_transact(pod_client_t *c, uint8_t code, const uint32_t *payload,
+pod_result_t pod_client_transact(pod_client_t *c, uint8_t code, const uint32_t *payload,
                                  uint8_t len_words, pod_response_t *rsp) {
-    pod_status_t st = pod_client_start(c, code, payload, len_words);
-    if (st != POD_OK) {
+    pod_result_t st = pod_client_start(c, code, payload, len_words);
+    if (st != POD_RES_OK) {
         return st;
     }
     do {
         st = pod_client_poll(c, rsp);
-    } while (st == POD_PENDING);
+    } while (st == POD_RES_PENDING);
     return st;
 }

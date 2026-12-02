@@ -4,8 +4,13 @@ C firmware for the McDebugin handheld (the link master). Prototype target: **ST 
 (STM32F429ZI, Cortex-M4F, 180 MHz). The pod side is in `../fw/generic-pod`; the link between
 them is specified in `../docs/pod-link-protocol.md`, product requirements in `../requirements.md`.
 
-Status: link layer (CRC, message codec, request/response client with time-out/retry) and an echo
-bring-up app. Command codes are not assigned yet (protocol spec §8).
+Status: link layer (CRC, message codec, request/response client with time-out/retry), typed
+commands for pod command set v0.1 (`../docs/pod-commands.md`), a link bring-up app and an
+LED/console hello world (`blinky`).
+
+Protocol constants (marker, 64-word maximum payload, command codes, field layouts) come from
+`../fw/common/pod_link.h`, which the pod side owns and keeps in sync with its RTL. It is included
+directly, never copied or edited here.
 
 ## Layout
 
@@ -23,13 +28,14 @@ Modules:
 | Module | Purpose |
 |--------|---------|
 | `crc32_mpeg2` | software CRC-32/MPEG-2 over words (reference; same result as the STM32 CRC unit) |
-| `pod_link` | header pack/unpack, message encode/decode/validate (§2, §3) |
+| `pod_msg` | header pack/unpack, message encode/decode/validate (§2, §3) |
 | `pod_client` | one-outstanding-command client: tags, time-out, retry with a new tag (§4, §5) |
-| `pod_bringup` | echo bring-up tests (§7): CRC vectors, echo, random round trips, fault recovery |
+| `pod_cmd` | typed v0.1 commands (status, mode, clock, bus config, READ/WRITE/FILL, ECHO), error responses |
+| `pod_bringup` | bring-up tests (§7): CRC vectors, ECHO, random round trips, fault recovery, command checks |
 
 Modules have no hardware dependencies: the CRC is passed in as a function and the UART is
 reached through `pod_transport_t` (`pod_client.h`). So they are unit-tested on the host against
-`fake_pod`, and run unchanged on the board with `bsp/nucleo_f429zi/src/pod_uart.c`.
+`fake_pod` (a model of the pod's v0.1 command dispatcher), and run unchanged on the board with `bsp/nucleo_f429zi/src/pod_uart.c`.
 
 ## Build
 
@@ -39,8 +45,9 @@ gcc, unit tests with address/UB sanitizers) and `_build/target` (arm-none-eabi-g
 ```sh
 make test                 # build + run all unit tests (CTest)
 make test-pod_client      # one module's tests
-make build                # firmware -> _build/target/handheld.elf / .bin / .hex
-make flash                # program over the Nucleo's ST-LINK (OpenOCD)
+make build                # firmware -> _build/target/{handheld,blinky}.elf / .bin / .hex
+make flash                # program the link bring-up image over the Nucleo's ST-LINK (OpenOCD)
+make flash-blinky         # program the LED/console hello world
 make format | format-check | lint | precheck
 make clean                # rm _build;  make distclean also removes .deps (fetched CMSIS)
 ```
@@ -54,10 +61,15 @@ missing). The first target configure clones CMSIS 5.9.0 and ST `cmsis_device_f4`
 `.deps/` (network needed once).
 
 ```sh
-sudo apt install cmake ninja-build gcc-arm-none-eabi openocd clang-format cppcheck
+sudo apt install cmake ninja-build gcc-arm-none-eabi libnewlib-arm-none-eabi openocd clang-format cppcheck
 ```
 
 ## Nucleo-F429ZI bring-up
+
+Start with `make flash-blinky`. It needs nothing attached: the LEDs chase green → blue → red
+(faster while B1 is held), and the ST-LINK COM port (115200 8N1) prints a banner and then
+`hello <n> s, <cycles> cycles/s` every second. The cycle count should be ~180000000, which checks
+the PLL against TIM2.
 
 | Signal | Pin | Nucleo connector |
 |--------|-----|------------------|
@@ -67,16 +79,18 @@ sudo apt install cmake ninja-build gcc-arm-none-eabi openocd clang-format cppche
 
 USART6 runs at exactly 10 Mbit/s (`OVER8 = 1`, PCLK2 = 90 MHz). Connecting to the pod needs
 LVDS driver/receiver parts (still TBD, protocol spec §8). To check the STM32 side alone, wire
-PG14 to PG9: each command comes back as its own response, so tests 1–3 and 5 pass. Test 4 then
-reports FAIL, because the loopback echoes the bad messages that the pod would drop.
+PG14 to PG9: each command comes back as itself, so the ECHO tests (1–3, 6) pass. Tests 4 and 5
+then report FAIL, because the loopback echoes the bad messages and has no command dispatcher.
 
-Open a terminal on the ST-LINK COM port. The app prints:
+`make flash` (the `handheld` image) prints:
 1. CRC unit against the spec's test vectors and against the software CRC
-2. echo of the two test-vector messages
-3. continuous random round trips, totals every second
+2. ECHO of known payloads (empty, the test-vector payload, a full 64 words)
+3. continuous random ECHO round trips (0..64 words), totals every second
 4. fault recovery: bad CRC, bad marker, bad length, truncated message must get no answer, then a
    good command must work
-5. round-trip latency of an 8-byte command (target ~40 µs)
+5. commands on the dev kit with no target: GET_STATUS (Z80 pod, firmware version), GET_CLOCK
+   (no target clock, internal clock), READ 128 bytes (all 0xFF), unassigned code (ERR_UNKNOWN_CMD)
+6. round-trip latency of an 8-byte command (target ~40 µs)
 
 LEDs: green toggles while round trips succeed, red latches on any error, blue means the clock
-fell back to HSI (no 8 MHz MCO from the ST-LINK). Press B1 to rerun tests 1, 2, 4 and 5.
+fell back to HSI (no 8 MHz MCO from the ST-LINK). Press B1 to rerun tests 1, 2 and 4–6.

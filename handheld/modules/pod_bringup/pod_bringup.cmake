@@ -8,7 +8,7 @@ set(SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/${MODULE_NAME}.c
 )
 # # other modules this one uses (linked PUBLIC)
-set(MODULE_DEPENDS pod_client)
+set(MODULE_DEPENDS pod_cmd)
 # # unit tests (host build only)
 set(MODULE_TESTS
     ${CMAKE_CURRENT_LIST_DIR}/test/test_${MODULE_NAME}.c
