@@ -43,7 +43,7 @@ LVDS pairs would then route sideways between DIP pins, and that edge's balls are
 
 | Bank | VCCIO | Use |
 |------|-------|-----|
-| 1A, 1B, 2, 5, 6, 8 | 3.3 V | Target signals (through the +5 V level translators), oscillator |
+| 1A, 1B, 2, 5, 6, 8 | 3.3 V | Target signals (through the level translators), oscillator |
 | 3 | 2.5 V | LVDS only: link TX/RX and probe pairs |
 
 MAX 10 has true LVDS transmitters only in bank 3 (`DIFFIO_TX_RX_B*`), and LVDS needs VCCIO 2.5 V, so the
@@ -52,7 +52,7 @@ board needs a 2.5 V rail for bank 3. The remaining bank 3 balls (`x` below) can 
 ## Ball map
 
 Top view, not rotated (row A toward DIP pin 1/40, column 1 toward DIP pins 1–20). `DIRn`/`OEn` = translator
-controls (`o_xlat_dir[n]`/`o_xlat_oe_n[n]`), `o` = free 3.3 V I/O, `x` = free bank 3 (2.5 V) I/O, `.` = power,
+controls (`o_xlat_dir[n]`/`o_xlat_oe_n[n]`), `CLKDIR` = `o_clk_dir`, `o` = free 3.3 V I/O, `x` = free bank 3 (2.5 V) I/O, `.` = power,
 ground or no ball.
 
 ```
@@ -62,7 +62,7 @@ B       D4      .       .       A13     .       DIR2    OE2     o       .       
 C       D3      CLK     .       .       .       .       .       o       .       .       .       .       .       DIR1    A2
 D       .       D5      .       ANAIN1  .       nSTATUS o       CFGSEL  .       o       o       o       .       .       .
 E       D6      DIR0    .       .       .       CONFDN  o       nCONFIG o       o       o       .       .       OE1     A1
-F       .       .       .       .       o       .       .       .       .       .       o       o       .       .       .
+F       .       .       .       .       CLKDIR  .       .       .       .       .       o       o       .       .       .
 G       TMS     D2      .       .       o       .       JTAGEN  .       .       .       o       o       .       .       A0
 H       .       .       OE0     TDO     TDI     .       .       .       .       .       o       o       o       .       .
 J       TCK     D7      .       o       OE4     .       .       .       o       .       o       o       .       /RESET  /RFSH
@@ -78,7 +78,8 @@ R       .       /MREQ   x       .       x       .       RX-     .       PRB+    
 
 The Z80 40-pin DIP pinout, with the FPGA ball for each signal. Pins 11 (+5 V) and 29 (GND) are not FPGA pins.
 All target ports are `inout` (the pod must be able to drive or read every CPU pin); 3.3-V LVTTL. Each runs through
-one of five 74LVC8T245 translators (U2–U6 in `pod-hardware.md`); the translator column gives which.
+one of five SN74LVC245A translators (U2–U6 in `pod-hardware.md`), except CLK, which has its own 74LVC1T45 (U7);
+the translator column gives which.
 
 | DIP | Z80 | Port | Ball | Bank | Translator | Note |
 |-----|-----|------|------|------|------------|------|
@@ -87,7 +88,7 @@ one of five 74LVC8T245 translators (U2–U6 in `pod-hardware.md`); the translato
 | 3 | A13 | `io_tgt_a[13]` | B4 | 8 | U4 AH | |
 | 4 | A14 | `io_tgt_a[14]` | A3 | 8 | U4 AH | |
 | 5 | A15 | `io_tgt_a[15]` | A2 | 8 | U4 AH | |
-| 6 | CLK | `io_tgt_clk` | C2 | 1A | U6 IN | |
+| 6 | CLK | `io_tgt_clk` | C2 | 1A | U7 1T45 | |
 | 7 | D4 | `io_tgt_d[4]` | B1 | 1A | U2 D | |
 | 8 | D3 | `io_tgt_d[3]` | C1 | 1A | U2 D | |
 | 9 | D5 | `io_tgt_d[5]` | D2 | 1A | U2 D | |
@@ -134,7 +135,8 @@ on VREF balls; with no voltage-referenced standard in their banks these are ordi
 | Probe level (handheld → pod) | `i_probe` | R9 / P9 | `DIFFIO_RX_B8`, external 100 Ω termination |
 | JTAG | – | G1 TMS, J1 TCK, H5 TDI, H4 TDO, G7 JTAGEN | Left dedicated; to the programming header |
 | Configuration | – | E8 nCONFIG, D6 nSTATUS, E6 CONF_DONE, D8 CONFIG_SEL | Not used as I/O (pull-ups per the MAX 10 pin connection guidelines) |
-| Translator controls | `o_xlat_dir[4:0]`, `o_xlat_oe_n[4:0]` | see below | One DIR and one OE_n per 74LVC8T245 |
+| Translator controls | `o_xlat_dir[4:0]`, `o_xlat_oe_n[4:0]` | see below | One DIR and one OE_n per SN74LVC245A |
+| CLK translator direction | `o_clk_dir` | F5 | 74LVC1T45 DIR (no OE); pulled down = read |
 | Status LED | `o_led_n` | B11 | Active low |
 | Target +5 V sense | – | D4 (ANAIN1) | Dedicated ADC input (10M08SA only); divider from DIP pin 11, assigned by the ADC IP |
 
@@ -149,19 +151,20 @@ so each receive pair needs a 100 Ω resistor at the FPGA (and fail-safe bias, re
 | 1 | U3 | A0–A7 | C14 | E14 |
 | 2 | U4 | A8–A15 | B6 | B7 |
 | 3 | U5 | CPU outputs: `/M1` `/MREQ` `/IORQ` `/RD` `/WR` `/RFSH` `/HALT` `/BUSACK` | L11 | K11 |
-| 4 | U6 | CPU inputs: CLK `/WAIT` `/INT` `/NMI` `/BUSREQ` `/RESET` (2 channels spare) | L5 | J5 |
+| 4 | U6 | CPU inputs: `/WAIT` `/INT` `/NMI` `/BUSREQ` `/RESET` (3 channels spare) | L5 | J5 |
+| – | U7 (74LVC1T45) | CLK | F5 | – |
 
 DIR = 1 drives A → B (FPGA → target); OE_n = 1 puts both sides of that translator in Hi-Z. Each pair sits next to
 its group's balls. DIR0 toggles on every data-bus read/write, so it is on an outer ball (E2).
 
 ## Free I/O
 
-25 free 3.3 V balls (`o` in the map), all but B8 inner, and 22 free bank 3 balls (2.5 V). The only free
+24 free 3.3 V balls (`o` in the map), all but B8 inner, and 22 free bank 3 balls (2.5 V). The only free
 clock-capable balls are J4 (CLK0n) and K5 (CLK1n, next to the oscillator input; keep it quiet).
 
 ## Trial fit
 
-A dummy top with these ports (every target pin a registered tri-state, translator controls, LED, `main_pll` from
+A dummy top with these ports (every target pin a registered tri-state, translator controls, CLK direction, LED, `main_pll` from
 the oscillator, LVDS in/out) compiled for 10M08SAM153C8G (and earlier 10M08SCM153C8G) with
 `prj/pins_pod_m153.tcl`: no errors, banks 1A/1B/2/5/6/8 at 3.3 V and bank 3 at 2.5 V. The PLL input is a
 dedicated pin, and the three LVDS pairs place as listed.
