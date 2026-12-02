@@ -55,6 +55,7 @@ A real Z80 is not phase-aligned to its clock either. Its outputs change tens of 
 2. **Synchronizer:** a second register makes metastability negligible. Together these are the 2-flop synchronizer.
 3. **Edge detect with lockout:** the first change of the synchronized level produces `ce_*` immediately, with no multi-sample voting, which would add latency. After an edge, further changes are ignored for a lockout of `pMIN_HALF_CYCLES` `sys_clk` cycles. That is the minimum accepted clock high or low time.
 4. **Glitch flag:** if the raw level changes again within the lockout, the clock is out of spec (glitch, ringing, double edge). The pod counts it and reports it to the handheld as a clock fault. A healthy clock never triggers it.
+5. **Runt pulses are stretched, not dropped:** the first edge of a pulse shorter than the lockout has already produced its `ce_*`, so the opposite edge is still issued when the lockout ends (the pulse becomes `pMIN_HALF_CYCLES` long). This keeps `ce_rise`/`ce_fall` strictly alternating, which the core's state relies on. Ringing that settles back to the new level inside the lockout produces no extra edge.
 
 `pMIN_HALF_CYCLES` = 5 (40 ns at 125 MHz) accepts any duty cycle that a ≤ 10 MHz Z80 clock is allowed to have, up to about 12.5 MHz at 50% duty. The same value sets the multicycle timing constraint (§8).
 
@@ -65,11 +66,12 @@ A real Z80 is not phase-aligned to its clock either. Its outputs change tens of 
 | Source | Behavior |
 |--------|----------|
 | **Target** | `ce_*` come only from the target edge detector. If the clock stops, everything stops at its current half T-state, as a real CPU would. |
-| **Internal** | `ce_*` come from an NCO: a phase accumulator on `sys_clk` with a programmable step, giving fine frequency steps with at most 8 ns jitter. Rise and fall alternate at 50% duty. |
+| **Internal** | `ce_*` come from an NCO: a phase accumulator on `sys_clk` with a programmable step, giving fine frequency steps with at most 8 ns jitter. Rise and fall alternate at 50% duty. The step is clamped so ticks are ≥ `pMIN_HALF_CYCLES` apart (≤ 12.5 MHz). |
 | **Auto** (default) | Use the target clock. If no target edge arrives within `loss_timeout` (default 10 µs, settable from the handheld), switch to internal and report it. Switch back when the target clock has been stable for N cycles **and** the bus is idle. |
 
 **Rules:**
 - The mux switches only at a half-T-state boundary, right after a `ce_*` pulse. Because the source changes only which pulses feed the logic, a switch can never glitch.
+- Switching to Internal restarts the NCO phase, so its first tick is ≥ `pMIN_HALF_CYCLES` after the last target enable. Switching back to Target waits for a target edge of the polarity due next.
 - If the clock is lost mid-bus-cycle in Auto, the cycle completes on the internal clock and the response flags "clock lost during cycle".
 - **Emulation mode ignores Auto** and always uses Target, so the emulated CPU stops when the board's clock stops (`requirements.md` §3.2).
 - A board that is deliberately clocked very slowly or single-stepped needs **Target** forced, so the time-out doesn't switch away.
@@ -126,11 +128,11 @@ Cost is about 6 flip-flops per input pin: roughly 8 data, `/WAIT`, `/INT`, `/NMI
 
 ## 10. Verification
 
-Testbench (Verilator, `sim/`), with a target clock model:
+Implemented in `modules/tgt_clock` (edge detect, NCO, source mux, monitor; §8 sample history goes with the bus engine). `sim-tgt_clock` covers items 1–5 and 7, plus a randomized source-switching stress test. Testbench (Verilator, `sim/`), with a target clock model:
 
 1. **Frequency sweep:** about 1, 2.5, 4, 6, 8 and 10 MHz at 40/50/60% duty. Check the cycle shapes against the Z80 timing diagrams and the latency budget of §7.
 2. **Jitter:** random edge jitter of ±5 ns. Results must not change.
-3. **Glitches:** pulses shorter than `pMIN_HALF_CYCLES` raise the glitch flag and do not advance the core.
+3. **Glitches:** pulses shorter than `pMIN_HALF_CYCLES` raise the glitch flag and are stretched (§4 item 5); ringing on an edge raises the flag and adds no edge. Enables always alternate and are ≥ `pMIN_HALF_CYCLES` apart.
 4. **Stop/start:** stop the clock high and low, and mid-cycle in Auto (completes on internal, flagged) and in Target (stalls, resumes cleanly).
 5. **Source switching:** Auto fallback and return at T-state boundaries only.
 6. **Input sampling:** data and `/WAIT` changing just before and after the sampling edge land on the correct side.
