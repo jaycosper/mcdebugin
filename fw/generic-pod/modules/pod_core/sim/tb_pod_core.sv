@@ -96,8 +96,16 @@ module tb_pod_core;
         end
     end
     assign wait_n = !(hold_wait && active) && !(slow && wcnt > 0);
-    assign din = data_oe ? dout : (!rd_n && !mreq_n) ? mem[addr] :
+    // 0x6000-0x60FF: data bit 3 stuck high (RAM test fault)
+    logic stuck;
+    assign stuck = addr[15:8] == 8'h60;
+    assign din = data_oe ? dout : (!rd_n && !mreq_n) ? (mem[addr] | (stuck ? 8'h08 : 8'h00)) :
         (!rd_n && !iorq_n) ? io[addr[7:0]] : 8'hFF;
+    // I/O read cycles seen by the board
+    logic io_rd;
+    int n_io_rd = 0;
+    assign io_rd = !iorq_n && !rd_n;
+    always @(posedge io_rd) n_io_rd++;
     always @(negedge clk) begin
         if (!wr_n && !mreq_n) mem[addr] = din;
         if (!wr_n && !iorq_n) io[addr[7:0]] = din;
@@ -281,14 +289,57 @@ module tb_pod_core;
         end
     endtask
 
-    // pl = up to 3 words (queue literals avoided: Verilator 5.032)
+    // pl = up to 5 words (queue literals avoided: Verilator 5.032)
     words_t pl;
-    task automatic set_pl(int n, logic [31:0] a = 0, logic [31:0] b = 0, logic [31:0] c = 0);
+    task automatic set_pl(int n, logic [31:0] a = 0, logic [31:0] b = 0, logic [31:0] c = 0,
+                          logic [31:0] d = 0, logic [31:0] e = 0);
         pl.delete();
         if (n > 0) pl.push_back(a);
         if (n > 1) pl.push_back(b);
         if (n > 2) pl.push_back(c);
+        if (n > 3) pl.push_back(d);
+        if (n > 4) pl.push_back(e);
     endtask
+
+    // Poll GET_TEST_STATUS until the test is no longer running; status left in rpl
+    task automatic wait_test(int max_us = 20_000);
+        int t = 0;
+        words_t none;
+        none.delete();
+        do begin
+            #20_000;
+            t += 20;
+            cmd(CMD_GET_TEST_STATUS, none);
+        end while (rpl.size() == 8 && rpl[0][4] && t < max_us);
+        check(rpl.size() == 8 && !rpl[0][4], "test still running at the time-out");
+    endtask
+
+    // Poll until at least n passes are complete
+    task automatic wait_passes(int n, int max_us = 20_000);
+        int t = 0;
+        words_t none;
+        none.delete();
+        do begin
+            #20_000;
+            t += 20;
+            cmd(CMD_GET_TEST_STATUS, none);
+        end while (rpl.size() == 8 && int'(rpl[1]) < n && t < max_us);
+        check(rpl.size() == 8 && int'(rpl[1]) >= n, $sformatf("fewer than %0d passes", n));
+    endtask
+
+    function automatic logic [31:0] ref_crc(logic [15:0] a0, int n, bit io_fixed = 0);
+        crc_t c = pCRC_INIT;
+        for (int i = 0; i < n; i++) begin
+            c = crc32_update_byte(c, io_fixed ? io[a0[7:0]] : mem[16'(a0 + 16'(i))]);
+        end
+        return c;
+    endfunction
+
+    // expected GET_TEST_STATUS word 0
+    function automatic logic [31:0] st0(test_kind_t k, bit running, bit done, bit err_stop,
+                                        bit crc_chg);
+        return {24'd0, crc_chg, err_stop, done, running, 4'(k)};
+    endfunction
 
     // ────────────────────────────────────────────────
     // Tests
@@ -499,6 +550,149 @@ module tb_pod_core;
         pl.delete();
         cmd(CMD_GET_STATUS, pl);
         check(rpl.size() == 4 && rpl[3] == 0, $sformatf("link counters %h at the end", rpl[3]));
+
+        // ─────────────────────────────────────────────
+        $display("Test 11: RAM test, all sub-tests, 2 passes, busy rules");
+        set_pl(5, 32'h5000, 32'h503F, 32'h7, 32'd2, 32'h1234);
+        cmd(CMD_RAM_TEST, pl);
+        expect_ok(CMD_RAM_TEST, 0, "RAM_TEST start");
+        set_pl(2, ba(16'h0, SPACE_MEM), 32'd4);
+        cmd(CMD_READ, pl);
+        expect_err(CMD_READ, ERR_BUSY, 0, "READ while a test runs");
+        set_pl(1, 32'(MODE_STOP));
+        cmd(CMD_SET_MODE, pl);
+        expect_err(CMD_SET_MODE, ERR_BUSY, 0, "SET_MODE while a test runs");
+        set_pl(3, 32'h7000, 32'h7001, 32'd1);
+        cmd(CMD_ROM_CRC, pl);
+        expect_err(CMD_ROM_CRC, ERR_BUSY, 0, "second test while a test runs");
+        pl.delete();
+        cmd(CMD_GET_STATUS, pl);
+        check(rpl.size() == 4 && rpl[2][10], "GET_STATUS: test-running bit not set");
+        wait_test();
+        check(rpl[0] == st0(TEST_RAM, 0, 1, 0, 0), $sformatf("RAM test status w0 %h", rpl[0]));
+        check(rpl[1] == 2 && rpl[2] == 0, $sformatf("RAM test: %0d passes, %0d errors", rpl[1],
+                                                    rpl[2]));
+        check(rpl[7] == 32'h0, $sformatf("RAM test BS %h", rpl[7]));
+        pl.delete();
+        cmd(CMD_GET_TEST_ERRORS, pl);
+        expect_ok(CMD_GET_TEST_ERRORS, 0, "GET_TEST_ERRORS after a clean test");
+
+        // ─────────────────────────────────────────────
+        $display("Test 12: RAM test on a stuck data bit");
+        set_pl(5, 32'h6000, 32'h6003, 32'h1, 32'd1, 32'd0);  // walking 0s
+        cmd(CMD_RAM_TEST, pl);
+        wait_test();
+        check(rpl[0] == st0(TEST_RAM, 0, 1, 0, 0) && rpl[2] == 4 &&
+              rpl[3] == 32'hFFF7_6000 && rpl[4] == 32'hFFF7_6003, $sformatf(
+              "walking 0s: status %p (expected 4 errors, F7 read as FF at 6000..6003)", rpl));
+        pl.delete();
+        cmd(CMD_GET_TEST_ERRORS, pl);
+        expect_ok(CMD_GET_TEST_ERRORS, 4, "GET_TEST_ERRORS");
+        for (int i = 0; i < 4 && i < rpl.size(); i++) begin
+            check(rpl[i] == {16'hFFF7, 16'(16'h6000 + i)}, $sformatf("error log %0d: %h", i,
+                                                                     rpl[i]));
+        end
+        set_pl(5, 32'h6000, 32'h6003, 32'h101, 32'd1, 32'd0);  // stop on the first error
+        cmd(CMD_RAM_TEST, pl);
+        wait_test();
+        check(rpl[0] == st0(TEST_RAM, 0, 0, 1, 0) && rpl[2] == 1, $sformatf(
+              "stop on error: w0 %h, %0d errors", rpl[0], rpl[2]));
+        set_pl(5, 32'h6000, 32'h60FF, 32'h4, 32'd1, 32'hBEEF);  // random: log fills up
+        cmd(CMD_RAM_TEST, pl);
+        wait_test();
+        $display("    random test over the stuck bit: %0d errors", rpl[2]);
+        check(rpl[2] > 32 && rpl[2] < 256, "random test: error count");
+        pl.delete();
+        cmd(CMD_GET_TEST_ERRORS, pl);
+        expect_ok(CMD_GET_TEST_ERRORS, 32, "GET_TEST_ERRORS, full log");
+
+        // ─────────────────────────────────────────────
+        $display("Test 13: ROM CRC, stable and intermittent");
+        set_pl(3, 32'h7000, 32'h70FF, 32'd3);
+        cmd(CMD_ROM_CRC, pl);
+        expect_ok(CMD_ROM_CRC, 0, "ROM_CRC start");
+        wait_test();
+        check(rpl[0] == st0(TEST_ROM_CRC, 0, 1, 0, 0) && rpl[1] == 3, $sformatf(
+              "ROM CRC status %h, %0d passes", rpl[0], rpl[1]));
+        check(rpl[5] == ref_crc(16'h7000, 256) && rpl[6] == rpl[5], $sformatf(
+              "ROM CRC %h / first %h, expected %h", rpl[5], rpl[6], ref_crc(16'h7000, 256)));
+        begin
+            automatic logic [31:0] crc_before = ref_crc(16'h7000, 256);
+            set_pl(3, 32'h7000, 32'h70FF, 32'd0);  // until stopped
+            cmd(CMD_ROM_CRC, pl);
+            wait_passes(1);
+            mem[16'h7010] = ~mem[16'h7010];  // the "ROM" changes under test
+            wait_passes(3);
+            pl.delete();
+            cmd(CMD_STOP_TEST, pl);
+            expect_ok(CMD_STOP_TEST, 8, "STOP_TEST");
+            check(rpl.size() == 8 && rpl[0] == st0(TEST_ROM_CRC, 0, 0, 0, 1) &&
+                  rpl[6] == crc_before && rpl[5] == ref_crc(16'h7000, 256), $sformatf(
+                  "intermittent ROM: status %p", rpl));
+        end
+        read_check(16'h7000, SPACE_MEM, 16);  // bus usable again after STOP_TEST
+
+        // ─────────────────────────────────────────────
+        $display("Test 14: read loop on a fixed I/O port");
+        begin
+            automatic int n0 = n_io_rd;
+            set_pl(3, ba(16'h1234, SPACE_IO, 1), 32'd10, 32'd5);
+            cmd(CMD_READ_LOOP, pl);
+            expect_ok(CMD_READ_LOOP, 0, "READ_LOOP start");
+            wait_test();
+            check(rpl[0] == st0(TEST_READ_LOOP, 0, 1, 0, 0) && rpl[1] == 5, $sformatf(
+                  "read loop status %h, %0d passes", rpl[0], rpl[1]));
+            check(n_io_rd - n0 == 50, $sformatf("read loop: %0d I/O reads, expected 50",
+                                                n_io_rd - n0));
+            check(rpl[5] == ref_crc(16'h1234, 10, 1), "read loop CRC");
+        end
+
+        // ─────────────────────────────────────────────
+        $display("Test 15: write loop, alternating value; stop an endless loop");
+        set_pl(4, ba(16'h7800, SPACE_MEM), 32'd16, 32'd2, 32'h1A5);  // A5, then 5A
+        cmd(CMD_WRITE_LOOP, pl);
+        expect_ok(CMD_WRITE_LOOP, 0, "WRITE_LOOP start");
+        wait_test();
+        check(rpl[0] == st0(TEST_WRITE_LOOP, 0, 1, 0, 0) && rpl[1] == 2, $sformatf(
+              "write loop status %h, %0d passes", rpl[0], rpl[1]));
+        for (int i = 0; i < 16; i++) check(mem[16'h7800+16'(i)] == 8'h5A, "write loop data");
+        set_pl(4, ba(16'h7900, SPACE_MEM), 32'd4, 32'd0, 32'h3C);
+        cmd(CMD_WRITE_LOOP, pl);
+        #200_000;
+        pl.delete();
+        cmd(CMD_STOP_TEST, pl);
+        check(rpl.size() == 8 && rpl[0] == st0(TEST_WRITE_LOOP, 0, 0, 0, 0) && rpl[1] > 10,
+              $sformatf("stopped write loop: %p", rpl));
+        cmd(CMD_STOP_TEST, pl);  // nothing running: just reports
+        expect_ok(CMD_STOP_TEST, 8, "STOP_TEST when idle");
+
+        // ─────────────────────────────────────────────
+        $display("Test 16: test command parameter errors");
+        set_pl(5, 32'h5010, 32'h5000, 32'h7, 32'd1, 32'd0);
+        cmd(CMD_RAM_TEST, pl);
+        expect_err(CMD_RAM_TEST, ERR_BAD_PARAM, 1, "RAM_TEST end < start");
+        set_pl(5, 32'h5000, 32'h5010, 32'h100, 32'd1, 32'd0);
+        cmd(CMD_RAM_TEST, pl);
+        expect_err(CMD_RAM_TEST, ERR_BAD_PARAM, 2, "RAM_TEST no sub-test");
+        set_pl(3, 32'h0003_0000, 32'd4, 32'd1);
+        cmd(CMD_READ_LOOP, pl);
+        expect_err(CMD_READ_LOOP, ERR_BAD_PARAM, 0, "READ_LOOP space 3");
+        set_pl(3, ba(16'h0, SPACE_MEM), 32'd0, 32'd1);
+        cmd(CMD_READ_LOOP, pl);
+        expect_err(CMD_READ_LOOP, ERR_BAD_PARAM, 1, "READ_LOOP 0 bytes");
+        set_pl(4, ba(16'h0, SPACE_M1), 32'd4, 32'd1, 32'd0);
+        cmd(CMD_WRITE_LOOP, pl);
+        expect_err(CMD_WRITE_LOOP, ERR_BAD_PARAM, 0, "WRITE_LOOP to M1 space");
+        set_pl(2, 32'h7000, 32'h70FF);
+        cmd(CMD_ROM_CRC, pl);
+        expect_err(CMD_ROM_CRC, ERR_BAD_LENGTH, 0, "ROM_CRC 2 words");
+        set_pl(1, 32'(MODE_STOP));
+        cmd(CMD_SET_MODE, pl);
+        set_pl(3, 32'h7000, 32'h70FF, 32'd1);
+        cmd(CMD_ROM_CRC, pl);
+        expect_err(CMD_ROM_CRC, ERR_WRONG_MODE, 0, "ROM_CRC in STOP");
+        set_pl(1, 32'(MODE_TEST));
+        cmd(CMD_SET_MODE, pl);
 
         // Final report
         $display("");

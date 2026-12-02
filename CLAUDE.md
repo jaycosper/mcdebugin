@@ -42,14 +42,16 @@ Required tools on PATH: `verilator` (sim + lint, run with `--timing --trace --ma
 
 ## RTL architecture
 
-`src/top.sv` instantiates `main_pll` (125 MHz `sys_clk`; the 25 MHz output is unused), switch debouncers, and `pod_protocol`, currently with a loopback state machine that copies each command's payload RAM into the response RAM and echoes it back.
+`src/top.sv` instantiates `main_pll` (125 MHz `sys_clk`; the 25 MHz output is unused), switch debouncers, and `pod_core`. The dev kit has no target connector, so the target CLK is tied low (the pod runs on its internal clock), data in is `0xFF`, and the bus outputs are unused.
+
+`modules/pod_core` wires the pod together, all in `sys_clk`: `pod_protocol` (link, below) → `pod_cmd` (command dispatcher for `docs/pod-commands.md`) → `z80_bus` (test-mode Z80 machine cycles), clocked by enables from `tgt_clock` (target CLK edge detect, internal NCO, AUTO fallback, clock monitor; design in `docs/clocking.md`). `pod_test` runs RAM test / ROM CRC / read and write loops in the background; while it is busy it owns the `z80_bus` request port (mux in `pod_core`) and `pod_cmd` answers bus commands with `ERR_BUSY`. `sim-pod_core` is the end-to-end test (host UART + target board model). Command/test constants are in `protocol_pkg` and mirrored for the handheld in `fw/common/pod_link.h`.
 
 `modules/pod_protocol` is the link stack, entirely in the `sys_clk` domain:
 
 - **`uart_phy`:** 8N1, fixed-point bit timer (125 MHz / 10 Mbit/s = 12.5 clocks per bit), receiver re-syncs on every start edge and rejects short glitches; `o_rx_idle` pulses after `pIDLE_BITS` (40) idle bit times and is the message boundary.
 - **In-bound:** `uart_phy` → `msg_decoder` (bytes → words LSB-first, payload into an M9K) → `o_cmd_hdr`/`o_cmd_valid` + RAM read port (`i_cmd_rd_addr` → `o_cmd_rd_data`, 1-cycle latency), held until `i_cmd_complete`. Messages may be back to back (length from header); line idle aborts a partial message; a bad marker/oversize length discards until idle; a command arriving while `o_cmd_valid` is still set is skipped by length and counted.
 - **Out-bound:** system writes the payload via `i_rsp_wr_*`, then pulses `i_rsp_ready` with `i_rsp_hdr` (latched; marker forced to `0xA5`) → `msg_encoder` (payload from an M9K) → `uart_phy`, no gaps inside a message; `o_rsp_sent` pulses when done (also for a rejected oversize response, which sends nothing).
-- Both codecs update the CRC one byte per clock over the 4 cycles after each word; this relies on words being ≥ 4 clocks apart (≤ 1 byte per clock), which the UART guarantees.
+- Both codecs register each word for the CRC and add its bytes one per clock over the next 4 cycles (CRC final 5 clocks after the word); this relies on words being ≥ 5 clocks apart, which the UART guarantees.
 
 Protocol definitions live in `inc/protocol_pkg.sv`: a message is a `header_t` (marker `0xA5`, payload length in words, tag, cmd/rsp code) + up to `pMAX_PAYLOAD_DW` 32-bit payload words + CRC-32/MPEG-2 (poly `0x04C11DB7`, init all-ones, MSB-first per word, no reflect/xorout — matches the STM32 F4 CRC unit). Words go on the wire LSB byte first. `cmd_rsp_t` is a testbench convenience only. The system side handles one command/response at a time.
 
@@ -58,4 +60,5 @@ Protocol definitions live in `inc/protocol_pkg.sv`: a message is a `header_t` (m
 - Files begin with `` `default_nettype none `` and end with `` `default_nettype wire ``; ports use `i_`/`o_` prefixes, active-low resets `_n`, parameters `p`/`lp` prefixes, instances `u_`, generate blocks `g_`.
 - Code must pass verible-lint (`scripts/sv-lint.rules`) and svlint (`scripts/.svlint.toml`) and be formatted with `scripts/sv-format.rules`.
 - Testbenches run under Verilator with `--timing` and include a timeout counter so a stalled sim terminates.
+- Quartus 23.1 (Lite) rejects some SystemVerilog that Verilator and the linters accept: declare enum/struct-typed input ports as `input <type> name` (not `input wire <type>`), and don't use `inside`. Run `make compile` after RTL changes, not just `make sim`.
 - Verilator 5.032 quirks: a queue declared locally in an `automatic` function keeps its contents between calls (call `.delete()` first); a `//` comment whose first word is "Verilator" is parsed as a directive.
