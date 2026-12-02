@@ -70,6 +70,13 @@ package protocol_pkg;
         return c;
     endfunction
 
+    // Clock-enable source for the Z80 core and bus engine (tgt_clock, docs/clocking.md §5)
+    typedef enum logic [1:0] {
+        CLK_SRC_AUTO     = 2'd0,  // target clock; internal NCO while the target clock is lost
+        CLK_SRC_TARGET   = 2'd1,  // target clock only; stops when it stops
+        CLK_SRC_INTERNAL = 2'd2   // internal NCO only
+    } clk_src_t;
+
 endpackage
 
 `default_nettype wire
