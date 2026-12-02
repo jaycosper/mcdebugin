@@ -1,0 +1,7 @@
+# Add each module's CMake file. A module is not built, tested, formatted or linted until it is
+# listed here. Order does not matter (dependencies are resolved by target name).
+
+include(${MODULES_DIR}/crc32_mpeg2/crc32_mpeg2.cmake)
+include(${MODULES_DIR}/pod_link/pod_link.cmake)
+include(${MODULES_DIR}/pod_client/pod_client.cmake)
+include(${MODULES_DIR}/pod_bringup/pod_bringup.cmake)

@@ -1,0 +1,11 @@
+// Debug console on USART3 (ST-LINK virtual COM port), 115200 8N1, blocking output.
+#ifndef CONSOLE_H
+#define CONSOLE_H
+
+#include <stddef.h>
+
+void console_init(void);
+void console_write(const char *s, size_t n);
+int console_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+#endif  // CONSOLE_H
