@@ -15,7 +15,7 @@ Protocol constants come from `../fw/common/pod_link.h` (owned by the pod side; t
 make test                 # host unit tests (CTest, ASan/UBSan)
 make test-<module>        # one module
 make build                # firmware: _build/target/handheld.elf (link bring-up), blinky.elf (LED hello world)
-make flash                # OpenOCD over ST-LINK (handheld);  make flash-blinky
+make flash                # JLinkExe via the on-board J-Link OB (handheld); make flash-blinky; PROBE=stlink -> OpenOCD
 make precheck             # format-check + lint + test
 ```
 
@@ -28,7 +28,7 @@ make precheck             # format-check + lint + test
 - Unit tests use `test/support/mcd_test.h` (`RUN_TEST`, `TEST_ASSERT_*`, `return TEST_REPORT();`). There are no external test dependencies.
 - `bsp/<board>/` holds register-level CMSIS code (no HAL). It is built as OBJECT libraries so its strong IRQ handlers override the startup file's weak ones. CMSIS and ST device files are fetched into `.deps/` by `scripts/cmsis.cmake`.
 - Target builds select the board through `MCD_PLATFORM`, which `scripts/toolchain-arm-none-eabi.cmake` sets. Host builds use `MCD_PLATFORM=host` and build only the modules and tests.
-- Nucleo-F429ZI runs SYSCLK 180 MHz and PCLK2 90 MHz. USART6 (PG14 TX, PG9 RX) runs at 10 Mbit/s with OVER8. DMA2 Stream6 Ch5 handles TX and Stream1 Ch5 handles RX. The IDLE interrupt ends a frame and copies it to a one-frame mailbox. TIM2 is a 1 MHz µs counter and DWT counts cycles. The console is USART3 on the ST-LINK VCP.
+- Nucleo-F429ZI runs SYSCLK 180 MHz and PCLK2 90 MHz. USART6 (PG14 TX, PG9 RX) runs at 10 Mbit/s with OVER8. DMA2 Stream6 Ch5 handles TX and Stream1 Ch5 handles RX. The IDLE interrupt ends a frame and copies it to a one-frame mailbox. TIM2 is a 1 MHz µs counter and DWT counts cycles. The console is USART3 on the probe's VCP (/dev/ttyACM0 here). The on-board probe runs J-Link OB firmware, which gives no 8 MHz MCO, so the clock runs from HSI (±1 % at 25 °C).
 
 ## Conventions
 

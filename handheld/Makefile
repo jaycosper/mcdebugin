@@ -6,14 +6,18 @@
 #   GENERATOR=Ninja            CMake generator ("Unix Makefiles" works too)
 #   ARM_TOOLCHAIN_DIR=<bin>    where arm-none-eabi-gcc lives, if not on PATH
 #   SANITIZE=OFF               host build without sanitizers
+#   PROBE=jlink|stlink         on-board probe firmware for flash targets (default jlink)
+#   JLINK_SERIAL=<sn>          pick one J-Link when several are connected
 
 HOST_DIR   := _build/host
 TARGET_DIR := _build/target
 GENERATOR  ?= Ninja
 
 HOST_ARGS   := $(if $(SANITIZE),-DMCD_SANITIZE=$(SANITIZE))
+PROBE_ARGS  := $(if $(PROBE),-DMCD_PROBE=$(PROBE)) \
+               $(if $(JLINK_SERIAL),-DMCD_JLINK_SERIAL=$(JLINK_SERIAL))
 TARGET_ARGS := -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/scripts/toolchain-arm-none-eabi.cmake \
-               $(if $(ARM_TOOLCHAIN_DIR),-DARM_TOOLCHAIN_DIR=$(ARM_TOOLCHAIN_DIR))
+               $(if $(ARM_TOOLCHAIN_DIR),-DARM_TOOLCHAIN_DIR=$(ARM_TOOLCHAIN_DIR)) $(PROBE_ARGS)
 
 .PHONY: all init-host init-target test build flash format format-check lint precheck clean distclean help
 
@@ -41,12 +45,15 @@ test-%: init-host
 build: init-target
 	@cmake --build $(TARGET_DIR)
 
-# Program over the Nucleo's ST-LINK (OpenOCD): flash = handheld, flash-blinky = hello world
+# Program through the Nucleo's on-board probe (J-Link OB by default, PROBE=stlink for OpenOCD):
+# flash = handheld, flash-blinky = hello world. PROBE/JLINK_SERIAL given here update the cache.
 flash: init-target
-	@cmake --build $(TARGET_DIR) --target flash
+	@$(if $(strip $(PROBE_ARGS)),cmake -S . -B $(TARGET_DIR) $(PROBE_ARGS) >/dev/null &&) \
+		cmake --build $(TARGET_DIR) --target flash
 
 flash-%: init-target
-	@cmake --build $(TARGET_DIR) --target flash-$*
+	@$(if $(strip $(PROBE_ARGS)),cmake -S . -B $(TARGET_DIR) $(PROBE_ARGS) >/dev/null &&) \
+		cmake --build $(TARGET_DIR) --target flash-$*
 
 format: init-host
 	@cmake --build $(HOST_DIR) --target format
@@ -70,7 +77,7 @@ help:
 	@echo "make test           build + run all unit tests (host)"
 	@echo "make test-<module>  one module's unit tests, e.g. make test-pod_client"
 	@echo "make build          firmware -> _build/target/{handheld,blinky}.elf (arm-none-eabi-gcc)"
-	@echo "make flash          build and program the link bring-up image over ST-LINK (openocd)"
+	@echo "make flash          build and program the link bring-up image (J-Link; PROBE=stlink: openocd)"
 	@echo "make flash-blinky   build and program the LED/console hello world"
 	@echo "make format         clang-format in place;  make format-check  to only check"
 	@echo "make lint           cppcheck"

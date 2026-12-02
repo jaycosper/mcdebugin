@@ -2,7 +2,7 @@
 #
 #   bsp_vendor  OBJECT library: CMSIS startup + system_stm32f4xx.c (vendor code, no -Werror)
 #   bsp         OBJECT library: clocks, timebase, LEDs, console, CRC unit, pod link UART
-#   BSP_LINKER_SCRIPT, BSP_OPENOCD_CFG for src/app.cmake
+#   BSP_LINKER_SCRIPT, BSP_OPENOCD_CFG, BSP_JLINK_DEVICE for src/app.cmake
 #
 # OBJECT libraries so the strong interrupt handlers always override the startup file's weak ones.
 
@@ -29,4 +29,5 @@ target_include_directories(bsp PUBLIC ${BOARD_DIR}/inc)
 target_link_libraries(bsp PUBLIC cmsis_f4 pod_client PRIVATE mcd_warnings)
 
 set(BSP_LINKER_SCRIPT ${BOARD_DIR}/STM32F429ZITX_FLASH.ld)
-set(BSP_OPENOCD_CFG board/st_nucleo_f4.cfg)
+set(BSP_OPENOCD_CFG board/st_nucleo_f4.cfg)  # ST-LINK firmware on the on-board probe
+set(BSP_JLINK_DEVICE STM32F429ZI)            # J-Link OB firmware on the on-board probe

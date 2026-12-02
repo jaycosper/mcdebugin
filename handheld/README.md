@@ -48,17 +48,23 @@ gcc, unit tests with address/UB sanitizers) and `_build/target` (arm-none-eabi-g
 make test                 # build + run all unit tests (CTest)
 make test-pod_client      # one module's tests
 make build                # firmware -> _build/target/{handheld,blinky}.elf / .bin / .hex
-make flash                # program the link bring-up image over the Nucleo's ST-LINK (OpenOCD)
+make flash                # program the link bring-up image through the on-board probe (J-Link)
 make flash-blinky         # program the LED/console hello world
 make format | format-check | lint | precheck
 make clean                # rm _build;  make distclean also removes .deps (fetched CMSIS)
 ```
 
 Options: `GENERATOR="Unix Makefiles"` (default Ninja), `ARM_TOOLCHAIN_DIR=<dir with
-arm-none-eabi-gcc>`, `SANITIZE=OFF`. They are cached in the build tree until `make clean`.
+arm-none-eabi-gcc>`, `SANITIZE=OFF`, `PROBE=jlink|stlink`, `JLINK_SERIAL=<sn>`. They are cached in
+the build tree until `make clean` (`make flash PROBE=...` updates the cache).
+
+Flashing: this board's on-board probe runs **SEGGER J-Link OB** firmware (USB `1366:0105`), so the
+default `PROBE=jlink` uses `JLinkExe` (SEGGER J-Link Software, found on PATH or in
+`/opt/SEGGER/JLink`). A probe with ST-LINK firmware needs `PROBE=stlink` (OpenOCD). The console
+is the probe's virtual COM port, e.g. `/dev/serial/by-id/usb-SEGGER_J-Link_*-if00`.
 
 Tools: `cmake` ≥ 3.22, `ninja`, host `gcc`; for firmware `arm-none-eabi-gcc` (Arm GNU
-Toolchain) and `openocd`; optional `clang-format`, `cppcheck` (their targets are no-ops when
+Toolchain) and SEGGER J-Link Software (or `openocd` for an ST-LINK probe); optional `clang-format`, `cppcheck` (their targets are no-ops when
 missing). The first target configure clones CMSIS 5.9.0 and ST `cmsis_device_f4` v2.6.10 into
 `.deps/` (network needed once).
 
@@ -69,9 +75,9 @@ sudo apt install cmake ninja-build gcc-arm-none-eabi libnewlib-arm-none-eabi ope
 ## Nucleo-F429ZI bring-up
 
 Start with `make flash-blinky`. It needs nothing attached: the LEDs chase green → blue → red
-(faster while B1 is held), and the ST-LINK COM port (115200 8N1) prints a banner and then
+(faster while B1 is held), and the probe's COM port (115200 8N1) prints a banner and then
 `hello <n> s, <cycles> cycles/s` every second. The cycle count should be ~180000000, which checks
-the PLL against TIM2.
+the PLL against TIM2. First run on this board (2026-12-01): 180000000 cycles/s, clock from HSI.
 
 | Signal | Pin | Nucleo connector |
 |--------|-----|------------------|
@@ -110,4 +116,5 @@ for decimal); a bus address is `[io:|m1:]addr[!]` (`!` = same address every cycl
 ```
 
 LEDs: green toggles on soak round trips and successful commands, red latches on any error, blue
-means the clock fell back to HSI (no 8 MHz MCO from the ST-LINK). B1 reruns tests 1, 2 and 4–6.
+means the clock fell back to HSI (no 8 MHz MCO from the probe; J-Link OB firmware does not provide
+it, so expect blue on this board). B1 reruns tests 1, 2 and 4–6.
