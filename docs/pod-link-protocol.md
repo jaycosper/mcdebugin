@@ -2,7 +2,7 @@
 
 Brief spec of the serial link between the handheld (STM32F429, master) and the pod (MAX 10 FPGA, slave), for implementing the handheld side. Requirements background: `requirements.md` §6 (link) and §7 (command set). Pod implementation: `fw/generic-pod/modules/{uart_phy,msg_decoder,msg_encoder,pod_protocol}` and `fw/generic-pod/inc/protocol_pkg.sv`. Those sources are authoritative if this note disagrees.
 
-Status: the physical and message layers are implemented and simulated on the pod. **Command codes and payload layouts are not assigned yet** (§7 of requirements is a list, not an encoding). The pod firmware currently echoes every command (see §7 below), which is the bring-up target.
+Status: the physical and message layers are implemented and simulated on the pod. Command codes and payload layouts are in **`docs/pod-commands.md`**. Until the pod's command dispatcher lands, the pod firmware echoes every command (see §7 below), which is the bring-up target.
 
 ## 1. Physical layer
 
@@ -20,7 +20,7 @@ A message is a sequence of 32-bit words: **header, then `payload_length` payload
 
 ```
  word 0      header
- word 1..N   payload (N = payload_length, 0..32)
+ word 1..N   payload (N = payload_length, 0..64)
  word N+1    CRC-32
 ```
 
@@ -29,9 +29,9 @@ A message is a sequence of 32-bit words: **header, then `payload_length` payload
 | Bits | Field | Value |
 |------|-------|-------|
 | 31:24 | `marker` | `0xA5`, always |
-| 23:16 | `payload_length` | Payload length in **32-bit words**, 0..32 (`pMAX_PAYLOAD_DW` = 32, 128 bytes) |
+| 23:16 | `payload_length` | Payload length in **32-bit words**, 0..64 (`pMAX_PAYLOAD_DW` = 64, 256 bytes) |
 | 15:8 | `tag` | Chosen by the handheld; the response carries the command's tag (see §5) |
-| 7:0 | `cmd_rsp` | Command code (handheld → pod) or response code (pod → handheld). Codes TBD |
+| 7:0 | `cmd_rsp` | Command code (handheld → pod) or response code (pod → handheld); see `docs/pod-commands.md` |
 
 Wire order of the header is therefore: `cmd_rsp`, `tag`, `payload_length`, `0xA5`.
 
@@ -72,7 +72,7 @@ This is exactly what the **STM32F4 hardware CRC unit** computes: reset it (`CRC-
 - **Poll-only, strict request/response:** the handheld sends one command and the pod sends exactly one response. The pod never sends unsolicited messages. **One command outstanding at a time.**
 - **Time-out and retry are the handheld's job.** The pod gives no NAK for link errors; it silently drops:
   - a command with a CRC mismatch (counted on the pod)
-  - a header with a bad marker or `payload_length` > 32: bytes are discarded until the line goes idle
+  - a header with a bad marker or `payload_length` > 64: bytes are discarded until the line goes idle
   - a command that arrives while the previous one is still being processed: it is skipped by its length and counted
   - a message cut short by a line idle
 - Suggested handheld policy: time out after a few ms for simple commands, then resend with a **new tag**. Commands that take long (tests, loops) are to be designed as "start, then poll status" (`requirements.md` §7) so no single response is slow.
@@ -80,8 +80,8 @@ This is exactly what the **STM32F4 hardware CRC unit** computes: reset it (`CRC-
 
 ## 5. Responses
 
-- Header `marker` = `0xA5`, `tag` = the command's tag, `cmd_rsp` = response code (TBD; expected to be the command code or a status code), `payload_length` = response payload words, then payload and CRC as above.
-- The handheld should check: marker, `payload_length` ≤ 32 and consistent with the bytes received, CRC, and that the tag matches the outstanding command. Discard anything else and let the time-out retry.
+- Header `marker` = `0xA5`, `tag` = the command's tag, `cmd_rsp` = the command code, or command code | 0x80 for an error response (`docs/pod-commands.md` §1), `payload_length` = response payload words, then payload and CRC as above.
+- The handheld should check: marker, `payload_length` ≤ 64 and consistent with the bytes received, CRC, and that the tag matches the outstanding command. Discard anything else and let the time-out retry.
 
 ## 6. Timing figures
 
@@ -89,24 +89,25 @@ This is exactly what the **STM32F4 hardware CRC unit** computes: reset it (`CRC-
 |------|-------|
 | One byte on the wire | 1 µs |
 | Smallest message (header + CRC) | 8 bytes, 0.8 µs |
-| Largest message (32-word payload) | 136 bytes, 13.6 µs |
+| Largest message (64-word payload) | 264 bytes, 26.4 µs |
+| 128-byte `READ` response (BS + 32 data words) | 140 bytes, 14 µs |
 | Pod idle detect after the last byte | 4 µs |
 
 ## 7. Current pod firmware: echo loopback (bring-up target)
 
-`fw/generic-pod/src/top.sv` copies each valid command's payload into the response and sends it back with **the same header** (same `cmd_rsp`, `tag` and `payload_length`) and a freshly computed CRC. A correct handheld implementation therefore gets back exactly the bytes it sent, for any `cmd_rsp` value and payload of 0..32 words.
+`fw/generic-pod/src/top.sv` copies each valid command's payload into the response and sends it back with **the same header** (same `cmd_rsp`, `tag` and `payload_length`) and a freshly computed CRC. A correct handheld implementation therefore gets back exactly the bytes it sent, for any `cmd_rsp` value and payload of 0..64 words.
 
 Dev-kit LEDs: LED5 lights while good commands are arriving; LEDs 1–4 show the low 4 bits of the received-command count (switch 2 off).
 
 Suggested bring-up tests:
 1. Test vectors above against the STM32 CRC unit (no hardware needed).
 2. Echo of the two test-vector messages; compare byte for byte.
-3. Random lengths 0..32 and random payloads, thousands of round trips; count mismatches and time-outs.
+3. Random lengths 0..64 and random payloads, thousands of round trips; count mismatches and time-outs.
 4. Error recovery: send a corrupted CRC (expect a time-out, then the next good command works), a truncated message followed by idle, and a bad marker.
 5. Round-trip latency for an 8-byte command (target ~40 µs total including turnaround; `requirements.md` §6.3).
 
 ## 8. Open items affecting the handheld
 
-- Command and response code assignment and payload layouts (`requirements.md` §7).
+- Command set v0.1 is defined in `docs/pod-commands.md`; the pod dispatcher implementing it is in progress.
 - LVDS driver/receiver parts and fail-safe biasing (`requirements.md` §9 item 1).
 - Whether the response `cmd_rsp` carries a status/error code for command-level failures (e.g. unknown command, bad parameters). Link-level errors stay silent (§4).
