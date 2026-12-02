@@ -130,6 +130,25 @@ module pod_core
     bus_op_t req_op;
     logic [15:0] req_addr, max_waits, waits;
     logic [7:0] req_wdata, ireg, rdata;
+    // per-master requests
+    logic c_req_valid, t_req_valid;
+    bus_op_t c_req_op, t_req_op;
+    logic [15:0] c_req_addr, t_req_addr;
+    logic [7:0] c_req_wdata, t_req_wdata;
+    // test control and status
+    logic t_start, t_fixed, t_stop_on_err, t_walt, t_stop, test_busy;
+    test_kind_t t_kind, ts_kind;
+    logic [15:0] t_base, t_passes;
+    logic [16:0] t_count;
+    logic [ 1:0] t_space;
+    logic [ 2:0] t_ram_tests;
+    logic [31:0] t_seed;
+    logic [ 7:0] t_wvalue;
+    logic ts_done, ts_err_stopped, ts_crc_changed;
+    logic [31:0] ts_passes, ts_err_count, ts_first_err, ts_last_err, ts_crc_last, ts_crc_first;
+    logic [31:0] ts_bs, ts_log_rd_data;
+    logic [5:0] ts_log_count;
+    logic [4:0] ts_log_rd_addr;
 
     z80_bus u_z80_bus (
         .i_clk         (i_clk),
@@ -205,18 +224,99 @@ module pod_core
         .i_period_max      (period_max),
         .o_max_waits       (max_waits),
         .o_ireg            (ireg),
-        .o_bus_req_valid   (req_valid),
+        .o_bus_req_valid   (c_req_valid),
         .i_bus_req_ready   (req_ready),
-        .o_bus_req_op      (req_op),
-        .o_bus_req_addr    (req_addr),
-        .o_bus_req_wdata   (req_wdata),
+        .o_bus_req_op      (c_req_op),
+        .o_bus_req_addr    (c_req_addr),
+        .o_bus_req_wdata   (c_req_wdata),
         .i_bus_done        (done),
         .i_bus_rdata       (rdata),
         .i_bus_waits       (waits),
         .i_bus_wait_timeout(wait_timeout),
         .i_bus_clk_lost    (clk_lost),
+        .o_test_start      (t_start),
+        .o_test_kind       (t_kind),
+        .o_test_base       (t_base),
+        .o_test_count      (t_count),
+        .o_test_space      (t_space),
+        .o_test_fixed      (t_fixed),
+        .o_test_passes     (t_passes),
+        .o_test_ram_tests  (t_ram_tests),
+        .o_test_stop_on_err(t_stop_on_err),
+        .o_test_seed       (t_seed),
+        .o_test_wvalue     (t_wvalue),
+        .o_test_walt       (t_walt),
+        .o_test_stop       (t_stop),
+        .i_test_busy       (test_busy),
+        .i_test_kind       (ts_kind),
+        .i_test_done       (ts_done),
+        .i_test_err_stopped(ts_err_stopped),
+        .i_test_crc_changed(ts_crc_changed),
+        .i_test_passes     (ts_passes),
+        .i_test_err_count  (ts_err_count),
+        .i_test_first_err  (ts_first_err),
+        .i_test_last_err   (ts_last_err),
+        .i_test_crc_last   (ts_crc_last),
+        .i_test_crc_first  (ts_crc_first),
+        .i_test_bs         (ts_bs),
+        .i_test_log_count  (ts_log_count),
+        .o_test_log_rd_addr(ts_log_rd_addr),
+        .i_test_log_rd_data(ts_log_rd_data),
         .o_mode            (o_mode)
     );
+
+    // ────────────────────────────────────────────────
+    // Background test engine; owns the bus while busy
+    // ────────────────────────────────────────────────
+    pod_test u_pod_test (
+        .i_clk         (i_clk),
+        .i_rst_n       (i_rst_n),
+        .i_start       (t_start),
+        .i_kind        (t_kind),
+        .i_base        (t_base),
+        .i_count       (t_count),
+        .i_space       (t_space),
+        .i_fixed       (t_fixed),
+        .i_passes      (t_passes),
+        .i_ram_tests   (t_ram_tests),
+        .i_stop_on_err (t_stop_on_err),
+        .i_seed        (t_seed),
+        .i_wvalue      (t_wvalue),
+        .i_walt        (t_walt),
+        .i_stop        (t_stop),
+        .i_src_internal(o_src_internal),
+        .o_busy        (test_busy),
+        .o_kind        (ts_kind),
+        .o_done        (ts_done),
+        .o_err_stopped (ts_err_stopped),
+        .o_crc_changed (ts_crc_changed),
+        .o_passes      (ts_passes),
+        .o_err_count   (ts_err_count),
+        .o_first_err   (ts_first_err),
+        .o_last_err    (ts_last_err),
+        .o_crc_last    (ts_crc_last),
+        .o_crc_first   (ts_crc_first),
+        .o_bs          (ts_bs),
+        .o_log_count   (ts_log_count),
+        .i_log_rd_addr (ts_log_rd_addr),
+        .o_log_rd_data (ts_log_rd_data),
+        .o_req_valid   (t_req_valid),
+        .i_req_ready   (req_ready),
+        .o_req_op      (t_req_op),
+        .o_req_addr    (t_req_addr),
+        .o_req_wdata   (t_req_wdata),
+        .i_done        (done),
+        .i_rdata       (rdata),
+        .i_waits       (waits),
+        .i_wait_timeout(wait_timeout),
+        .i_clk_lost    (clk_lost)
+    );
+
+    // pod_cmd rejects bus commands (ERR_BUSY) while a test runs, so ownership is simply test_busy
+    assign req_valid = test_busy ? t_req_valid : c_req_valid;
+    assign req_op    = test_busy ? t_req_op : c_req_op;
+    assign req_addr  = test_busy ? t_req_addr : c_req_addr;
+    assign req_wdata = test_busy ? t_req_wdata : c_req_wdata;
 
 endmodule
 

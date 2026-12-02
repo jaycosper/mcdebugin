@@ -3,8 +3,9 @@
 
 // Testbench for msg_encoder: writes response payloads through the RAM write port, requests the
 // response, and checks the transmitted byte stream (header with forced marker, payload, CRC; each
-// word LSB first) against a reference. The byte sink is either always ready (worst case for the
-// byte-serial CRC) or ready at random / UART-like intervals.
+// word LSB first) against a reference. The byte sink takes a byte every other clock (the fastest
+// the encoder supports: its CRC needs words >= 5 clocks apart; the UART is ~125 clocks per byte),
+// or at random / UART-like intervals.
 module tb_msg_encoder;
     import protocol_pkg::*;
 
@@ -29,7 +30,7 @@ module tb_msg_encoder;
     header_t rsp_hdr = '0;
     logic rsp_ready = 1'b0, rsp_sent;
     logic [7:0] tx_data;
-    logic tx_valid, tx_ready;
+    logic tx_valid, tx_ready = 1'b0;
     logic [7:0] error_count;
 
     msg_encoder u_dut (
@@ -64,11 +65,12 @@ module tb_msg_encoder;
         if (tx_valid && tx_ready) rx_bytes.push_back(tx_data);
     end
 
-    // ready: always, random 50 %, or one byte per 12-13 clocks (10 Mbit/s 8N1 at 125 MHz)
+    // ready: every other clock, random 50 % (never two clocks in a row), or one byte per 12-13
+    // clocks (10 Mbit/s 8N1 at 125 MHz)
     always @(negedge clk) begin
         case (sink_mode)
-            SINK_ALWAYS: tx_ready = 1'b1;
-            SINK_RANDOM: tx_ready = 1'($urandom_range(0, 1));
+            SINK_ALWAYS: tx_ready = !tx_ready;
+            SINK_RANDOM: tx_ready = !tx_ready && 1'($urandom_range(0, 1));
             default: begin
                 uart_cntr = (uart_cntr + 1) % 125;
                 tx_ready  = (uart_cntr % 12 == 0) && uart_cntr != 120;

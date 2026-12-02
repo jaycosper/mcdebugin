@@ -2,7 +2,7 @@
 
 Encoding of the handheld → pod commands listed in `requirements.md` §7. Message framing, header, CRC and link error handling are in `docs/pod-link-protocol.md`. Constants are mirrored in `fw/common/pod_link.h` (C, handheld) and `fw/generic-pod/inc/protocol_pkg.sv` (pod).
 
-Status column: **v0.1** = implemented (`fw/generic-pod/modules/pod_cmd`, tested end to end by `sim-pod_core`); **later** = encoding fixed now, implemented with its feature; **TBD** = code reserved, layout open.
+Status column: **v0.1** = implemented (`fw/generic-pod/modules/pod_cmd`, `pod_test`; tested end to end by `sim-pod_core`); **later** = encoding fixed now, implemented with its feature; **TBD** = code reserved, layout open.
 
 ## 1. Conventions
 
@@ -68,13 +68,13 @@ Addresses wrap from `0xFFFF` to `0x0000`. I/O cycles put the full 16-bit address
 | `0x10` | `READ` | 2 | 1 + ⌈n/4⌉ | v0.1 |
 | `0x11` | `WRITE` | 2 + ⌈n/4⌉ | 1 | v0.1 |
 | `0x12` | `FILL` | 3 | 1 | v0.1 |
-| `0x20` | `RAM_TEST` | 5 | 0 | later |
-| `0x21` | `ROM_CRC` | 3 | 0 | later |
-| `0x22` | `READ_LOOP` | 3 | 0 | later |
-| `0x23` | `WRITE_LOOP` | 4 | 0 | later |
-| `0x28` | `GET_TEST_STATUS` | 0 | 8 | later |
-| `0x29` | `STOP_TEST` | 0 | 8 | later |
-| `0x2A` | `GET_TEST_ERRORS` | 0 | 0–32 | later |
+| `0x20` | `RAM_TEST` | 5 | 0 | v0.1 |
+| `0x21` | `ROM_CRC` | 3 | 0 | v0.1 |
+| `0x22` | `READ_LOOP` | 3 | 0 | v0.1 |
+| `0x23` | `WRITE_LOOP` | 4 | 0 | v0.1 |
+| `0x28` | `GET_TEST_STATUS` | 0 | 8 | v0.1 |
+| `0x29` | `STOP_TEST` | 0 | 8 | v0.1 |
+| `0x2A` | `GET_TEST_ERRORS` | 0 | 0–32 | v0.1 |
 | `0x30` | `PIN_SHORT_TEST` | - | - | TBD |
 | `0x38` | `SIG_CONFIG` | 3 | 0 | later |
 | `0x39` | `GET_SIGNATURE` | 0 | 3 | later |
@@ -168,15 +168,21 @@ Bytes run back to back as Z80 machine cycles with no idle T-states. A 128-byte r
 
 One test or loop runs at a time, in the background. The start command responds immediately (empty payload); poll with `GET_TEST_STATUS`, end with `STOP_TEST` or wait for done. Other bus commands while one runs → `ERR_BUSY`; `GET_STATUS`, `GET_CLOCK`, `GET_PINS`, `GET_TEST_*`, `STOP_TEST` stay available. (Requirements §7 had single-pass tests answer directly; start/poll is used for all, so no response ever waits on a long test.)
 
-**`RAM_TEST` (0x20)**: w0 `[15:0]` start, w1 `[15:0]` end (inclusive), w2 flags: bit0 walking 0s, bit1 walking 1s, bit2 random data (seed w4), bit8 stop on first error; w3 `[15:0]` passes (0 = until stopped); w4 random seed.
+**`RAM_TEST` (0x20)**: w0 `[15:0]` start, w1 `[15:0]` end (inclusive, ≥ start, else `BAD_PARAM` 1), w2 flags: bit0 walking 0s, bit1 walking 1s, bit2 random data (seed w4), bit8 stop on first error (at least one of bits 0–2, else `BAD_PARAM` 2); w3 `[15:0]` passes (0 = until stopped); w4 random seed.
 
-**`ROM_CRC` (0x21)**: w0 start, w1 end (inclusive), w2 `[15:0]` passes (0 = until stopped). CRC-32/MPEG-2 over the bytes in address order (same CRC as the link, fed bytewise). A pass whose CRC differs from pass 1 sets CRC_CHANGED.
+Each pass runs the enabled sub-tests in order:
+- **Walking 0s / walking 1s:** per address, for each of the 8 bits, write the pattern (`~(1<<b)` / `1<<b`) and read it back. Finds stuck and shorted data bits.
+- **Random:** write the whole range from a xorshift32 sequence (low byte of each step), then regenerate the sequence and read the range back. Finds address-line faults (aliasing), which per-address tests miss. The seed is w4 + pass index, so passes differ (seed 0 is used as 1).
 
-**`READ_LOOP` (0x22)**: w0 BA, w1 `[15:0]` bytes per pass (1–65536 as `[16:0]`), w2 `[15:0]` passes (0 = until stopped).
+Every mismatch counts as an error `{actual, expected, address}`. With stop on error, no new cycles are issued after the first error; the cycles already in flight (at most 2) still complete and are checked.
 
-**`WRITE_LOOP` (0x23)**: as `READ_LOOP`, plus w3 `[7:0]` value, bit8 alternate value / ~value on each pass.
+**`ROM_CRC` (0x21)**: w0 start, w1 end (inclusive, ≥ start), w2 `[15:0]` passes (0 = until stopped). CRC-32/MPEG-2 over the bytes in address order (same CRC as the link, fed bytewise). A pass whose CRC differs from pass 1 sets CRC_CHANGED.
 
-**`GET_TEST_STATUS` (0x28)**, **`STOP_TEST` (0x29)** (stops, then reports) → 8 words:
+**`READ_LOOP` (0x22)**: w0 BA (memory, I/O or M1; FIXED repeats one address), w1 bytes per pass, 1–65536, w2 `[15:0]` passes (0 = until stopped). The bytes read are CRC'd per pass like `ROM_CRC`, so an unstable input shows up as CRC_CHANGED.
+
+**`WRITE_LOOP` (0x23)**: as `READ_LOOP` (memory or I/O), plus w3 `[7:0]` value, bit8 alternate: value on even passes (first pass = 0), ~value on odd passes.
+
+**`GET_TEST_STATUS` (0x28)**, **`STOP_TEST` (0x29)** → 8 words. `STOP_TEST` stops issuing cycles, waits for the ones in flight, then reports; with nothing running it just reports. The status of the last test stays readable until the next test starts. Done = all requested passes completed (0 after a stop or stop-on-error).
 
 | Word | Bits | Field |
 |------|------|-------|
@@ -186,7 +192,7 @@ One test or loop runs at a time, in the background. The start command responds i
 | 2 | 31:0 | Error count (saturating) |
 | 3 | | First error: `[15:0]` address, `[23:16]` expected, `[31:24]` actual |
 | 4 | | Last error, same layout |
-| 5 | 31:0 | CRC of the last complete pass (ROM CRC) |
+| 5 | 31:0 | CRC of the last complete pass (ROM CRC, read loop) |
 | 6 | 31:0 | CRC of the first pass |
 | 7 | | BS accumulated over the test |
 

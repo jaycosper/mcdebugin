@@ -17,6 +17,7 @@ set(MODULE_SIM_SOURCES
     ${MODULES_DIR}/tgt_clock/src/tgt_clock.sv
     ${MODULES_DIR}/z80_bus/src/z80_bus.sv
     ${MODULES_DIR}/pod_cmd/src/pod_cmd.sv
+    ${MODULES_DIR}/pod_test/src/pod_test.sv
 )
 # # module-specific lint options
 set(MODULE_SVLINT_OPTIONS )
