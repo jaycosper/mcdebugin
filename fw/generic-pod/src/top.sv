@@ -55,118 +55,49 @@ module top (
         end
     end
 
-    // Received command from host
-    logic                                cmd_valid;
-    header_t                             cmd_hdr;
-    logic                                cmd_complete;
-    logic      [pPAYLOAD_ADDR_WIDTH-1:0] cmd_rd_addr;
-    msg_data_t                           cmd_rd_data;
-    // Generated response to host
-    logic                                rsp_wr_en;
-    logic      [pPAYLOAD_ADDR_WIDTH-1:0] rsp_wr_addr;
-    header_t                             rsp_hdr;
-    logic                                rsp_ready;
-    logic                                rsp_sent;
-    // Link status
-    logic                                link_active;
-    logic      [                    7:0] rx_error_count;
-    logic      [                    7:0] cmd_error_count;
-    logic      [                    7:0] rsp_error_count;
-    logic      [                    3:0] cmd_count;
+    // Pod core: link, command dispatcher, target clock front end, Z80 bus engine.
+    // The dev kit has no target connector yet: the target CLK is tied low (the pod runs on its
+    // internal clock), reads return 0xFF, /WAIT is inactive and the bus outputs are unused.
+    localparam logic [23:0] lpFW_VERSION = 24'h00_01_00;  // 0.1.0
+    localparam logic [31:0] lpGIT_HASH = 32'h0;  // TODO: from the generated version package
+
+    logic      link_active;
+    logic      tgt_present;
+    logic      src_internal;
+    pod_mode_t mode;
+
+    pod_core u_pod_core (
+        .i_clk         (sys_clk),
+        .i_rst_n       (sys_rst_n),
+        .i_fw_version  (lpFW_VERSION),
+        .i_git_hash    (lpGIT_HASH),
+        .i_link_rx     (i_lvds_rx),
+        .o_link_tx     (o_lvds_tx),
+        .i_tgt_clk     (1'b0),
+        .o_addr        (),
+        .o_data        (),
+        .o_data_oe     (),
+        .o_m1_n        (),
+        .o_mreq_n      (),
+        .o_iorq_n      (),
+        .o_rd_n        (),
+        .o_wr_n        (),
+        .o_rfsh_n      (),
+        .i_data        (8'hFF),
+        .i_wait_n      (1'b1),
+        .o_link_active (link_active),
+        .o_tgt_present (tgt_present),
+        .o_src_internal(src_internal),
+        .o_mode        (mode)
+    );
 
     // Active low LEDs
     localparam logic LED_ON  = 1'b0;
     localparam logic LED_OFF = 1'b1;
-    // switch 2: slow counter pattern; otherwise the number of commands received (low 4 bits)
-    assign o_leds[4:1] = (sw_state[2]) ? counter[23:20] : ~cmd_count;
+    // switch 2: slow counter pattern; otherwise LED1 internal clock, LED2 target clock present,
+    // LEDs 3-4 pod mode
+    assign o_leds[4:1] = (sw_state[2]) ? counter[23:20] : ~{mode[1:0], tgt_present, src_internal};
     assign o_leds[5]   = (link_active) ? LED_ON : LED_OFF;  // LED 5: good command recently
-
-    // Testing loopback: echo each command as the response (copy the payload RAM, then send)
-    typedef enum logic [1:0] {
-        stIDLE,
-        stCOPY,
-        stRSP,
-        stRSPSENT
-    } test_sm_t;
-    test_sm_t                             cstate;
-    logic     [pPAYLOAD_LENGTH_WIDTH-1:0] copy_idx;
-
-    assign cmd_rd_addr = copy_idx[pPAYLOAD_ADDR_WIDTH-1:0];
-
-    always_ff @(posedge sys_clk) begin
-        if (!sys_rst_n) begin
-            cstate       <= stIDLE;
-            copy_idx     <= '0;
-            cmd_complete <= 1'b0;
-            rsp_wr_en    <= 1'b0;
-            rsp_wr_addr  <= '0;
-            rsp_ready    <= 1'b0;
-            rsp_hdr      <= '0;
-            cmd_count    <= '0;
-        end else begin
-            cmd_complete <= 1'b0;
-            rsp_ready    <= 1'b0;
-            // payload word copy_idx is read this cycle and written to the response RAM next cycle
-            rsp_wr_en    <= (cstate == stCOPY) && (copy_idx < cmd_hdr.payload_length);
-            rsp_wr_addr  <= copy_idx[pPAYLOAD_ADDR_WIDTH-1:0];
-            case (cstate)
-                stIDLE: begin
-                    copy_idx <= '0;
-                    if (cmd_valid) begin
-                        cstate <= stCOPY;
-                    end
-                end
-                stCOPY: begin
-                    if (copy_idx == cmd_hdr.payload_length) begin
-                        cstate <= stRSP;  // the last write lands this cycle
-                    end else begin
-                        copy_idx <= copy_idx + 1'b1;
-                    end
-                end
-                stRSP: begin
-                    rsp_hdr      <= cmd_hdr;
-                    rsp_ready    <= 1'b1;  // Indicate that response is ready to be sent
-                    cmd_complete <= 1'b1;  // command copied; release it so o_cmd_valid drops
-                    cmd_count    <= cmd_count + 1'b1;
-                    cstate       <= stRSPSENT;
-                end
-                stRSPSENT: begin
-                    if (rsp_sent) begin
-                        cstate <= stIDLE;
-                    end
-                end
-                default: begin
-                    cstate <= stIDLE;
-                end
-            endcase
-        end
-    end
-
-    pod_protocol u_pod_protocol (
-        .i_clk            (sys_clk),
-        .i_rst_n          (sys_rst_n),
-        // serial link
-        .i_link_rx        (i_lvds_rx),
-        .o_link_tx        (o_lvds_tx),
-        // command
-        .o_cmd_valid      (cmd_valid),
-        .o_cmd_hdr        (cmd_hdr),
-        .i_cmd_complete   (cmd_complete),
-        .i_cmd_rd_addr    (cmd_rd_addr),
-        .o_cmd_rd_data    (cmd_rd_data),
-        // response
-        .i_rsp_wr_en      (rsp_wr_en),
-        .i_rsp_wr_addr    (rsp_wr_addr),
-        .i_rsp_wr_data    (cmd_rd_data),
-        .i_rsp_hdr        (rsp_hdr),
-        .i_rsp_ready      (rsp_ready),
-        .o_rsp_sent       (rsp_sent),
-        // status
-        .o_link_active    (link_active),
-        .o_rx_error_count (rx_error_count),
-        .o_cmd_error_count(cmd_error_count),
-        .o_rsp_error_count(rsp_error_count)
-    );
 endmodule
 
 `default_nettype wire

@@ -42,11 +42,11 @@ module tgt_clock
     input wire i_tgt_clk,  // target CLK pin (via level translator); asynchronous
 
     // control
-    input wire clk_src_t              i_src_sel,
-    input wire           [      31:0] i_nco_step,      // NCO: f_half_tstate = f_clk*step/2**32
-    input wire           [pCNT_W-1:0] i_loss_timeout,  // i_clk cycles without an edge; 0 = never
-    input wire                        i_bus_idle,      // AUTO may return to the target clock
-    input wire                        i_clear_counts,  // clear glitch and loss counters
+    input clk_src_t              i_src_sel,
+    input wire      [      31:0] i_nco_step,      // NCO: f_half_tstate = f_clk*step/2**32
+    input wire      [pCNT_W-1:0] i_loss_timeout,  // i_clk cycles without an edge; 0 = never
+    input wire                   i_bus_idle,      // AUTO may return to the target clock
+    input wire                   i_clear_counts,  // clear glitch and loss counters
 
     // clock enables
     output logic o_ce_rise,

@@ -15,6 +15,10 @@ set(MODULE_SIM_SOURCES
     ${MODULES_DIR}/uart_phy/src/uart_phy.sv
     ${MODULES_DIR}/msg_decoder/src/msg_decoder.sv
     ${MODULES_DIR}/msg_encoder/src/msg_encoder.sv
+    ${MODULES_DIR}/tgt_clock/src/tgt_clock.sv
+    ${MODULES_DIR}/z80_bus/src/z80_bus.sv
+    ${MODULES_DIR}/pod_cmd/src/pod_cmd.sv
+    ${MODULES_DIR}/pod_core/src/pod_core.sv
     ${PROJECT_TOP_DIR}/ip/main_pll/main_pll_bb.v
 )
 # # module-specific lint options

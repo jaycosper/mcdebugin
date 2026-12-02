@@ -2,7 +2,7 @@
 
 Encoding of the handheld → pod commands listed in `requirements.md` §7. Message framing, header, CRC and link error handling are in `docs/pod-link-protocol.md`. Constants are mirrored in `fw/common/pod_link.h` (C, handheld) and `fw/generic-pod/inc/protocol_pkg.sv` (pod).
 
-Status column: **v0.1** = to be implemented in the first pod command dispatcher; **later** = encoding fixed now, implemented with its feature; **TBD** = code reserved, layout open.
+Status column: **v0.1** = implemented (`fw/generic-pod/modules/pod_cmd`, tested end to end by `sim-pod_core`); **later** = encoding fixed now, implemented with its feature; **TBD** = code reserved, layout open.
 
 ## 1. Conventions
 
