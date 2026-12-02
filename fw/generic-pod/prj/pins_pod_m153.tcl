@@ -8,7 +8,7 @@
 # edge (bank 8) faces the pin 1/40 end and its bottom edge (bank 3) faces the pin 20/21 end, where the
 # cable leaves. Each Z80 signal is on the free ball nearest its DIP pin.
 #
-# Banks 1A, 1B, 2, 5, 6, 8: VCCIO 3.3 V, target signals (through the +5 V level translators).
+# Banks 1A, 1B, 2, 5, 6, 8: VCCIO 3.3 V, target signals (through the level translators).
 # Bank 3: VCCIO 2.5 V, LVDS only (true LVDS TX exists only in bank 3; MAX 10 LVDS needs VCCIO 2.5 V).
 # Kept free: JTAG (G1 TMS, J1 TCK, H5 TDI, H4 TDO, G7 JTAGEN) and config (E8 nCONFIG, D6 nSTATUS,
 # E6 CONF_DONE, D8 CONFIG_SEL).
@@ -54,10 +54,11 @@ set_location_assignment PIN_A11  -to {io_tgt_a[9]}       ;# DIP 39 A9      bank 
 set_location_assignment PIN_A9   -to {io_tgt_a[10]}      ;# DIP 40 A10     bank 8
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to io_tgt_*
 
-# ---- Level translators: five 74LVC8T245, A side = FPGA (3.3 V), B side = target (+5 V from DIP pin 11) ----
-# Index: 0 = D0-D7, 1 = A0-A7, 2 = A8-A15, 3 = CPU outputs (/M1 /MREQ /IORQ /RD /WR /RFSH /HALT /BUSACK),
-# 4 = CPU inputs (CLK /WAIT /INT /NMI /BUSREQ /RESET). DIR = 1: A -> B (pod drives the target).
+# ---- Level translators: five SN74LVC245A (3.3 V, 5 V-tolerant TTL inputs) + one 74LVC1T45 for CLK ----
+# 245A index: 0 = D0-D7, 1 = A0-A7, 2 = A8-A15, 3 = CPU outputs (/M1 /MREQ /IORQ /RD /WR /RFSH /HALT /BUSACK),
+# 4 = CPU inputs (/WAIT /INT /NMI /BUSREQ /RESET). DIR = 1: A -> B (pod drives the target).
 # OE_n = 1: both sides Hi-Z; each OE_n has an external pull-up so the translators stay off until configured.
+# CLK goes through a 74LVC1T45 (VCCB = target +5 V): o_clk_dir = 1 drives the target CLK; pulled down (read).
 set_location_assignment PIN_E2   -to {o_xlat_dir[0]}      ;# D0-D7, toggles every read/write
 set_location_assignment PIN_H3   -to {o_xlat_oe_n[0]}
 set_location_assignment PIN_C14  -to {o_xlat_dir[1]}      ;# A0-A7
@@ -68,7 +69,9 @@ set_location_assignment PIN_L11  -to {o_xlat_dir[3]}      ;# CPU outputs
 set_location_assignment PIN_K11  -to {o_xlat_oe_n[3]}
 set_location_assignment PIN_L5   -to {o_xlat_dir[4]}      ;# CPU inputs
 set_location_assignment PIN_J5   -to {o_xlat_oe_n[4]}
+set_location_assignment PIN_F5   -to o_clk_dir            ;# 74LVC1T45 DIR, next to CLK (C2)
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to o_xlat_*
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to o_clk_dir
 
 # ---- Status LED (active low) ----
 set_location_assignment PIN_B11  -to o_led_n
