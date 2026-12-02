@@ -42,11 +42,11 @@ module z80_bus
     input wire i_clk_lost, // pulse: target clock lost (flags the cycle in progress)
 
     // request (valid/ready)
-    input  wire                 i_req_valid,
-    output logic                o_req_ready,
-    input  wire bus_op_t        i_req_op,
-    input  wire          [15:0] i_req_addr,
-    input  wire          [ 7:0] i_req_wdata,
+    input  wire            i_req_valid,
+    output logic           o_req_ready,
+    input  bus_op_t        i_req_op,
+    input  wire     [15:0] i_req_addr,
+    input  wire     [ 7:0] i_req_wdata,
 
     // settings
     input wire [15:0] i_max_waits,  // wait states before a cycle is cut short; 0 = no limit

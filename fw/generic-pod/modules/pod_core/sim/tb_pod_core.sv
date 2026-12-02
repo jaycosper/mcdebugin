@@ -1,0 +1,516 @@
+`timescale 1ns / 1ps
+`default_nettype none
+
+// End-to-end test of pod_core: a host UART (stands in for the handheld) sends real link messages,
+// a target board model (clock, memory, I/O, /WAIT generator) sits on the bus. Every response is
+// checked for marker, tag, length and CRC, then its payload against docs/pod-commands.md and the
+// board model.
+module tb_pod_core;
+    import protocol_pkg::*;
+
+    localparam int lpCLK_HZ = 125_000_000;
+    localparam int lpBAUD = 10_000_000;
+
+    logic clk = 0;
+    logic rst_n = 0;
+    always #4 clk = ~clk;  // 125 MHz
+
+    localparam longint lpTB_TEST_TIMEOUT_NS = 100_000_000;
+    initial begin
+        #(lpTB_TEST_TIMEOUT_NS);
+        $display("%0t: ERROR! Testbench timeout reached. Ending simulation.", $time);
+        $display("│       FAIL ─ timeout         │");
+        $finish;
+    end
+
+    int test_errors = 0;
+    function automatic void check(bit cond, string msg);
+        if (!cond) begin
+            $display("%0t: ERROR! %s", $time, msg);
+            test_errors++;
+        end
+    endfunction
+
+    // ────────────────────────────────────────────────
+    // Host UART
+    // ────────────────────────────────────────────────
+    logic host_tx, dut_tx;
+    logic [7:0] host_tx_data = '0, host_rx_data;
+    logic host_tx_valid = 1'b0, host_tx_ready, host_rx_valid, host_rx_err, host_rx_idle;
+
+    uart_phy #(
+        .pCLK_HZ(lpCLK_HZ),
+        .pBAUD  (lpBAUD)
+    ) u_host (
+        .i_clk     (clk),
+        .i_rst_n   (rst_n),
+        .i_rx      (dut_tx),
+        .o_tx      (host_tx),
+        .o_rx_data (host_rx_data),
+        .o_rx_valid(host_rx_valid),
+        .o_rx_err  (host_rx_err),
+        .o_rx_idle (host_rx_idle),
+        .i_tx_data (host_tx_data),
+        .i_tx_valid(host_tx_valid),
+        .o_tx_ready(host_tx_ready)
+    );
+
+    // ────────────────────────────────────────────────
+    // Target board model
+    // ────────────────────────────────────────────────
+    logic tgt_clk = 1'b0;
+    bit tgt_run = 1'b0;
+    real hi_ns = 125.0, lo_ns = 125.0;
+    initial begin
+        #3.1;
+        forever begin
+            if (!tgt_run) wait (tgt_run);
+            tgt_clk = 1'b1;
+            #(hi_ns);
+            tgt_clk = 1'b0;
+            #(lo_ns);
+        end
+    end
+
+    logic [15:0] addr;
+    logic [7:0] dout, din;
+    logic data_oe, m1_n, mreq_n, iorq_n, rd_n, wr_n, rfsh_n, wait_n;
+    logic [7:0] mem[65536];
+    logic [7:0] io[256];
+    int wait_cfg = 2, wcnt = 0;
+    bit hold_wait = 1'b0;
+    logic active, slow;
+
+    // memory at 0xF000-0xFFFF is "slow": wait_cfg wait states from a CLK-clocked counter
+    assign active = (!mreq_n && rfsh_n) || !iorq_n;
+    assign slow = !mreq_n && rfsh_n && (addr[15:12] == 4'hF);
+    always @(posedge slow) wcnt = wait_cfg;
+    always @(posedge tgt_clk) begin
+        if (slow && wcnt > 0) begin
+            fork
+                begin
+                    #15.0;
+                    if (wcnt > 0) wcnt--;
+                end
+            join_none
+        end
+    end
+    assign wait_n = !(hold_wait && active) && !(slow && wcnt > 0);
+    assign din = data_oe ? dout : (!rd_n && !mreq_n) ? mem[addr] :
+        (!rd_n && !iorq_n) ? io[addr[7:0]] : 8'hFF;
+    always @(negedge clk) begin
+        if (!wr_n && !mreq_n) mem[addr] = din;
+        if (!wr_n && !iorq_n) io[addr[7:0]] = din;
+    end
+
+    // ────────────────────────────────────────────────
+    // DUT
+    // ────────────────────────────────────────────────
+    logic link_active, tgt_present, src_internal;
+    pod_mode_t mode;
+
+    pod_core #(
+        .pCLK_HZ            (lpCLK_HZ),
+        .pBAUD              (lpBAUD),
+        .pACTIVE_HOLD_CYCLES(1000)
+    ) dut (
+        .i_clk         (clk),
+        .i_rst_n       (rst_n),
+        .i_fw_version  (24'h01_02_03),
+        .i_git_hash    (32'hABCD_EF10),
+        .i_link_rx     (host_tx),
+        .o_link_tx     (dut_tx),
+        .i_tgt_clk     (tgt_clk),
+        .o_addr        (addr),
+        .o_data        (dout),
+        .o_data_oe     (data_oe),
+        .o_m1_n        (m1_n),
+        .o_mreq_n      (mreq_n),
+        .o_iorq_n      (iorq_n),
+        .o_rd_n        (rd_n),
+        .o_wr_n        (wr_n),
+        .o_rfsh_n      (rfsh_n),
+        .i_data        (din),
+        .i_wait_n      (wait_n),
+        .o_link_active (link_active),
+        .o_tgt_present (tgt_present),
+        .o_src_internal(src_internal),
+        .o_mode        (mode)
+    );
+
+    // ────────────────────────────────────────────────
+    // Host message layer
+    // ────────────────────────────────────────────────
+    typedef logic [31:0] words_t[$];
+    typedef logic [7:0] bytes_t[$];
+
+    bytes_t rx_chunk, last_rsp;
+    int n_rsp = 0;
+    always @(posedge clk) begin
+        if (rst_n && host_rx_valid) begin
+            check(!host_rx_err, "host: framing error");
+            rx_chunk.push_back(host_rx_data);
+        end
+        if (rst_n && host_rx_idle && rx_chunk.size() != 0) begin
+            last_rsp = rx_chunk;
+            rx_chunk.delete();
+            n_rsp++;
+        end
+    end
+
+    logic [7:0] tag = 8'h00;
+    logic [7:0] rcode;
+    words_t rpl;  // last response payload
+
+    // Send a command, wait for its response, check framing; result in rcode / rpl
+    task automatic cmd(logic [7:0] code, words_t pl, int timeout_us = 3000);
+        words_t w;
+        crc_t c = pCRC_INIT;
+        int r0 = n_rsp, t = 0;
+        header_t h;
+        w.delete();
+        tag = tag + 1'b1;
+        h.marker         = pHEADER_MARKER_VALID;
+        h.payload_length = 8'(pl.size());
+        h.tag            = tag;
+        h.cmd_rsp        = code;
+        w.push_back(32'(h));
+        foreach (pl[i]) w.push_back(pl[i]);
+        foreach (w[i]) c = crc32_update(c, w[i]);
+        w.push_back(c);
+        foreach (w[i]) begin
+            for (int b = 0; b < 4; b++) begin
+                @(negedge clk);
+                host_tx_data  = w[i][b*8+:8];
+                host_tx_valid = 1'b1;
+                @(posedge clk iff host_tx_ready);
+                @(negedge clk);
+                host_tx_valid = 1'b0;
+            end
+        end
+        while (n_rsp == r0 && t < timeout_us * 1000) begin
+            #200;
+            t += 200;
+        end
+        rpl.delete();
+        rcode = 8'hFF;
+        if (n_rsp == r0) begin
+            check(1'b0, $sformatf("no response to command %h", code));
+        end else begin
+            automatic words_t rw;
+            automatic crc_t rc = pCRC_INIT;
+            automatic header_t rh;
+            rw.delete();
+            check(last_rsp.size() % 4 == 0 && last_rsp.size() >= 8, $sformatf(
+                  "response of %0d bytes", last_rsp.size()));
+            for (int i = 0; i + 3 < last_rsp.size(); i += 4) begin
+                rw.push_back(32'(last_rsp[i]) | (32'(last_rsp[i+1]) << 8) | (32'(last_rsp[i+2]) << 16) |
+                             (32'(last_rsp[i+3]) << 24));
+            end
+            rh = header_t'(rw[0]);
+            for (int i = 0; i < rw.size() - 1; i++) rc = crc32_update(rc, rw[i]);
+            check(rh.marker == pHEADER_MARKER_VALID, "response marker");
+            check(rh.tag == tag, $sformatf("response tag %h, expected %h", rh.tag, tag));
+            check(int'(rh.payload_length) == rw.size() - 2, "response length field");
+            check(rc == rw[rw.size()-1], "response CRC");
+            rcode = rh.cmd_rsp;
+            for (int i = 1; i < rw.size() - 1; i++) rpl.push_back(rw[i]);
+        end
+    endtask
+
+    // Expect success with n payload words
+    task automatic expect_ok(logic [7:0] code, int n, string what);
+        check(rcode == code, $sformatf("%s: response code %h, expected %h (payload %p)", what,
+                                       rcode, code, rpl));
+        check(rpl.size() == n, $sformatf("%s: %0d payload words, expected %0d", what, rpl.size(),
+                                         n));
+    endtask
+
+    task automatic expect_err(logic [7:0] code, err_code_t e, int detail, string what);
+        check(rcode == (code | pRSP_ERROR_FLAG) && rpl.size() == 1 &&
+              rpl[0] == {16'd0, 8'(detail), 8'(e)}, $sformatf(
+              "%s: got code %h payload %p, expected error %0d detail %0d", what, rcode, rpl, e,
+              detail));
+    endtask
+
+    function automatic logic [31:0] ba(logic [15:0] a, bus_space_t s, bit fixed = 0);
+        return {11'd0, fixed, 2'd0, 2'(s), a};
+    endfunction
+
+    // READ n bytes and compare with the board model (memory, I/O or M1)
+    task automatic read_check(logic [15:0] a, bus_space_t s, int n, bit fixed = 0);
+        words_t pl;
+        pl.delete();
+        pl.push_back(ba(a, s, fixed));
+        pl.push_back(32'(n));
+        cmd(CMD_READ, pl);
+        expect_ok(CMD_READ, 1 + (n + 3) / 4, $sformatf("READ %h x%0d", a, n));
+        if (rpl.size() == 1 + (n + 3) / 4) begin
+            for (int i = 0; i < n; i++) begin
+                automatic logic [15:0] ai = fixed ? a : a + 16'(i);
+                automatic logic [7:0] e = (s == SPACE_IO) ? io[ai[7:0]] : mem[ai];
+                automatic logic [7:0] g = rpl[1+i/4][(i%4)*8+:8];
+                check(g == e, $sformatf("READ %s %h: byte %0d = %h, expected %h", s.name(), a, i,
+                                        g, e));
+            end
+            for (int i = n; i < 4 * ((n + 3) / 4); i++) begin
+                check(rpl[1+i/4][(i%4)*8+:8] == 8'h00, "READ: padding not zero");
+            end
+        end
+    endtask
+
+    task automatic write_check(logic [15:0] a, bus_space_t s, int n);
+        words_t pl;
+        bytes_t d;
+        pl.delete();
+        d.delete();
+        for (int i = 0; i < n; i++) d.push_back(8'($urandom));
+        pl.push_back(ba(a, s));
+        pl.push_back(32'(n));
+        foreach (d[i]) begin
+            if (i % 4 == 0) pl.push_back(32'd0);
+            pl[pl.size()-1][(i%4)*8+:8] = d[i];
+        end
+        cmd(CMD_WRITE, pl);
+        expect_ok(CMD_WRITE, 1, $sformatf("WRITE %h x%0d", a, n));
+        for (int i = 0; i < n; i++) begin
+            automatic logic [15:0] ai = a + 16'(i);
+            automatic logic [7:0] g = (s == SPACE_IO) ? io[ai[7:0]] : mem[ai];
+            check(g == d[i], $sformatf("WRITE %s %h: byte %0d = %h, expected %h", s.name(), a, i, g,
+                                       d[i]));
+        end
+    endtask
+
+    // pl = up to 3 words (queue literals avoided: Verilator 5.032)
+    words_t pl;
+    task automatic set_pl(int n, logic [31:0] a = 0, logic [31:0] b = 0, logic [31:0] c = 0);
+        pl.delete();
+        if (n > 0) pl.push_back(a);
+        if (n > 1) pl.push_back(b);
+        if (n > 2) pl.push_back(c);
+    endtask
+
+    // ────────────────────────────────────────────────
+    // Tests
+    // ────────────────────────────────────────────────
+    initial begin
+        foreach (mem[i]) mem[i] = 8'($urandom);
+        foreach (io[i]) io[i] = 8'($urandom);
+
+        $display("Starting pod_core testbench");
+        tgt_run = 1'b1;  // 4 MHz
+        repeat (10) @(posedge clk);
+        rst_n = 1'b1;
+        #20_000;
+
+        // ─────────────────────────────────────────────
+        $display("Test 1: ECHO 0, 3, 64 words");
+        for (int k = 0; k < 3; k++) begin
+            automatic int n = (k == 0) ? 0 : (k == 1) ? 3 : 64;
+            pl.delete();
+            for (int i = 0; i < n; i++) pl.push_back($urandom);
+            cmd(CMD_ECHO, pl);
+            expect_ok(CMD_ECHO, n, $sformatf("ECHO %0d", n));
+            check(rpl.size() == pl.size(), "ECHO length differs");
+            foreach (pl[i]) if (i < rpl.size()) check(rpl[i] == pl[i], "ECHO payload differs");
+        end
+
+        // ─────────────────────────────────────────────
+        $display("Test 2: GET_STATUS, GET_MODE");
+        pl.delete();
+        cmd(CMD_GET_STATUS, pl);
+        expect_ok(CMD_GET_STATUS, 4, "GET_STATUS");
+        if (rpl.size() == 4) begin
+            check(rpl[0] == 32'h03_02_01_01, $sformatf("status w0 %h", rpl[0]));
+            check(rpl[1] == 32'hABCD_EF10, "status w1 (git hash)");
+            check(rpl[2] == 32'h0000_0100, $sformatf("status w2 %h (mode TEST, clock present)",
+                                                     rpl[2]));
+            check(rpl[3] == 32'h0, $sformatf("status w3 %h (link counters)", rpl[3]));
+        end
+        cmd(CMD_GET_MODE, pl);
+        expect_ok(CMD_GET_MODE, 1, "GET_MODE");
+        check(rpl.size() == 1 && rpl[0] == 32'(MODE_TEST), "GET_MODE value");
+
+        // ─────────────────────────────────────────────
+        $display("Test 3: clock config and monitor");
+        cmd(CMD_GET_CLOCK_CFG, pl);
+        expect_ok(CMD_GET_CLOCK_CFG, 3, "GET_CLOCK_CFG");
+        check(rpl.size() == 3 && rpl[0] == 0 && rpl[1] == 32'h1062_4DD3 && rpl[2] == 1250,
+              $sformatf("clock config defaults %p", rpl));
+        cmd(CMD_GET_CLOCK, pl);
+        expect_ok(CMD_GET_CLOCK, 7, "GET_CLOCK");
+        if (rpl.size() == 7) begin
+            check(rpl[0][2:0] == 3'b011, $sformatf("GET_CLOCK flags %b", rpl[0][2:0]));
+            check(rpl[1] >= 30 && rpl[1] <= 32, $sformatf("4 MHz period %0d ticks", rpl[1]));
+            check(rpl[6] == 125_000_000, "tick frequency");
+            $display("    4 MHz target: period %0d, high %0d, low %0d, min %0d, max %0d ticks",
+                     rpl[1], rpl[2], rpl[3], rpl[4], rpl[5]);
+        end
+        set_pl(3, 32'h0000_0101, 32'h1234_5678, 32'h0000_0800);  // TARGET, clear counters
+        cmd(CMD_SET_CLOCK_CFG, pl);
+        expect_ok(CMD_SET_CLOCK_CFG, 0, "SET_CLOCK_CFG");
+        pl.delete();
+        cmd(CMD_GET_CLOCK_CFG, pl);
+        check(rpl.size() == 3 && rpl[0] == 1 && rpl[1] == 32'h1234_5678 && rpl[2] == 32'h800,
+              $sformatf("clock config read back %p", rpl));
+        set_pl(3, 32'h0, 32'h1062_4DD3, 32'd1250);  // back to AUTO
+        cmd(CMD_SET_CLOCK_CFG, pl);
+
+        // ─────────────────────────────────────────────
+        $display("Test 4: bus settings");
+        pl.delete();
+        cmd(CMD_GET_BUS, pl);
+        expect_ok(CMD_GET_BUS, 1, "GET_BUS");
+        check(rpl.size() == 1 && rpl[0] == 32'd1024, $sformatf("GET_BUS default %h", rpl[0]));
+        set_pl(1, 32'h003C_0010);
+        cmd(CMD_SET_BUS, pl);
+        expect_ok(CMD_SET_BUS, 0, "SET_BUS");
+        pl.delete();
+        cmd(CMD_GET_BUS, pl);
+        check(rpl.size() == 1 && rpl[0] == 32'h003C_0010, $sformatf("GET_BUS %h", rpl[0]));
+        set_pl(1, 32'd1024);
+        cmd(CMD_SET_BUS, pl);
+
+        // ─────────────────────────────────────────────
+        $display("Test 5: READ");
+        for (int k = 0; k < 7; k++) begin
+            automatic int n = (k < 5) ? k + 1 : (k == 5) ? 127 : 128;
+            read_check(16'($urandom_range(0, 16'hE000)), SPACE_MEM, n);
+        end
+        read_check(16'hFFFE, SPACE_MEM, 4);  // wraps to 0000
+        read_check(16'h3312, SPACE_IO, 4, 1);  // fixed port
+        read_check(16'h0040, SPACE_IO, 6);
+        read_check(16'h1000, SPACE_M1, 8);
+        check(rpl.size() > 0 && rpl[0] == 32'h0, $sformatf("M1 read BS %h", rpl[0]));
+
+        // ─────────────────────────────────────────────
+        $display("Test 6: WRITE and FILL");
+        write_check(16'h2000, SPACE_MEM, 1);
+        write_check(16'h2100, SPACE_MEM, 5);
+        write_check(16'h2200, SPACE_MEM, 128);
+        write_check(16'h0080, SPACE_IO, 3);
+        set_pl(3, ba(16'h3000, SPACE_MEM), 32'd300, 32'h5A);
+        cmd(CMD_FILL, pl);
+        expect_ok(CMD_FILL, 1, "FILL");
+        for (int i = 0; i < 300; i++) check(mem[16'(16'h3000 + i)] == 8'h5A, "FILL data");
+
+        // ─────────────────────────────────────────────
+        $display("Test 7: wait states and wait limit");
+        read_check(16'hF100, SPACE_MEM, 4);
+        if (rpl.size() > 0) begin
+            $display("    slow memory: BS %h", rpl[0]);
+            check(rpl[0][31:16] > 0 && rpl[0][2:0] == 3'b000, "slow memory: no waits in BS");
+        end
+        set_pl(1, 32'd5);
+        cmd(CMD_SET_BUS, pl);
+        hold_wait = 1'b1;
+        read_check(16'h0100, SPACE_MEM, 2);
+        hold_wait = 1'b0;
+        check(rpl.size() > 0 && rpl[0] == {16'd10, 16'h0001}, $sformatf(
+              "held /WAIT: BS %h, expected 10 waits + WAIT_TIMEOUT", rpl[0]));
+        set_pl(1, 32'd1024);
+        cmd(CMD_SET_BUS, pl);
+
+        // ─────────────────────────────────────────────
+        $display("Test 8: error responses");
+        pl.delete();
+        cmd(8'h55, pl);
+        expect_err(8'h55, ERR_UNKNOWN_CMD, 0, "unassigned code");
+        cmd(CMD_GET_PINS, pl);
+        expect_err(CMD_GET_PINS, ERR_NOT_IMPL, 0, "GET_PINS");
+        set_pl(1, 32'h0);
+        cmd(CMD_GET_STATUS, pl);
+        expect_err(CMD_GET_STATUS, ERR_BAD_LENGTH, 0, "GET_STATUS with a payload");
+        set_pl(2, ba(16'h0, SPACE_MEM), 32'd0);
+        cmd(CMD_READ, pl);
+        expect_err(CMD_READ, ERR_BAD_PARAM, 1, "READ 0 bytes");
+        set_pl(2, ba(16'h0, SPACE_MEM), 32'd129);
+        cmd(CMD_READ, pl);
+        expect_err(CMD_READ, ERR_BAD_PARAM, 1, "READ 129 bytes");
+        set_pl(2, 32'h0003_0000, 32'd4);
+        cmd(CMD_READ, pl);
+        expect_err(CMD_READ, ERR_BAD_PARAM, 0, "READ space 3");
+        set_pl(3, ba(16'h0, SPACE_M1), 32'd1, 32'h0);
+        cmd(CMD_WRITE, pl);
+        expect_err(CMD_WRITE, ERR_BAD_PARAM, 0, "WRITE to M1 space");
+        set_pl(3, ba(16'h0, SPACE_MEM), 32'd5, 32'h0);
+        cmd(CMD_WRITE, pl);
+        expect_err(CMD_WRITE, ERR_BAD_LENGTH, 0, "WRITE 5 bytes in 1 word");
+        set_pl(3, ba(16'h0, SPACE_MEM), 32'd65537, 32'h0);
+        cmd(CMD_FILL, pl);
+        expect_err(CMD_FILL, ERR_BAD_PARAM, 1, "FILL 65537");
+        set_pl(1, 32'd1);
+        cmd(CMD_SET_MODE, pl);
+        expect_err(CMD_SET_MODE, ERR_NOT_IMPL, 0, "SET_MODE RUN");
+        set_pl(1, 32'd7);
+        cmd(CMD_SET_MODE, pl);
+        expect_err(CMD_SET_MODE, ERR_BAD_PARAM, 0, "SET_MODE 7");
+        set_pl(3, 32'h3, 32'h0, 32'h0);
+        cmd(CMD_SET_CLOCK_CFG, pl);
+        expect_err(CMD_SET_CLOCK_CFG, ERR_BAD_PARAM, 0, "SET_CLOCK_CFG source 3");
+        set_pl(1, 32'(MODE_STOP));
+        cmd(CMD_SET_MODE, pl);
+        expect_ok(CMD_SET_MODE, 1, "SET_MODE STOP");
+        check(rpl.size() == 1 && rpl[0] == 32'(MODE_STOP), "SET_MODE STOP value");
+        set_pl(2, ba(16'h0, SPACE_MEM), 32'd4);
+        cmd(CMD_READ, pl);
+        expect_err(CMD_READ, ERR_WRONG_MODE, 0, "READ in STOP");
+        pl.delete();
+        cmd(CMD_ECHO, pl);
+        expect_ok(CMD_ECHO, 0, "ECHO in STOP");
+        set_pl(1, 32'(MODE_TEST));
+        cmd(CMD_SET_MODE, pl);
+        expect_ok(CMD_SET_MODE, 1, "SET_MODE TEST");
+
+        // ─────────────────────────────────────────────
+        $display("Test 9: internal clock with the target clock stopped");
+        tgt_run = 1'b0;
+        #20_000;
+        set_pl(3, 32'(CLK_SRC_INTERNAL), 32'h1062_4DD3, 32'd1250);
+        cmd(CMD_SET_CLOCK_CFG, pl);
+        read_check(16'h4000, SPACE_MEM, 16);
+        check(rpl.size() > 0 && rpl[0][2] == 1'b1, "BS INTERNAL not set");
+        pl.delete();
+        cmd(CMD_GET_STATUS, pl);
+        check(rpl.size() == 4 && rpl[2][9:8] == 2'b10, $sformatf(
+              "status w2 %h: expected clock absent, on internal", rpl[2]));
+        set_pl(3, 32'(CLK_SRC_AUTO), 32'h1062_4DD3, 32'd1250);
+        cmd(CMD_SET_CLOCK_CFG, pl);
+        tgt_run = 1'b1;
+        #20_000;
+        pl.delete();
+        cmd(CMD_GET_CLOCK, pl);
+        check(rpl.size() == 7 && rpl[0][15:8] != 0, "clock loss not counted");
+        set_pl(3, 32'(CLK_SRC_AUTO) | 32'h100, 32'h1062_4DD3, 32'd1250);  // clear counters
+        cmd(CMD_SET_CLOCK_CFG, pl);
+        pl.delete();
+        cmd(CMD_GET_CLOCK, pl);
+        check(rpl.size() == 7 && rpl[0][31:8] == 0 && rpl[0][0], $sformatf(
+              "GET_CLOCK w0 %h after clearing the counters", rpl.size() == 7 ? rpl[0] : 0));
+
+        // ─────────────────────────────────────────────
+        $display("Test 10: 60 random READ/WRITE commands");
+        for (int k = 0; k < 60; k++) begin
+            automatic int n = $urandom_range(1, 128);
+            automatic logic [15:0] a = 16'($urandom);
+            if ($urandom_range(0, 1) != 0) read_check(a, SPACE_MEM, n);
+            else write_check(a, SPACE_MEM, n);
+        end
+        pl.delete();
+        cmd(CMD_GET_STATUS, pl);
+        check(rpl.size() == 4 && rpl[3] == 0, $sformatf("link counters %h at the end", rpl[3]));
+
+        // Final report
+        $display("");
+        $display("Tests completed at %0t: %0d responses", $time, n_rsp);
+        $display("┌──────────────────────────────┐");
+        if (test_errors == 0) $display("│       PASS ─ All checks OK   │");
+        else $display("│       FAIL ─ %0d errors      │", test_errors);
+        $display("└──────────────────────────────┘");
+        #100;
+        $finish;
+    end
+
+endmodule
+
+`default_nettype wire

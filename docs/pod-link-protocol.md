@@ -2,7 +2,7 @@
 
 Brief spec of the serial link between the handheld (STM32F429, master) and the pod (MAX 10 FPGA, slave), for implementing the handheld side. Requirements background: `requirements.md` §6 (link) and §7 (command set). Pod implementation: `fw/generic-pod/modules/{uart_phy,msg_decoder,msg_encoder,pod_protocol}` and `fw/generic-pod/inc/protocol_pkg.sv`. Those sources are authoritative if this note disagrees.
 
-Status: the physical and message layers are implemented and simulated on the pod. Command codes and payload layouts are in **`docs/pod-commands.md`**. Until the pod's command dispatcher lands, the pod firmware echoes every command (see §7 below), which is the bring-up target.
+Status: the physical and message layers are implemented and simulated on the pod. Command codes and payload layouts are in **`docs/pod-commands.md`**; the pod firmware implements the v0.1 commands (§7 below).
 
 ## 1. Physical layer
 
@@ -93,21 +93,24 @@ This is exactly what the **STM32F4 hardware CRC unit** computes: reset it (`CRC-
 | 128-byte `READ` response (BS + 32 data words) | 140 bytes, 14 µs |
 | Pod idle detect after the last byte | 4 µs |
 
-## 7. Current pod firmware: echo loopback (bring-up target)
+## 7. Current pod firmware (bring-up target)
 
-`fw/generic-pod/src/top.sv` copies each valid command's payload into the response and sends it back with **the same header** (same `cmd_rsp`, `tag` and `payload_length`) and a freshly computed CRC. A correct handheld implementation therefore gets back exactly the bytes it sent, for any `cmd_rsp` value and payload of 0..64 words.
+The pod runs the v0.1 command set (`docs/pod-commands.md`). Use **`ECHO` (0x7F)** for link bring-up: it returns the command's payload (0..64 words) unchanged with the same tag, so a correct handheld implementation gets back exactly the bytes it sent. Other codes are answered as specified, including error responses.
 
-Dev-kit LEDs: LED5 lights while good commands are arriving; LEDs 1–4 show the low 4 bits of the received-command count (switch 2 off).
+On the EK-10M08E144 dev kit there is no target connector: the target clock input is tied low, so the pod runs on its internal clock (AUTO falls back to it), `READ` returns `0xFF` bytes and `WRITE`/`FILL` complete normally. `GET_STATUS` reports firmware 0.1.0 and a git hash of 0 for now.
+
+Dev-kit LEDs: LED5 lights while good commands are arriving; with switch 2 off, LED1 = running on the internal clock, LED2 = target clock present, LEDs 3–4 = pod mode.
 
 Suggested bring-up tests:
 1. Test vectors above against the STM32 CRC unit (no hardware needed).
-2. Echo of the two test-vector messages; compare byte for byte.
-3. Random lengths 0..64 and random payloads, thousands of round trips; count mismatches and time-outs.
+2. `ECHO` of a few known payloads; compare byte for byte.
+3. `ECHO` with random lengths 0..64 and random payloads, thousands of round trips; count mismatches and time-outs.
 4. Error recovery: send a corrupted CRC (expect a time-out, then the next good command works), a truncated message followed by idle, and a bad marker.
-5. Round-trip latency for an 8-byte command (target ~40 µs total including turnaround; `requirements.md` §6.3).
+5. `GET_STATUS`, `GET_CLOCK` (expect clock absent, running on internal), `READ` 128 bytes (expect `0xFF`), and an unassigned code (expect an `ERR_UNKNOWN_CMD` response).
+6. Round-trip latency for an 8-byte command (target ~40 µs total including turnaround; `requirements.md` §6.3).
 
 ## 8. Open items affecting the handheld
 
-- Command set v0.1 is defined in `docs/pod-commands.md`; the pod dispatcher implementing it is in progress.
+- Command set v0.1 is defined in `docs/pod-commands.md` and implemented on the pod (`modules/pod_cmd`).
 - LVDS driver/receiver parts and fail-safe biasing (`requirements.md` §9 item 1).
 - Whether the response `cmd_rsp` carries a status/error code for command-level failures (e.g. unknown command, bad parameters). Link-level errors stay silent (§4).
