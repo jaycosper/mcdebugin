@@ -80,7 +80,7 @@ the PLL against TIM2.
 | Console (USART3, 115200 8N1) | PD8/PD9 | ST-LINK virtual COM port |
 
 USART6 runs at exactly 10 Mbit/s (`OVER8 = 1`, PCLK2 = 90 MHz). Connecting to the pod needs
-LVDS driver/receiver parts (still TBD, protocol spec §8). To check the STM32 side alone, wire
+an SN65LVDS180 LVDS transceiver on the handheld side (decision and wiring: `docs/hw-spec.md`). To check the STM32 side alone, wire
 PG14 to PG9: each command comes back as itself, so the ECHO tests (1–3, 6) pass. Tests 4 and 5
 then report FAIL, because the loopback echoes the bad messages and has no command dispatcher.
 
