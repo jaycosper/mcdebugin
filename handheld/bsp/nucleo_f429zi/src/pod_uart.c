@@ -8,7 +8,8 @@
 
 void USART6_IRQHandler(void);
 
-// One word more than the largest message, so an overlong frame is visible as > 136 bytes.
+// One word more than the largest message, so an overlong frame is visible as
+// > POD_MSG_MAX_BYTES (264) bytes.
 #define RX_DMA_BYTES (POD_MSG_MAX_BYTES + 4u)
 #define DMA_CHANNEL 5u  // USART6 on DMA2: RX Stream1 Ch5, TX Stream6 Ch5 (RM0090 table 43)
 #define RX_STREAM DMA2_Stream1

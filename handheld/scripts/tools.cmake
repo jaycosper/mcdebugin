@@ -12,6 +12,7 @@ find_program(CPPCHECK NAMES cppcheck)
 if(CPPCHECK)
     message(STATUS "cppcheck: ${CPPCHECK}")
     file(GLOB CPPCHECK_INCLUDE_DIRS LIST_DIRECTORIES true ${MODULES_DIR}/*/inc)
+    list(APPEND CPPCHECK_INCLUDE_DIRS ${PROJECT_TOP_DIR}/../fw/common)
     set(GLOBAL_CPPCHECK_OPTIONS
         --enable=warning,style,performance,portability
         --std=c11 --error-exitcode=1 --inline-suppr --quiet

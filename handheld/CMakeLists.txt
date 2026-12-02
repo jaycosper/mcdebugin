@@ -43,6 +43,11 @@ add_custom_target(format-check)
 add_custom_target(lint)
 add_custom_target(unit-tests)
 
+# Protocol constants shared with the pod (owned by the FPGA side; include, don't edit)
+set(SHARED_DIR ${PROJECT_TOP_DIR}/../fw/common)
+add_library(pod_defs INTERFACE)
+target_include_directories(pod_defs INTERFACE ${SHARED_DIR})
+
 # Modules (platform independent)
 include(${PROJECT_DIR}/sources.cmake)
 

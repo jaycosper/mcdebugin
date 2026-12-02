@@ -37,13 +37,16 @@ test: init-host
 test-%: init-host
 	@cmake --build $(HOST_DIR) --target test-$*
 
-# Firmware: _build/target/handheld.elf/.bin/.hex
+# Firmware: _build/target/{handheld,blinky}.elf/.bin/.hex
 build: init-target
 	@cmake --build $(TARGET_DIR)
 
-# Program over the Nucleo's ST-LINK (OpenOCD)
+# Program over the Nucleo's ST-LINK (OpenOCD): flash = handheld, flash-blinky = hello world
 flash: init-target
 	@cmake --build $(TARGET_DIR) --target flash
+
+flash-%: init-target
+	@cmake --build $(TARGET_DIR) --target flash-$*
 
 format: init-host
 	@cmake --build $(HOST_DIR) --target format
@@ -66,8 +69,9 @@ distclean: clean
 help:
 	@echo "make test           build + run all unit tests (host)"
 	@echo "make test-<module>  one module's unit tests, e.g. make test-pod_client"
-	@echo "make build          firmware -> _build/target/handheld.elf (arm-none-eabi-gcc)"
-	@echo "make flash          build and program over ST-LINK (openocd)"
+	@echo "make build          firmware -> _build/target/{handheld,blinky}.elf (arm-none-eabi-gcc)"
+	@echo "make flash          build and program the link bring-up image over ST-LINK (openocd)"
+	@echo "make flash-blinky   build and program the LED/console hello world"
 	@echo "make format         clang-format in place;  make format-check  to only check"
 	@echo "make lint           cppcheck"
 	@echo "make precheck       format-check + lint + test"

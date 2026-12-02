@@ -8,13 +8,13 @@ set(SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/${MODULE_NAME}.c
 )
 # # other modules this one uses (linked PUBLIC)
-set(MODULE_DEPENDS )
+set(MODULE_DEPENDS pod_client)
 # # unit tests (host build only)
 set(MODULE_TESTS
     ${CMAKE_CURRENT_LIST_DIR}/test/test_${MODULE_NAME}.c
 )
 # # extra libraries for the unit tests (mcd_test is always linked)
-set(MODULE_TEST_DEPENDS crc32_mpeg2)
+set(MODULE_TEST_DEPENDS fake_pod crc32_mpeg2)
 # ###############################
 
 create_module_targets(

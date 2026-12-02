@@ -11,7 +11,7 @@
 #ifndef POD_CLIENT_H
 #define POD_CLIENT_H
 
-#include "pod_link.h"
+#include "pod_msg.h"
 
 // Byte transport with line-idle framing, implemented by the USART/DMA driver on target.
 typedef struct {
@@ -81,19 +81,19 @@ typedef struct {
 void pod_client_init(pod_client_t *c, const pod_transport_t *transport, pod_crc_fn crc,
                      const pod_client_config_t *cfg);
 
-// Send a command. POD_ERR_BUSY if one is outstanding or the transport refused the first send
-// (nothing is outstanding then), POD_ERR_ARG if len_words > 32.
-pod_status_t pod_client_start(pod_client_t *c, uint8_t code, const uint32_t *payload,
+// Send a command. POD_RES_BUSY if one is outstanding or the transport refused the first send
+// (nothing is outstanding then), POD_RES_ARG if len_words > POD_MAX_PAYLOAD_WORDS.
+pod_result_t pod_client_start(pod_client_t *c, uint8_t code, const uint32_t *payload,
                               uint8_t len_words);
 
-// Advance the outstanding command. Returns POD_PENDING while waiting, POD_OK with *rsp filled
-// when a valid response with the matching tag arrives, or POD_ERR_TIMEOUT after the last
+// Advance the outstanding command. Returns POD_RES_PENDING while waiting, POD_RES_OK with *rsp filled
+// when a valid response with the matching tag arrives, or POD_RES_TIMEOUT after the last
 // attempt timed out. With nothing outstanding it drains (and counts) stray frames and returns
-// POD_ERR_ARG.
-pod_status_t pod_client_poll(pod_client_t *c, pod_response_t *rsp);
+// POD_RES_ARG.
+pod_result_t pod_client_poll(pod_client_t *c, pod_response_t *rsp);
 
 // Blocking start + poll.
-pod_status_t pod_client_transact(pod_client_t *c, uint8_t code, const uint32_t *payload,
+pod_result_t pod_client_transact(pod_client_t *c, uint8_t code, const uint32_t *payload,
                                  uint8_t len_words, pod_response_t *rsp);
 
 #endif  // POD_CLIENT_H
