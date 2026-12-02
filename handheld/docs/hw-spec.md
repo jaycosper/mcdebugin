@@ -144,8 +144,12 @@ kit with 3.3 V single-ended signals:
 - **Clock accuracy:** this Nucleo's probe runs J-Link OB firmware, which provides no 8 MHz MCO,
   so SYSCLK comes from the 16 MHz HSI (factory-trimmed to about ±1 % at 25 °C, much wider over
   temperature). The 10 Mbit/s UART tolerates a few % of total error between both ends, so this is
-  fine on the bench. The handheld design needs a crystal (HSE) anyway. On the Nucleo, fitting the
-  X3 crystal footprint (MB1137) or an external 8 MHz clock on PH0 restores HSE.
+  fine on the bench. The handheld design needs a crystal (HSE) anyway. On the Nucleo (UM1974 §HSE
+  clock), HSE can come back in two ways:
+  - Feed an external 8 MHz clock into PH0. The firmware's HSE-bypass mode works unchanged.
+  - Fit the X3 footprint: 8 MHz, 8 pF, 20 ppm (NX3225GD-8.000M recommended), with C37/C38, SB8
+    and SB9 ON, SB149 OFF. The firmware then needs HSE crystal mode (HSEBYP off), which is not
+    implemented yet.
 - **Pod detect:** a signal (or periodic GET_STATUS) to enable the driver only while a pod is
   connected.
 
