@@ -77,6 +77,24 @@ package protocol_pkg;
         CLK_SRC_INTERNAL = 2'd2   // internal NCO only
     } clk_src_t;
 
+    // Test-mode Z80 bus cycles (z80_bus)
+    typedef enum logic [2:0] {
+        BUS_M1     = 3'd0,  // opcode fetch + refresh (4 T)
+        BUS_MEM_RD = 3'd1,  // memory read (3 T)
+        BUS_MEM_WR = 3'd2,  // memory write (3 T)
+        BUS_IO_RD  = 3'd3,  // I/O read (4 T incl. the automatic wait state)
+        BUS_IO_WR  = 3'd4   // I/O write (4 T incl. the automatic wait state)
+    } bus_op_t;
+
+    typedef enum logic [2:0] {
+        TS_IDLE = 3'd0,
+        TS_T1   = 3'd1,
+        TS_T2   = 3'd2,
+        TS_TW   = 3'd3,
+        TS_T3   = 3'd4,
+        TS_T4   = 3'd5
+    } bus_tstate_t;
+
 endpackage
 
 `default_nettype wire
