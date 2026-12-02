@@ -97,6 +97,73 @@ pod_result_t pod_cmd_write(pod_cmd_t *cmd, uint32_t ba, const uint8_t *buf, uint
 // count = 1..65536 write cycles of value.
 pod_result_t pod_cmd_fill(pod_cmd_t *cmd, uint32_t ba, uint32_t count, uint8_t value, uint32_t *bs);
 
+// ---- Tests and loops (docs/pod-commands.md §6) ---------------------------------------------
+// The start calls return as soon as the pod accepts the test; poll with pod_cmd_get_test_status
+// or block in pod_cmd_test_wait. While a test runs, bus commands and SET_MODE get POD_ERR_BUSY.
+// Field constants below are not (yet) in the shared pod_link.h, hence the local PODT_ prefix.
+
+enum podt_kind {
+    PODT_NONE = 0,
+    PODT_RAM = 1,
+    PODT_ROM_CRC = 2,
+    PODT_READ_LOOP = 3,
+    PODT_WRITE_LOOP = 4,
+};
+
+// RAM_TEST flags (word 2)
+#define PODT_RAM_WALK0       (1u << 0)
+#define PODT_RAM_WALK1       (1u << 1)
+#define PODT_RAM_RANDOM      (1u << 2)
+#define PODT_RAM_ALL         (PODT_RAM_WALK0 | PODT_RAM_WALK1 | PODT_RAM_RANDOM)
+#define PODT_RAM_STOP_ON_ERR (1u << 8)
+
+#define PODT_LOG_DEPTH 32u  // errors kept by the pod for GET_TEST_ERRORS
+
+typedef struct {
+    uint16_t addr;
+    uint8_t expected;
+    uint8_t actual;
+} pod_test_err_t;
+
+typedef struct {
+    uint8_t kind;  // enum podt_kind
+    bool running;
+    bool done;  // all requested passes completed
+    bool err_stopped;
+    bool crc_changed;
+    uint32_t passes;  // completed
+    uint32_t err_count;
+    pod_test_err_t first_err;
+    pod_test_err_t last_err;
+    uint32_t crc_last;  // ROM CRC / read loop: CRC of the last complete pass
+    uint32_t crc_first;
+    uint32_t bs;  // bus status accumulated over the test
+} pod_test_status_t;
+
+pod_test_err_t pod_test_err_unpack(uint32_t w);
+
+// start..end inclusive; flags PODT_RAM_*; passes 0 = until stopped.
+pod_result_t pod_cmd_ram_test(pod_cmd_t *cmd, uint16_t start, uint16_t end, uint32_t flags,
+                              uint16_t passes, uint32_t seed);
+pod_result_t pod_cmd_rom_crc(pod_cmd_t *cmd, uint16_t start, uint16_t end, uint16_t passes);
+// count = 1..65536 bytes per pass.
+pod_result_t pod_cmd_read_loop(pod_cmd_t *cmd, uint32_t ba, uint32_t count, uint16_t passes);
+pod_result_t pod_cmd_write_loop(pod_cmd_t *cmd, uint32_t ba, uint32_t count, uint16_t passes,
+                                uint8_t value, bool alternate);
+
+pod_result_t pod_cmd_get_test_status(pod_cmd_t *cmd, pod_test_status_t *out);
+// Stops the running test (if any) and reports its final status.
+pod_result_t pod_cmd_stop_test(pod_cmd_t *cmd, pod_test_status_t *out);
+// Up to max of the first logged errors; *n receives how many.
+pod_result_t pod_cmd_get_test_errors(pod_cmd_t *cmd, pod_test_err_t *errs, size_t max, size_t *n);
+
+// Poll every poll_us until the test is no longer running. POD_RES_TIMEOUT after timeout_us
+// (0 = wait forever); the test keeps running then. *out holds the last status read.
+pod_result_t pod_cmd_test_wait(pod_cmd_t *cmd, pod_test_status_t *out, uint32_t poll_us,
+                               uint32_t timeout_us);
+
+const char *pod_test_kind_str(uint8_t kind);
+
 // ---- Bring-up -----------------------------------------------------------------------------
 
 // ECHO: payload comes back unchanged, else POD_RES_MISMATCH.

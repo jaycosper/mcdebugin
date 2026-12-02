@@ -1,6 +1,6 @@
 # Firmware images (target build only). Each gets <name>.elf/.bin/.hex/.map in _build/target/
 # and a flash-<name> target (OpenOCD over the Nucleo's ST-LINK).
-#   handheld  pod link bring-up (main.c)
+#   handheld  pod link bring-up tests, then the debug command line (main.c)
 #   blinky    LED/console hello world, no link hardware needed (blinky.c)
 # 'flash' programs handheld.
 
@@ -40,7 +40,7 @@ function(add_firmware NAME)
 endfunction()
 
 add_firmware(handheld ${PROJECT_TOP_DIR}/src/main.c)
-target_link_libraries(handheld PRIVATE pod_bringup pod_client pod_msg crc32_mpeg2)
+target_link_libraries(handheld PRIVATE cli pod_bringup pod_cmd pod_client pod_msg crc32_mpeg2)
 
 add_firmware(blinky ${PROJECT_TOP_DIR}/src/blinky.c)
 

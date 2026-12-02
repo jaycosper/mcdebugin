@@ -100,6 +100,8 @@ static void test_commands_pass_on_dev_kit_model(void) {
     TEST_ASSERT_EQ_INT(POD_RES_OK, r.clock);
     TEST_ASSERT_EQ_INT(POD_RES_OK, r.read);
     TEST_ASSERT_EQ_INT(POD_RES_OK, r.unknown);
+    TEST_ASSERT_EQ_INT(POD_RES_OK, r.rom_crc);
+    TEST_ASSERT_EQ_U32(2u, r.test_status.passes);
     TEST_ASSERT_EQ_U32(1u, r.status_info.fw_minor);
     TEST_ASSERT_EQ_U32(125000000u, r.clock_info.tick_hz);
 }
@@ -122,6 +124,26 @@ static void test_commands_report_wrong_mode(void) {
     TEST_ASSERT_EQ_INT(POD_RES_OK, r.unknown);
 }
 
+static void test_commands_detect_unstable_rom(void) {
+    setup();
+    pod.flaky = true;
+    pod.flaky_addr = 0x0042;
+    pod_bringup_cmd_results_t r;
+    TEST_ASSERT_EQ_INT(POD_RES_MISMATCH, pod_bringup_commands(&cmd, &r));
+    TEST_ASSERT_EQ_INT(POD_RES_MISMATCH, r.rom_crc);
+    TEST_ASSERT(r.test_status.crc_changed);
+}
+
+// A test that never finishes is stopped, so later bus commands are not refused as busy.
+static void test_commands_rom_crc_timeout_stops_test(void) {
+    setup();
+    pod.test_cycles_per_us = 0;
+    pod_bringup_cmd_results_t r;
+    TEST_ASSERT_EQ_INT(POD_RES_TIMEOUT, pod_bringup_commands(&cmd, &r));
+    TEST_ASSERT_EQ_INT(POD_RES_TIMEOUT, r.rom_crc);
+    TEST_ASSERT(!pod.test.busy);
+}
+
 int main(void) {
     RUN_TEST(test_crc_selftest);
     RUN_TEST(test_echo_known);
@@ -134,5 +156,7 @@ int main(void) {
     RUN_TEST(test_commands_pass_on_dev_kit_model);
     RUN_TEST(test_commands_detect_bad_read);
     RUN_TEST(test_commands_report_wrong_mode);
+    RUN_TEST(test_commands_detect_unstable_rom);
+    RUN_TEST(test_commands_rom_crc_timeout_stops_test);
     return TEST_REPORT();
 }

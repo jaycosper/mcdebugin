@@ -4,15 +4,21 @@
 // (115200 8N1):
 //   1. CRC unit against the spec's test vectors and the software CRC (no pod needed)
 //   2. ECHO of known payloads (empty, test vector, full 64 words)
-//   3. ECHO with random lengths/payloads, continuously; totals printed every second
+//   3. ECHO with random lengths/payloads ("soak" command, until a key is pressed)
 //   4. fault recovery: bad CRC, bad marker, bad length, truncated message
-//   5. commands: GET_STATUS, GET_CLOCK, READ 128 bytes (0xFF), unassigned code -> error
+//   5. commands: GET_STATUS, GET_CLOCK, READ 128 bytes (0xFF), unassigned code -> error,
+//      background ROM_CRC (start, poll, check the CRC)
 //   6. round-trip latency of an 8-byte command (ECHO, empty)
-// LEDs: green toggles while round trips succeed, red latches on any error, blue = clock from HSI
-// (the ST-LINK 8 MHz MCO was not found). Press B1 to rerun tests 1, 2 and 4-6.
+// Tests 1, 2, 4-6 run at boot; then a command line takes over (modules/cli, "help"), with these
+// extra commands: bringup (rerun the tests), soak (test 3), stats (link counters).
+// LEDs: green toggles while soak round trips succeed and on each successful command, red latches
+// on any error (cleared by B1 or "bringup"), blue = clock from HSI (the ST-LINK 8 MHz MCO was not
+// found). B1 reruns the bring-up tests.
 #include <stdio.h>
+#include <string.h>
 
 #include "bsp.h"
+#include "cli.h"
 #include "console.h"
 #include "crc32_mpeg2.h"
 #include "crc_hw.h"
@@ -100,6 +106,13 @@ static void test_commands(void) {
     }
     report("[5] READ 128 bytes = 0xFF", res.read);
     report("[5] unassigned code -> ERR_UNKNOWN_CMD", res.unknown);
+    report("[5] ROM_CRC 0000-00FF x2 (background test)", res.rom_crc);
+    const pod_test_status_t *ts = &res.test_status;
+    if (res.rom_crc == POD_RES_OK || res.rom_crc == POD_RES_MISMATCH) {
+        console_printf("    passes %lu, done %u, crc %08lx, first %08lx, changed %u\r\n",
+                       (unsigned long)ts->passes, ts->done, (unsigned long)ts->crc_last,
+                       (unsigned long)ts->crc_first, ts->crc_changed);
+    }
 }
 
 static void test_latency(void) {
@@ -137,6 +150,7 @@ static void test_latency(void) {
 }
 
 static void run_suite(void) {
+    bsp_led_set(BSP_LED_RED, false);
     test_crc();
     report("[2] ECHO known payloads", pod_bringup_echo_known(&cmd));
     test_faults();
@@ -145,18 +159,76 @@ static void run_suite(void) {
 }
 
 static void print_totals(const pod_bringup_stats_t *s) {
+    if (s != NULL) {
+        console_printf("[3] rounds %lu ok %lu mismatch %lu timeout %lu other %lu\r\n",
+                       (unsigned long)s->rounds, (unsigned long)s->ok, (unsigned long)s->mismatches,
+                       (unsigned long)s->timeouts, (unsigned long)s->other_errors);
+    }
     const pod_client_stats_t *c = &client.stats;
     pod_uart_stats_t u;
     pod_uart_get_stats(&u);
     console_printf(
-        "[3] rounds %lu ok %lu mismatch %lu timeout %lu other %lu | sends %lu retries %lu "
-        "crc %lu framing %lu stale %lu | uart frames %lu ore %lu fe %lu ne %lu drop %lu\r\n",
-        (unsigned long)s->rounds, (unsigned long)s->ok, (unsigned long)s->mismatches,
-        (unsigned long)s->timeouts, (unsigned long)s->other_errors, (unsigned long)c->sends,
-        (unsigned long)c->retries, (unsigned long)c->rx_crc, (unsigned long)c->rx_framing,
-        (unsigned long)c->rx_stale, (unsigned long)u.frames, (unsigned long)u.overruns,
-        (unsigned long)u.framing_errors, (unsigned long)u.noise_errors,
+        "link: sends %lu retries %lu crc %lu framing %lu stale %lu | uart frames %lu ore %lu "
+        "fe %lu ne %lu drop %lu\r\n",
+        (unsigned long)c->sends, (unsigned long)c->retries, (unsigned long)c->rx_crc,
+        (unsigned long)c->rx_framing, (unsigned long)c->rx_stale, (unsigned long)u.frames,
+        (unsigned long)u.overruns, (unsigned long)u.framing_errors, (unsigned long)u.noise_errors,
         (unsigned long)u.dropped_frames);
+}
+
+// ---- Command line ----
+
+static bool key_pressed(void *ctx) {
+    (void)ctx;
+    return console_getc() >= 0;
+}
+
+// Test 3: random ECHOs until a key is pressed (or the given number of batches).
+static void soak(uint32_t batches) {
+    static uint32_t seed = 0x13579BDFu;
+    pod_bringup_stats_t totals = {0};
+    uint32_t last_print = bsp_now_us();
+    console_printf("soak: random ECHOs, any key stops\r\n");
+    for (uint32_t b = 0; batches == 0 || b < batches; b++) {
+        uint32_t bad_before = totals.mismatches + totals.timeouts + totals.other_errors;
+        pod_bringup_random(&cmd, RANDOM_BATCH, &seed, &totals);
+        if (totals.mismatches + totals.timeouts + totals.other_errors != bad_before) {
+            error_led(true);
+        } else {
+            bsp_led_toggle(BSP_LED_GREEN);
+        }
+        if ((uint32_t)(bsp_now_us() - last_print) >= 1000000u) {
+            last_print = bsp_now_us();
+            print_totals(&totals);
+        }
+        if (key_pressed(NULL)) {
+            break;
+        }
+    }
+    print_totals(&totals);
+}
+
+static bool app_commands(cli_t *c, int argc, char **argv) {
+    if (strcmp(argv[0], "bringup") == 0) {
+        run_suite();
+    } else if (strcmp(argv[0], "soak") == 0) {
+        uint32_t n = 0;
+        if (argc > 1 && !cli_parse_num(argv[1], &n)) {
+            cli_printf(c, "usage: soak [batches of %u]\r\n", RANDOM_BATCH);
+            return true;
+        }
+        soak(n);
+    } else if (strcmp(argv[0], "stats") == 0) {
+        print_totals(NULL);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static void console_out(void *ctx, const char *s, size_t n) {
+    (void)ctx;
+    console_write(s, n);
 }
 
 int main(void) {
@@ -174,28 +246,40 @@ int main(void) {
     pod_cmd_init(&cmd, &client);
     run_suite();
 
-    pod_bringup_stats_t totals = {0};
-    uint32_t seed = 0x13579BDFu;
-    uint32_t last_print = bsp_now_us();
+    static cli_t cli;
+    const cli_io_t io = {
+        .write = console_out,
+        .abort_requested = key_pressed,
+        .extra = app_commands,
+        .extra_help =
+            "  bringup                        rerun the link bring-up tests\r\n"
+            "  soak [batches]                 random ECHOs until a key is pressed\r\n"
+            "  stats                          link and UART counters\r\n",
+    };
+    cli_init(&cli, &io, &cmd);
+    console_printf("type help for commands\r\n");
+    cli_prompt(&cli);
+
     bool button_was_down = false;
+    unsigned errors_seen = 0;
     for (;;) {
-        uint32_t bad_before = totals.mismatches + totals.timeouts + totals.other_errors;
-        pod_bringup_random(&cmd, RANDOM_BATCH, &seed, &totals);
-        if (totals.mismatches + totals.timeouts + totals.other_errors != bad_before) {
-            error_led(true);
-        } else {
-            bsp_led_toggle(BSP_LED_GREEN);
+        int ch = console_getc();
+        if (ch >= 0) {
+            cli_input(&cli, (char)ch);
+            if (ch == '\r' || ch == '\n') {
+                if (cli.errors != errors_seen) {
+                    errors_seen = cli.errors;
+                    error_led(true);
+                } else {
+                    bsp_led_toggle(BSP_LED_GREEN);
+                }
+            }
         }
-
-        if ((uint32_t)(bsp_now_us() - last_print) >= 1000000u) {
-            last_print = bsp_now_us();
-            print_totals(&totals);
-        }
-
         bool down = bsp_button_pressed();
         if (down && !button_was_down) {
-            bsp_led_set(BSP_LED_RED, false);
+            console_printf("\r\n");
             run_suite();
+            cli_prompt(&cli);
         }
         button_was_down = down;
     }

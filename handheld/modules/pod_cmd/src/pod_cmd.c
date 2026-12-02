@@ -211,6 +211,124 @@ pod_result_t pod_cmd_fill(pod_cmd_t *cmd, uint32_t ba, uint32_t count, uint8_t v
     return r;
 }
 
+// ---- Tests and loops -----------------------------------------------------------------------
+
+pod_test_err_t pod_test_err_unpack(uint32_t w) {
+    return (pod_test_err_t){
+        .addr = (uint16_t)w,
+        .expected = (uint8_t)(w >> 16),
+        .actual = (uint8_t)(w >> 24),
+    };
+}
+
+const char *pod_test_kind_str(uint8_t kind) {
+    switch (kind) {
+        case PODT_NONE: return "none";
+        case PODT_RAM: return "RAM test";
+        case PODT_ROM_CRC: return "ROM CRC";
+        case PODT_READ_LOOP: return "read loop";
+        case PODT_WRITE_LOOP: return "write loop";
+        default: return "?";
+    }
+}
+
+pod_result_t pod_cmd_ram_test(pod_cmd_t *cmd, uint16_t start, uint16_t end, uint32_t flags,
+                              uint16_t passes, uint32_t seed) {
+    const uint32_t w[5] = {start, end, flags, passes, seed};
+    return simple(cmd, POD_CMD_RAM_TEST, w, 5, 0);
+}
+
+pod_result_t pod_cmd_rom_crc(pod_cmd_t *cmd, uint16_t start, uint16_t end, uint16_t passes) {
+    const uint32_t w[3] = {start, end, passes};
+    return simple(cmd, POD_CMD_ROM_CRC, w, 3, 0);
+}
+
+pod_result_t pod_cmd_read_loop(pod_cmd_t *cmd, uint32_t ba, uint32_t count, uint16_t passes) {
+    if (count == 0 || count > 65536u) {
+        return POD_RES_ARG;
+    }
+    const uint32_t w[3] = {ba, count, passes};
+    return simple(cmd, POD_CMD_READ_LOOP, w, 3, 0);
+}
+
+pod_result_t pod_cmd_write_loop(pod_cmd_t *cmd, uint32_t ba, uint32_t count, uint16_t passes,
+                                uint8_t value, bool alternate) {
+    if (count == 0 || count > 65536u) {
+        return POD_RES_ARG;
+    }
+    const uint32_t w[4] = {ba, count, passes, (uint32_t)value | (alternate ? 1u << 8 : 0u)};
+    return simple(cmd, POD_CMD_WRITE_LOOP, w, 4, 0);
+}
+
+static void unpack_test_status(const uint32_t *w, pod_test_status_t *out) {
+    out->kind = (uint8_t)(w[0] & 0xFu);
+    out->running = (w[0] & (1u << 4)) != 0;
+    out->done = (w[0] & (1u << 5)) != 0;
+    out->err_stopped = (w[0] & (1u << 6)) != 0;
+    out->crc_changed = (w[0] & (1u << 7)) != 0;
+    out->passes = w[1];
+    out->err_count = w[2];
+    out->first_err = pod_test_err_unpack(w[3]);
+    out->last_err = pod_test_err_unpack(w[4]);
+    out->crc_last = w[5];
+    out->crc_first = w[6];
+    out->bs = w[7];
+}
+
+static pod_result_t test_status(pod_cmd_t *cmd, uint8_t code, pod_test_status_t *out) {
+    pod_result_t r = simple(cmd, code, NULL, 0, 8);
+    if (r == POD_RES_OK && out != NULL) {
+        unpack_test_status(cmd->rsp.payload, out);
+    }
+    return r;
+}
+
+pod_result_t pod_cmd_get_test_status(pod_cmd_t *cmd, pod_test_status_t *out) {
+    return test_status(cmd, POD_CMD_GET_TEST_STATUS, out);
+}
+
+pod_result_t pod_cmd_stop_test(pod_cmd_t *cmd, pod_test_status_t *out) {
+    return test_status(cmd, POD_CMD_STOP_TEST, out);
+}
+
+pod_result_t pod_cmd_get_test_errors(pod_cmd_t *cmd, pod_test_err_t *errs, size_t max, size_t *n) {
+    pod_result_t r = simple(cmd, POD_CMD_GET_TEST_ERRORS, NULL, 0, -1);
+    if (r != POD_RES_OK) {
+        return r;
+    }
+    size_t got = cmd->rsp.len_words;
+    if (got > PODT_LOG_DEPTH) {
+        return POD_RES_BAD_RESPONSE;
+    }
+    if (got > max) {
+        got = max;
+    }
+    for (size_t i = 0; i < got; i++) {
+        errs[i] = pod_test_err_unpack(cmd->rsp.payload[i]);
+    }
+    *n = got;
+    return POD_RES_OK;
+}
+
+pod_result_t pod_cmd_test_wait(pod_cmd_t *cmd, pod_test_status_t *out, uint32_t poll_us,
+                               uint32_t timeout_us) {
+    const pod_transport_t *t = cmd->client->transport;
+    uint32_t start = t->now_us(t->ctx);
+    for (;;) {
+        pod_result_t r = pod_cmd_get_test_status(cmd, out);
+        if (r != POD_RES_OK || !out->running) {
+            return r;
+        }
+        uint32_t now = t->now_us(t->ctx);
+        if (timeout_us != 0 && (uint32_t)(now - start) >= timeout_us) {
+            return POD_RES_TIMEOUT;
+        }
+        uint32_t poll_start = now;
+        while ((uint32_t)(t->now_us(t->ctx) - poll_start) < poll_us) {
+        }
+    }
+}
+
 // ---- Bring-up ---------------------------------------------------------------------------
 
 pod_result_t pod_cmd_echo(pod_cmd_t *cmd, const uint32_t *payload, uint8_t len_words) {

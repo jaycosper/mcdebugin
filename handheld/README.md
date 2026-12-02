@@ -5,8 +5,9 @@ C firmware for the McDebugin handheld (the link master). Prototype target: **ST 
 them is specified in `../docs/pod-link-protocol.md`, product requirements in `../requirements.md`.
 
 Status: link layer (CRC, message codec, request/response client with time-out/retry), typed
-commands for pod command set v0.1 (`../docs/pod-commands.md`), a link bring-up app and an
-LED/console hello world (`blinky`).
+commands for pod command set v0.1 (`../docs/pod-commands.md`, including the background tests:
+RAM test, ROM CRC, read/write loops), a debug command line on the console, a link bring-up app
+and an LED/console hello world (`blinky`).
 
 Protocol constants (marker, 64-word maximum payload, command codes, field layouts) come from
 `../fw/common/pod_link.h`, which the pod side owns and keeps in sync with its RTL. It is included
@@ -30,7 +31,8 @@ Modules:
 | `crc32_mpeg2` | software CRC-32/MPEG-2 over words (reference; same result as the STM32 CRC unit) |
 | `pod_msg` | header pack/unpack, message encode/decode/validate (§2, §3) |
 | `pod_client` | one-outstanding-command client: tags, time-out, retry with a new tag (§4, §5) |
-| `pod_cmd` | typed v0.1 commands (status, mode, clock, bus config, READ/WRITE/FILL, ECHO), error responses |
+| `pod_cmd` | typed v0.1 commands (status, mode, clock, bus config, READ/WRITE/FILL, tests and loops, ECHO), error responses |
+| `cli` | debug command line: status, mode, clock, bus, rd/wr/fill, ramtest, romcrc, loops, echo |
 | `pod_bringup` | bring-up tests (§7): CRC vectors, ECHO, random round trips, fault recovery, command checks |
 
 Modules have no hardware dependencies: the CRC is passed in as a function and the UART is
@@ -85,12 +87,27 @@ then report FAIL, because the loopback echoes the bad messages and has no comman
 `make flash` (the `handheld` image) prints:
 1. CRC unit against the spec's test vectors and against the software CRC
 2. ECHO of known payloads (empty, the test-vector payload, a full 64 words)
-3. continuous random ECHO round trips (0..64 words), totals every second
+3. random ECHO round trips (0..64 words): the `soak` command, totals every second
 4. fault recovery: bad CRC, bad marker, bad length, truncated message must get no answer, then a
    good command must work
 5. commands on the dev kit with no target: GET_STATUS (Z80 pod, firmware version), GET_CLOCK
-   (no target clock, internal clock), READ 128 bytes (all 0xFF), unassigned code (ERR_UNKNOWN_CMD)
+   (no target clock, internal clock), READ 128 bytes (all 0xFF), unassigned code (ERR_UNKNOWN_CMD),
+   background ROM_CRC of 0000-00FF (start, poll, CRC of 256 × 0xFF)
 6. round-trip latency of an 8-byte command (target ~40 µs)
 
-LEDs: green toggles while round trips succeed, red latches on any error, blue means the clock
-fell back to HSI (no 8 MHz MCO from the ST-LINK). Press B1 to rerun tests 1, 2 and 4–6.
+Then a command line takes over (`> ` prompt; `help` lists the commands). Numbers are hex (`#`
+for decimal); a bus address is `[io:|m1:]addr[!]` (`!` = same address every cycle):
+
+```
+> rd 8000 40            dump 64 bytes of memory
+> wr io:10 55           write port 10
+> fill 8000 800 00      clear 2 KB
+> ramtest 8000 87ff 2   RAM test, 2 passes (any key stops it)
+> romcrc 0 1fff         ROM signature (CRC-32/MPEG-2)
+> rdloop io:40! 1       read port 40 until tstop (scope loop)
+> tstat / tstop / terrs
+> bringup | soak | stats
+```
+
+LEDs: green toggles on soak round trips and successful commands, red latches on any error, blue
+means the clock fell back to HSI (no 8 MHz MCO from the ST-LINK). B1 reruns tests 1, 2 and 4–6.
