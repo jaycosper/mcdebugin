@@ -116,6 +116,8 @@ The pod learns of an edge about 3 cycles after it happened. Sampling the input p
 
 So every target input is registered in its I/O cell each `sys_clk` and pushed into a short **sample history**: a shift register of depth ≥ edge-detect latency + 2, about 6. When `ce_*` fires, the logic reads the entry for the actual edge time. A small, fixed offset can center the pod's effective sampling window on the Z80's setup/hold window.
 
+**Implemented tap (`z80_bus`, `pSAMPLE_TAP` = 3):** the entry read is the **last sample taken before the target edge**, i.e. the effective sampling instant lies 0–8 ns *before* the edge. Sampling on or after the edge would rely on hold time: a synchronous `/WAIT` generator clocked by CLK can change within a few ns after the edge, and the Z80 specifies ~0 ns hold. The cost is 8 ns of the board's setup margin, which is far smaller than the Z80's own setup requirements. The testbench checks this with data and `/WAIT` valid only from 10 ns before to 1 ns after each edge.
+
 Cost is about 6 flip-flops per input pin: roughly 8 data, `/WAIT`, `/INT`, `/NMI`, `/RESET`, `/BUSREQ` and the probe level. That's around 100 flip-flops.
 
 ## 9. Z80 core integration
@@ -123,7 +125,7 @@ Cost is about 6 flip-flops per input pin: roughly 8 data, `/WAIT`, `/INT`, `/NMI
 - **Core:** T80, the maintained MiSTer version, using the variant with separate rising-edge and falling-edge clock enables (`T80pa`: `CEN_p`/`CEN_n`). It models the Z80's use of both clock edges, e.g. `/MREQ` and `/RD` asserted on falling edges.
 - **A-Z80 is not used:** it must be clocked by a real clock, and its gate-level latches form combinational loops (`requirements.md` §9 item 14).
 - **Timing closure:** T80 synthesizes to about 64.6 MHz on the 10M08, below the 125 MHz `sys_clk`. All core registers update only on `ce_rise`/`ce_fall`, which are at least `pMIN_HALF_CYCLES` = 5 cycles apart. So core-internal paths get a multicycle constraint in `prj/top.sdc` (setup 5, hold 4), keeping the whole pod in one clock domain. The constraint is valid only because the lockout in §4 enforces that minimum spacing.
-- **Test-mode bus engine:** generates Z80 memory read, memory write, I/O read/write and refresh cycles from the same `ce_*` pulses, including `/WAIT` insertion. The pin mux selects the core or the engine by mode. The engine also runs the idle behaviors: watchdog kick and optional refresh.
+- **Test-mode bus engine** (`modules/z80_bus`, implemented): generates Z80 memory read, memory write, I/O read/write and refresh cycles from the same `ce_*` pulses, including `/WAIT` insertion. The pin mux selects the core or the engine by mode. The idle behaviors (watchdog kick, optional refresh) are not in the engine: the command layer will issue them as ordinary write and M1 cycles.
 - **Reset:** target `/RESET` goes through the same sampling path. In emulation mode it resets the core exactly as on a real Z80 (sampled on rising edges).
 
 ## 10. Verification
