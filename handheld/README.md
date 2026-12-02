@@ -106,7 +106,7 @@ for decimal); a bus address is `[io:|m1:]addr[!]` (`!` = same address every cycl
 > romcrc 0 1fff         ROM signature (CRC-32/MPEG-2)
 > rdloop io:40! 1       read port 40 until tstop (scope loop)
 > tstat / tstop / terrs
-> bringup | soak | stats
+> bringup | soak | stats | link [on|off]
 ```
 
 LEDs: green toggles on soak round trips and successful commands, red latches on any error, blue

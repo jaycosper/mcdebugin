@@ -10,7 +10,8 @@
 //      background ROM_CRC (start, poll, check the CRC)
 //   6. round-trip latency of an 8-byte command (ECHO, empty)
 // Tests 1, 2, 4-6 run at boot; then a command line takes over (modules/cli, "help"), with these
-// extra commands: bringup (rerun the tests), soak (test 3), stats (link counters).
+// extra commands: bringup (rerun the tests), soak (test 3), stats (link counters), link (LVDS
+// transceiver enables; on at boot).
 // LEDs: green toggles while soak round trips succeed and on each successful command, red latches
 // on any error (cleared by B1 or "bringup"), blue = clock from HSI (the ST-LINK 8 MHz MCO was not
 // found). B1 reruns the bring-up tests.
@@ -208,6 +209,33 @@ static void soak(uint32_t batches) {
     print_totals(&totals);
 }
 
+// link [on|off|tx on|tx off|rx on|rx off]: LVDS transceiver enables
+static void link_command(cli_t *c, int argc, char **argv) {
+    bool ok = true;
+    if (argc == 2 && strcmp(argv[1], "on") == 0) {
+        pod_uart_link_enable(true);
+    } else if (argc == 2 && strcmp(argv[1], "off") == 0) {
+        pod_uart_link_enable(false);
+    } else if (argc == 3 && (strcmp(argv[2], "on") == 0 || strcmp(argv[2], "off") == 0) &&
+               (strcmp(argv[1], "tx") == 0 || strcmp(argv[1], "rx") == 0)) {
+        bool on = strcmp(argv[2], "on") == 0;
+        if (argv[1][0] == 't') {
+            pod_uart_set_driver(on);
+        } else {
+            pod_uart_set_receiver(on);
+        }
+    } else if (argc != 1) {
+        ok = false;
+    }
+    if (!ok) {
+        cli_printf(c, "usage: link [on|off] | link tx|rx on|off\r\n");
+        c->errors++;
+        return;
+    }
+    cli_printf(c, "link driver (DE, PF15) %s, receiver (RE, PF14) %s\r\n",
+               pod_uart_driver_on() ? "on" : "off", pod_uart_receiver_on() ? "on" : "off");
+}
+
 static bool app_commands(cli_t *c, int argc, char **argv) {
     if (strcmp(argv[0], "bringup") == 0) {
         run_suite();
@@ -220,6 +248,8 @@ static bool app_commands(cli_t *c, int argc, char **argv) {
         soak(n);
     } else if (strcmp(argv[0], "stats") == 0) {
         print_totals(NULL);
+    } else if (strcmp(argv[0], "link") == 0) {
+        link_command(c, argc, argv);
     } else {
         return false;
     }
@@ -242,6 +272,7 @@ int main(void) {
         MCD_GIT_SHA, MCD_GIT_DIRTY ? "-dirty" : "", (unsigned long)POD_UART_BAUD,
         bsp_clock_from_hse() ? "HSE" : "HSI (no ST-LINK MCO)");
 
+    pod_uart_link_enable(true);
     pod_client_init(&client, pod_uart_transport(), crc_hw_words, NULL);
     pod_cmd_init(&cmd, &client);
     run_suite();

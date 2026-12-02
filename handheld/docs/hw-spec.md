@@ -87,17 +87,28 @@ SN65LVDS180 pins (D/PW package):
 |---|---|---|
 | 1, 8 | NC | GND (datasheet recommendation) |
 | 2 | R | PG9, USART6_RX (internal pull-up enabled in firmware) |
-| 3 | RE (active low) | STM32 GPIO, "LINK_RX_EN_N" (pin TBD); bench: tie to GND |
-| 4 | DE | STM32 GPIO, "LINK_TX_EN" (pin TBD); bench: tie to 3.3 V |
+| 3 | RE (active low) | **PF14** (Zio D4, CN10 pin 8), plus 10 kΩ pull-up to 3.3 V |
+| 4 | DE | **PF15** (Zio D2, CN10 pin 12), plus 10 kΩ pull-down to GND |
 | 5 | D | PG14, USART6_TX |
 | 6, 7 | GND | GND |
 | 9, 10 | Y, Z | cable pair "handheld → pod" (Y = +) |
 | 11, 12 | B, A | cable pair "pod → handheld" (A = +), 100 Ω across A–B at the pins |
 | 13, 14 | VCC | 3.3 V; 0.1 µF at the pins (plus 1 µF nearby) |
 
-- **Enable pins:** pick two free GPIOs when the handheld schematic is drawn. Check them against
-  the Nucleo-144 user manual (UM1974), because several port-G pins go to the Ethernet PHY. Until
-  then, tie DE high and RE low. The firmware does not drive the enables yet.
+- **Enable pins (Decided 2026-12-01):** DE = PF15 (Zio D2), RE = PF14 (Zio D4). Both are plain
+  I/O in UM1974 rev 11 Table 17 (NUCLEO-F429ZI), with no on-board function (not Ethernet, USB,
+  LEDs or ST-LINK). They sit next to D0/D1 (PG9/PG14) on CN10, so all four link signals share one
+  header row. Avoid PG11/PG13 (Ethernet RMII via SB183/SB182) and PG6/PG7 (USB).
+- **Reset state:** the STM32 pins float from reset until `pod_uart_init()`. The 10 kΩ pull-down
+  on DE and pull-up on RE keep the transceiver fully off until the firmware takes over.
+- **Firmware control** (`bsp/nucleo_f429zi/src/pod_uart.c`):
+  - `pod_uart_init()` sets both pins to "off" before they become outputs.
+  - `pod_uart_link_enable(true)` turns on the receiver, waits 10 µs, then turns on the driver. TX
+    idles high, so the pod sees a clean idle line. It then discards anything received during the
+    switch. `false` reverses the order.
+  - The `handheld` image enables the link at boot. The console command `link [on|off]` /
+    `link tx|rx on|off` switches the enables and shows their state.
+  - Planned: drive the link only while a pod is detected (needs a detect signal, open).
 - **Polarity:** keep + to + across the cable. If a pair is swapped, the UART sees inverted data
   (a constant break). The pod FPGA could invert in logic, but the fix belongs in the wiring.
 - **Pod side:** 100 Ω across the FPGA's LVDS input pair (unless on-chip termination is used),
@@ -130,12 +141,14 @@ kit with 3.3 V single-ended signals:
   within 10 % of the cable impedance (datasheet).
 - **ESD protection** at the cable connector: the SN65LVDS180's bus pins are not rated for
   connector-level ESD. Choose a low-capacitance TVS array (open).
-- **Enable GPIO assignment** and firmware control (power-up order: R enabled after the USART is
-  configured; driver enabled when a pod is detected).
+- **Pod detect:** a signal (or periodic GET_STATUS) to enable the driver only while a pod is
+  connected.
 
 ## References
 
 - TI SN65LVDS180 product page and datasheet SLLS301R: https://www.ti.com/product/SN65LVDS180
 - Intel MAX 10 High-Speed LVDS I/O User Guide: https://www.intel.com/content/www/us/en/docs/programmable/683760
 - Intel MAX 10 10M08 Evaluation Kit: https://www.intel.com/content/www/us/en/products/details/fpga/development-kits/max/10m08-evaluation-kit.html
-- STM32F429 reference manual RM0090 (USART baud rate, §30.3.4); Nucleo-144 user manual UM1974
+- STM32F429 reference manual RM0090 (USART baud rate, §30.3.4)
+- ST UM1974 rev 11, STM32 Nucleo-144 boards (MB1137): Table 11 (Ethernet pins), Table 17
+  (NUCLEO-F429ZI pin assignments): https://www.st.com/resource/en/user_manual/um1974-stm32-nucleo144-boards-mb1137-stmicroelectronics.pdf
