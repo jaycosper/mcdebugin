@@ -32,7 +32,7 @@ package protocol_pkg;
 
     // Payload buffer size (words). Buffers are block RAM, so this can grow (up to 255 words with
     // an 8-bit payload_length) without costing logic.
-    parameter int pMAX_PAYLOAD_DW = 32;  // 128 B
+    parameter int pMAX_PAYLOAD_DW = 64;  // 256 B: 128-byte READ/WRITE data + control words
     parameter int pPAYLOAD_ADDR_WIDTH = $clog2(pMAX_PAYLOAD_DW);
 
     // Whole message as one packed value: testbench convenience only (the RTL streams words
@@ -94,6 +94,64 @@ package protocol_pkg;
         TS_T3   = 3'd4,
         TS_T4   = 3'd5
     } bus_tstate_t;
+
+    // ────────────────────────────────────────────────
+    // Command set (docs/pod-commands.md). Mirrored in fw/common/pod_link.h.
+    // ────────────────────────────────────────────────
+    typedef enum logic [7:0] {
+        CMD_GET_STATUS      = 8'h01,
+        CMD_GET_MODE        = 8'h02,
+        CMD_SET_MODE        = 8'h03,
+        CMD_GET_IDLE        = 8'h04,
+        CMD_SET_IDLE        = 8'h05,
+        CMD_GET_PINS        = 8'h06,
+        CMD_GET_CLOCK       = 8'h08,
+        CMD_GET_CLOCK_CFG   = 8'h09,
+        CMD_SET_CLOCK_CFG   = 8'h0A,
+        CMD_GET_BUS         = 8'h0B,
+        CMD_SET_BUS         = 8'h0C,
+        CMD_READ            = 8'h10,
+        CMD_WRITE           = 8'h11,
+        CMD_FILL            = 8'h12,
+        CMD_RAM_TEST        = 8'h20,
+        CMD_ROM_CRC         = 8'h21,
+        CMD_READ_LOOP       = 8'h22,
+        CMD_WRITE_LOOP      = 8'h23,
+        CMD_GET_TEST_STATUS = 8'h28,
+        CMD_STOP_TEST       = 8'h29,
+        CMD_GET_TEST_ERRORS = 8'h2A,
+        CMD_PIN_SHORT_TEST  = 8'h30,
+        CMD_SIG_CONFIG      = 8'h38,
+        CMD_GET_SIGNATURE   = 8'h39,
+        CMD_ECHO            = 8'h7F
+    } cmd_code_t;
+
+    parameter logic [7:0] pRSP_ERROR_FLAG = 8'h80;  // response cmd_rsp = command code | flag
+
+    typedef enum logic [7:0] {
+        ERR_UNKNOWN_CMD = 8'd1,
+        ERR_BAD_LENGTH  = 8'd2,
+        ERR_BAD_PARAM   = 8'd3,
+        ERR_WRONG_MODE  = 8'd4,
+        ERR_BUSY        = 8'd5,
+        ERR_NOT_IMPL    = 8'd6
+    } err_code_t;
+
+    typedef enum logic [3:0] {
+        MODE_TEST = 4'd0,
+        MODE_RUN  = 4'd1,
+        MODE_STOP = 4'd2
+    } pod_mode_t;
+
+    // bus address word space field
+    typedef enum logic [1:0] {
+        SPACE_MEM = 2'd0,
+        SPACE_IO  = 2'd1,
+        SPACE_M1  = 2'd2
+    } bus_space_t;
+
+    parameter int pMAX_RW_BYTES = 128;  // READ/WRITE byte count limit
+    parameter logic [7:0] pPOD_TYPE_Z80 = 8'd1;
 
 endpackage
 
