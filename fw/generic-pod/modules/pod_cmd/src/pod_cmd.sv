@@ -77,6 +77,36 @@ module pod_cmd
     input  wire            i_bus_wait_timeout,
     input  wire            i_bus_clk_lost,
 
+    // background tests (pod_test)
+    output logic              o_test_start,
+    output test_kind_t        o_test_kind,
+    output logic       [15:0] o_test_base,
+    output logic       [16:0] o_test_count,
+    output logic       [ 1:0] o_test_space,
+    output logic              o_test_fixed,
+    output logic       [15:0] o_test_passes,
+    output logic       [ 2:0] o_test_ram_tests,
+    output logic              o_test_stop_on_err,
+    output logic       [31:0] o_test_seed,
+    output logic       [ 7:0] o_test_wvalue,
+    output logic              o_test_walt,
+    output logic              o_test_stop,
+    input  wire               i_test_busy,
+    input  test_kind_t        i_test_kind,
+    input  wire               i_test_done,
+    input  wire               i_test_err_stopped,
+    input  wire               i_test_crc_changed,
+    input  wire        [31:0] i_test_passes,
+    input  wire        [31:0] i_test_err_count,
+    input  wire        [31:0] i_test_first_err,
+    input  wire        [31:0] i_test_last_err,
+    input  wire        [31:0] i_test_crc_last,
+    input  wire        [31:0] i_test_crc_first,
+    input  wire        [31:0] i_test_bs,
+    input  wire        [ 5:0] i_test_log_count,
+    output logic       [ 4:0] o_test_log_rd_addr,
+    input  wire        [31:0] i_test_log_rd_data,
+
     output pod_mode_t o_mode
 );
 
@@ -93,6 +123,7 @@ module pod_cmd
         S_BUS,
         S_COPY,
         S_RSP,
+        S_STOPWAIT,
         S_SEND,
         S_WAIT
     } state_t;
@@ -105,23 +136,30 @@ module pod_cmd
     msg_data_t            p0;
     msg_data_t            p1;
     msg_data_t            p2;
-    logic      [     1:0] fcnt;
+    msg_data_t            p3;
+    msg_data_t            p4;
+    logic      [     2:0] fcnt;
     logic      [lpAW-1:0] rd_addr;
     logic      [     7:0] code;
     logic      [     7:0] len;
 
-    assign code          = hdr.cmd_rsp;
-    assign len           = hdr.payload_length;
-    assign o_cmd_rd_addr = rd_addr;
+    assign code               = hdr.cmd_rsp;
+    assign len                = hdr.payload_length;
+    assign o_cmd_rd_addr      = rd_addr;
+    assign o_test_log_rd_addr = rd_addr[4:0];
 
     // ────────────────────────────────────────────────
     // Decode (combinational, valid in S_DECODE)
     // ────────────────────────────────────────────────
     logic      [ 1:0] space;
-    logic      [16:0] n_req;  // byte count requested (READ/WRITE: 16 bits; FILL: 17)
+    logic      [16:0] n_req;  // byte count: 16 bits (READ/WRITE) or 17 (FILL, loops)
+    logic             cnt17;
     logic             known;  // implemented in this firmware
     logic             later;  // assigned, not implemented yet
-    logic             is_bus;
+    logic             is_bus;  // runs bus cycles in the foreground
+    logic             is_test;  // starts a background test / loop
+    logic             uses_ba;  // word 0 is a bus address word, word 1 a count
+    logic             ba_write;  // writes: M1 space not allowed
     logic             is_set;  // SET_* with a parameter check
     logic      [ 7:0] exp_len;  // fixed payload length (ECHO: any)
     logic             any_len;
@@ -132,13 +170,22 @@ module pod_cmd
     logic      [ 7:0] wr_len;  // WRITE: 2 + ceil(n/4)
 
     assign space  = p0[17:16];
-    assign n_req  = (code == CMD_FILL) ? p1[16:0] : {1'b0, p1[15:0]};
+    assign cnt17  = (code == CMD_FILL) || (code == CMD_READ_LOOP) || (code == CMD_WRITE_LOOP);
+    assign n_req  = cnt17 ? p1[16:0] : {1'b0, p1[15:0]};
     assign wr_len = 8'(32'd2 + ((32'(p1[15:0]) + 32'd3) >> 2));
+
+    // count out of range: 1..128 (READ/WRITE) or 1..65536 (FILL, loops)
+    logic count_bad;
+    assign count_bad = (n_req == '0) ||
+        (cnt17 ? (p1[31:17] != '0 || n_req > 17'h1_0000) : (n_req > 17'(pMAX_RW_BYTES)));
 
     always_comb begin
         known        = 1'b1;
         later        = 1'b0;
         is_bus       = 1'b0;
+        is_test      = 1'b0;
+        uses_ba      = 1'b0;
+        ba_write     = 1'b0;
         is_set       = 1'b0;
         any_len      = 1'b0;
         exp_len      = 8'd0;
@@ -147,58 +194,78 @@ module pod_cmd
         d_err_code   = ERR_UNKNOWN_CMD;
         d_err_detail = 8'd0;
         case (code)
-            CMD_GET_STATUS:    d_rsp_len = 8'd4;
-            CMD_GET_MODE:      d_rsp_len = 8'd1;
+            CMD_GET_STATUS:      d_rsp_len = 8'd4;
+            CMD_GET_MODE:        d_rsp_len = 8'd1;
             CMD_SET_MODE: begin
                 exp_len   = 8'd1;
                 d_rsp_len = 8'd1;
                 is_set    = 1'b1;
             end
-            CMD_GET_CLOCK:     d_rsp_len = 8'd7;
-            CMD_GET_CLOCK_CFG: d_rsp_len = 8'd3;
+            CMD_GET_CLOCK:       d_rsp_len = 8'd7;
+            CMD_GET_CLOCK_CFG:   d_rsp_len = 8'd3;
             CMD_SET_CLOCK_CFG: begin
                 exp_len = 8'd3;
                 is_set  = 1'b1;
             end
-            CMD_GET_BUS:       d_rsp_len = 8'd1;
-            CMD_SET_BUS:       exp_len = 8'd1;
+            CMD_GET_BUS:         d_rsp_len = 8'd1;
+            CMD_SET_BUS:         exp_len = 8'd1;
             CMD_READ: begin
                 exp_len   = 8'd2;
                 is_bus    = 1'b1;
+                uses_ba   = 1'b1;
                 d_rsp_len = 8'(32'd1 + ((32'(p1[15:0]) + 32'd3) >> 2));
             end
             CMD_WRITE: begin
                 exp_len   = 8'd2;  // minimum; exact length checked below
                 is_bus    = 1'b1;
+                uses_ba   = 1'b1;
+                ba_write  = 1'b1;
                 d_rsp_len = 8'd1;
             end
             CMD_FILL: begin
                 exp_len   = 8'd3;
                 is_bus    = 1'b1;
+                uses_ba   = 1'b1;
+                ba_write  = 1'b1;
                 d_rsp_len = 8'd1;
             end
+            CMD_RAM_TEST: begin
+                exp_len = 8'd5;
+                is_test = 1'b1;
+            end
+            CMD_ROM_CRC: begin
+                exp_len = 8'd3;
+                is_test = 1'b1;
+            end
+            CMD_READ_LOOP: begin
+                exp_len = 8'd3;
+                is_test = 1'b1;
+                uses_ba = 1'b1;
+            end
+            CMD_WRITE_LOOP: begin
+                exp_len  = 8'd4;
+                is_test  = 1'b1;
+                uses_ba  = 1'b1;
+                ba_write = 1'b1;
+            end
+            CMD_GET_TEST_STATUS: d_rsp_len = 8'd8;
+            CMD_STOP_TEST:       d_rsp_len = 8'd8;
+            CMD_GET_TEST_ERRORS: d_rsp_len = 8'(i_test_log_count);
             CMD_ECHO: begin
                 any_len   = 1'b1;
                 d_rsp_len = len;
             end
-            default:           known = 1'b0;
+            default:             known = 1'b0;
         endcase
 
         // assigned codes not implemented yet
         case (code)
-            CMD_GET_IDLE:        later = 1'b1;
-            CMD_SET_IDLE:        later = 1'b1;
-            CMD_GET_PINS:        later = 1'b1;
-            CMD_RAM_TEST:        later = 1'b1;
-            CMD_ROM_CRC:         later = 1'b1;
-            CMD_READ_LOOP:       later = 1'b1;
-            CMD_WRITE_LOOP:      later = 1'b1;
-            CMD_GET_TEST_STATUS: later = 1'b1;
-            CMD_STOP_TEST:       later = 1'b1;
-            CMD_GET_TEST_ERRORS: later = 1'b1;
-            CMD_PIN_SHORT_TEST:  later = 1'b1;
-            CMD_SIG_CONFIG:      later = 1'b1;
-            CMD_GET_SIGNATURE:   later = 1'b1;
+            CMD_GET_IDLE:       later = 1'b1;
+            CMD_SET_IDLE:       later = 1'b1;
+            CMD_GET_PINS:       later = 1'b1;
+            CMD_PIN_SHORT_TEST: later = 1'b1;
+            CMD_SIG_CONFIG:     later = 1'b1;
+            CMD_GET_SIGNATURE:  later = 1'b1;
             default: begin
             end
         endcase
@@ -209,19 +276,28 @@ module pod_cmd
         end else if (!any_len && (code == CMD_WRITE ? (len < exp_len) : (len != exp_len))) begin
             d_err      = 1'b1;
             d_err_code = ERR_BAD_LENGTH;
-        end else if (is_bus && (o_mode != MODE_TEST)) begin
+        end else if ((is_bus || is_test) && (o_mode != MODE_TEST)) begin
             d_err      = 1'b1;
             d_err_code = ERR_WRONG_MODE;
-        end else if (is_bus && ((space == 2'd3) || (code != CMD_READ && space == SPACE_M1))) begin
+        end else if ((is_bus || is_test || code == CMD_SET_MODE) && i_test_busy) begin
+            d_err      = 1'b1;
+            d_err_code = ERR_BUSY;
+        end else if (uses_ba && ((space == 2'd3) || (ba_write && space == SPACE_M1))) begin
             d_err        = 1'b1;
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd0;
-        end else if (is_bus && ((n_req == '0) || (code == CMD_FILL && p1[31:17] != '0) ||
-                                (code != CMD_FILL && n_req > 17'(pMAX_RW_BYTES)) ||
-                                (code == CMD_FILL && n_req > 17'h1_0000))) begin
+        end else if (uses_ba && count_bad) begin
             d_err        = 1'b1;
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd1;
+        end else if ((code == CMD_RAM_TEST || code == CMD_ROM_CRC) && (p1[15:0] < p0[15:0])) begin
+            d_err        = 1'b1;
+            d_err_code   = ERR_BAD_PARAM;
+            d_err_detail = 8'd1;
+        end else if (code == CMD_RAM_TEST && p2[2:0] == '0) begin
+            d_err        = 1'b1;
+            d_err_code   = ERR_BAD_PARAM;
+            d_err_detail = 8'd2;
         end else if (code == CMD_WRITE && len != wr_len) begin
             d_err      = 1'b1;
             d_err_code = ERR_BAD_LENGTH;
@@ -288,119 +364,209 @@ module pod_cmd
     logic      [7:0] err_detail;
     msg_data_t       rsp_word;
 
+    // response layout, decoded once in S_DECODE (keeps the word mux shallow)
+    typedef enum logic [2:0] {
+        R_BS,         // bus status word (READ / WRITE / FILL)
+        R_ERR,
+        R_STATUS,
+        R_MODE,
+        R_CLOCK,
+        R_CLOCK_CFG,
+        R_BUS,
+        R_TEST
+    } rsel_t;
+    rsel_t           rsel;
+    rsel_t           d_rsel;
+    logic      [2:0] wi;  // word index within the response (all mux responses are <= 8 words)
+    logic            wq_v;  // registered response word waiting to be written
+    logic      [7:0] wq_addr;
+    msg_data_t       wq_data;
+
+    assign wi = widx[2:0];
+
+    always_comb begin
+        case (code)
+            CMD_GET_STATUS:                     d_rsel = R_STATUS;
+            CMD_GET_MODE, CMD_SET_MODE:         d_rsel = R_MODE;
+            CMD_GET_CLOCK:                      d_rsel = R_CLOCK;
+            CMD_GET_CLOCK_CFG:                  d_rsel = R_CLOCK_CFG;
+            CMD_GET_BUS:                        d_rsel = R_BUS;
+            CMD_GET_TEST_STATUS, CMD_STOP_TEST: d_rsel = R_TEST;
+            default:                            d_rsel = R_BS;
+        endcase
+        if (d_err) begin
+            d_rsel = R_ERR;
+        end
+    end
+
     always_comb begin
         rsp_word = '0;
-        if (rsp_err) begin
-            rsp_word = {16'd0, err_detail, 8'(err_code)};
-        end else begin
-            case (cur_code)
-                CMD_GET_STATUS: begin
-                    case (widx)
-                        8'd0:
-                        rsp_word = {
-                            i_fw_version[7:0],
-                            i_fw_version[15:8],
-                            i_fw_version[23:16],
-                            pPOD_TYPE_Z80
-                        };
-                        8'd1: rsp_word = i_git_hash;
-                        8'd2:
-                        rsp_word = {
-                            16'd0, 4'd0, 1'b0, 1'b0, i_src_internal, i_tgt_present, 4'd0, 4'(o_mode)
-                        };
-                        default:
-                        rsp_word = {8'd0, i_rsp_error_count, i_cmd_error_count, i_rx_error_count};
-                    endcase
-                end
-                CMD_GET_MODE, CMD_SET_MODE: rsp_word = {28'd0, 4'(o_mode)};
-                CMD_GET_CLOCK: begin
-                    case (widx)
-                        8'd0:
-                        rsp_word = {
-                            i_glitch_count,
-                            i_loss_count,
-                            5'd0,
-                            i_src_internal,
-                            i_meas_valid,
-                            i_tgt_present
-                        };
-                        8'd1: rsp_word = {8'd0, i_period_avg};
-                        8'd2: rsp_word = {8'd0, i_high_avg};
-                        8'd3: rsp_word = {8'd0, i_low_avg};
-                        8'd4: rsp_word = {8'd0, i_period_min};
-                        8'd5: rsp_word = {8'd0, i_period_max};
-                        default: rsp_word = 32'(pCLK_HZ);
-                    endcase
-                end
-                CMD_GET_CLOCK_CFG: begin
-                    case (widx)
-                        8'd0:    rsp_word = {30'd0, 2'(o_clk_src)};
-                        8'd1:    rsp_word = o_nco_step;
-                        default: rsp_word = {8'd0, o_loss_timeout};
-                    endcase
-                end
-                CMD_GET_BUS: rsp_word = {8'd0, o_ireg, o_max_waits};
-                default: rsp_word = {bs_waits, 13'd0, bs_int, bs_lost, bs_wto};  // bus status
-            endcase
-        end
+        case (rsel)
+            R_ERR:   rsp_word = {16'd0, err_detail, 8'(err_code)};
+            R_STATUS: begin
+                case (wi)
+                    3'd0:
+                    rsp_word = {
+                        i_fw_version[7:0], i_fw_version[15:8], i_fw_version[23:16], pPOD_TYPE_Z80
+                    };
+                    3'd1: rsp_word = i_git_hash;
+                    3'd2:
+                    rsp_word = {
+                        16'd0,
+                        4'd0,
+                        1'b0,
+                        i_test_busy,
+                        i_src_internal,
+                        i_tgt_present,
+                        4'd0,
+                        4'(o_mode)
+                    };
+                    default:
+                    rsp_word = {8'd0, i_rsp_error_count, i_cmd_error_count, i_rx_error_count};
+                endcase
+            end
+            R_MODE:  rsp_word = {28'd0, 4'(o_mode)};
+            R_CLOCK: begin
+                case (wi)
+                    3'd0:
+                    rsp_word = {
+                        i_glitch_count,
+                        i_loss_count,
+                        5'd0,
+                        i_src_internal,
+                        i_meas_valid,
+                        i_tgt_present
+                    };
+                    3'd1: rsp_word = {8'd0, i_period_avg};
+                    3'd2: rsp_word = {8'd0, i_high_avg};
+                    3'd3: rsp_word = {8'd0, i_low_avg};
+                    3'd4: rsp_word = {8'd0, i_period_min};
+                    3'd5: rsp_word = {8'd0, i_period_max};
+                    default: rsp_word = 32'(pCLK_HZ);
+                endcase
+            end
+            R_CLOCK_CFG: begin
+                case (wi)
+                    3'd0:    rsp_word = {30'd0, 2'(o_clk_src)};
+                    3'd1:    rsp_word = o_nco_step;
+                    default: rsp_word = {8'd0, o_loss_timeout};
+                endcase
+            end
+            R_BUS:   rsp_word = {8'd0, o_ireg, o_max_waits};
+            R_TEST: begin
+                case (wi)
+                    3'd0:
+                    rsp_word = {
+                        24'd0,
+                        i_test_crc_changed,
+                        i_test_err_stopped,
+                        i_test_done,
+                        i_test_busy,
+                        4'(i_test_kind)
+                    };
+                    3'd1: rsp_word = i_test_passes;
+                    3'd2: rsp_word = i_test_err_count;
+                    3'd3: rsp_word = i_test_first_err;
+                    3'd4: rsp_word = i_test_last_err;
+                    3'd5: rsp_word = i_test_crc_last;
+                    3'd6: rsp_word = i_test_crc_first;
+                    default: rsp_word = i_test_bs;
+                endcase
+            end
+            default: rsp_word = {bs_waits, 13'd0, bs_int, bs_lost, bs_wto};  // R_BS
+        endcase
     end
 
     // ────────────────────────────────────────────────
     // Main FSM
     // ────────────────────────────────────────────────
-    logic [6:0] cidx;  // ECHO copy index
+    logic [6:0] cidx;  // ECHO / GET_TEST_ERRORS copy index
+    logic       is_test_cmd;
+
+    assign is_test_cmd = (code == CMD_RAM_TEST) || (code == CMD_ROM_CRC) ||
+        (code == CMD_READ_LOOP) || (code == CMD_WRITE_LOOP);
+
+    // commands whose success response has no payload
+    logic no_payload;
+    assign no_payload = (code == CMD_SET_CLOCK_CFG) || (code == CMD_SET_BUS) || is_test_cmd;
 
     always_ff @(posedge i_clk) begin
         if (!i_rst_n) begin
-            state          <= S_IDLE;
-            hdr            <= '0;
-            p0             <= '0;
-            p1             <= '0;
-            p2             <= '0;
-            fcnt           <= '0;
-            rd_addr        <= '0;
-            cur_code       <= '0;
-            n_bytes        <= '0;
-            dq_is_bus      <= 1'b0;
-            left           <= '0;
-            last_one       <= 1'b0;
-            issued         <= '0;
-            done_cnt       <= '0;
-            base_addr      <= '0;
-            bus_space      <= '0;
-            fixed          <= 1'b0;
-            fill_val       <= '0;
-            rd_ok          <= 1'b0;
-            bs_wto         <= 1'b0;
-            bs_lost        <= 1'b0;
-            bs_int         <= 1'b0;
-            bs_waits       <= '0;
-            acc            <= '0;
-            rsp_len        <= '0;
-            wr_n           <= '0;
-            widx           <= '0;
-            rsp_err        <= 1'b0;
-            err_code       <= ERR_UNKNOWN_CMD;
-            err_detail     <= '0;
-            cidx           <= '0;
-            o_cmd_complete <= 1'b0;
-            o_rsp_wr_en    <= 1'b0;
-            o_rsp_wr_addr  <= '0;
-            o_rsp_wr_data  <= '0;
-            o_rsp_hdr      <= '0;
-            o_rsp_ready    <= 1'b0;
-            o_clk_src      <= CLK_SRC_AUTO;
-            o_nco_step     <= lpNCO_STEP_4MHZ;
-            o_loss_timeout <= lpLOSS_TIMEOUT_DEF;
-            o_clk_clear    <= 1'b0;
-            o_max_waits    <= lpMAX_WAITS_DEF;
-            o_ireg         <= '0;
-            o_mode         <= MODE_TEST;
+            state              <= S_IDLE;
+            hdr                <= '0;
+            p0                 <= '0;
+            p1                 <= '0;
+            p2                 <= '0;
+            p3                 <= '0;
+            p4                 <= '0;
+            fcnt               <= '0;
+            rd_addr            <= '0;
+            cur_code           <= '0;
+            n_bytes            <= '0;
+            dq_is_bus          <= 1'b0;
+            left               <= '0;
+            last_one           <= 1'b0;
+            issued             <= '0;
+            done_cnt           <= '0;
+            base_addr          <= '0;
+            bus_space          <= '0;
+            fixed              <= 1'b0;
+            fill_val           <= '0;
+            rd_ok              <= 1'b0;
+            bs_wto             <= 1'b0;
+            bs_lost            <= 1'b0;
+            bs_int             <= 1'b0;
+            bs_waits           <= '0;
+            acc                <= '0;
+            rsp_len            <= '0;
+            wr_n               <= '0;
+            widx               <= '0;
+            rsp_err            <= 1'b0;
+            rsel               <= R_BS;
+            wq_v               <= 1'b0;
+            wq_addr            <= '0;
+            wq_data            <= '0;
+            err_code           <= ERR_UNKNOWN_CMD;
+            err_detail         <= '0;
+            cidx               <= '0;
+            o_cmd_complete     <= 1'b0;
+            o_rsp_wr_en        <= 1'b0;
+            o_rsp_wr_addr      <= '0;
+            o_rsp_wr_data      <= '0;
+            o_rsp_hdr          <= '0;
+            o_rsp_ready        <= 1'b0;
+            o_clk_src          <= CLK_SRC_AUTO;
+            o_nco_step         <= lpNCO_STEP_4MHZ;
+            o_loss_timeout     <= lpLOSS_TIMEOUT_DEF;
+            o_clk_clear        <= 1'b0;
+            o_max_waits        <= lpMAX_WAITS_DEF;
+            o_ireg             <= '0;
+            o_mode             <= MODE_TEST;
+            o_test_start       <= 1'b0;
+            o_test_kind        <= TEST_NONE;
+            o_test_base        <= '0;
+            o_test_count       <= '0;
+            o_test_space       <= '0;
+            o_test_fixed       <= 1'b0;
+            o_test_passes      <= '0;
+            o_test_ram_tests   <= '0;
+            o_test_stop_on_err <= 1'b0;
+            o_test_seed        <= '0;
+            o_test_wvalue      <= '0;
+            o_test_walt        <= 1'b0;
+            o_test_stop        <= 1'b0;
         end else begin
             o_cmd_complete <= 1'b0;
             o_rsp_wr_en    <= 1'b0;
             o_rsp_ready    <= 1'b0;
             o_clk_clear    <= 1'b0;
+            o_test_start   <= 1'b0;
+            o_test_stop    <= 1'b0;
+            if (wq_v) begin
+                o_rsp_wr_en   <= 1'b1;
+                o_rsp_wr_addr <= lpAW'(wq_addr);
+                o_rsp_wr_data <= wq_data;
+            end
 
             case (state)
                 S_IDLE: begin
@@ -417,10 +583,12 @@ module pod_cmd
                     rd_addr <= rd_addr + 1'b1;
                     fcnt    <= fcnt + 1'b1;
                     case (fcnt)
-                        2'd1: p0 <= i_cmd_rd_data;
-                        2'd2: p1 <= i_cmd_rd_data;
-                        2'd3: begin
-                            p2    <= i_cmd_rd_data;
+                        3'd1: p0 <= i_cmd_rd_data;
+                        3'd2: p1 <= i_cmd_rd_data;
+                        3'd3: p2 <= i_cmd_rd_data;
+                        3'd4: p3 <= i_cmd_rd_data;
+                        3'd5: begin
+                            p4    <= i_cmd_rd_data;
                             state <= S_DECODE;
                         end
                         default: begin
@@ -432,6 +600,7 @@ module pod_cmd
                     // register the decode result; act on it in S_EXEC (timing)
                     cur_code   <= code;
                     rsp_err    <= d_err;
+                    rsel       <= d_rsel;
                     err_code   <= d_err_code;
                     err_detail <= d_err_detail;
                     rsp_len    <= d_err ? 8'd1 : d_rsp_len;
@@ -448,7 +617,7 @@ module pod_cmd
                         state <= S_RSP;
                     end else begin
                         case (code)
-                            CMD_SET_MODE: o_mode <= pod_mode_t'(p0[3:0]);
+                            CMD_SET_MODE:  o_mode <= pod_mode_t'(p0[3:0]);
                             CMD_SET_CLOCK_CFG: begin
                                 o_clk_src      <= clk_src_t'(p0[1:0]);
                                 o_clk_clear    <= p0[8];
@@ -459,6 +628,31 @@ module pod_cmd
                                 o_max_waits <= p0[15:0];
                                 o_ireg      <= p0[23:16];
                             end
+                            CMD_RAM_TEST, CMD_ROM_CRC, CMD_READ_LOOP, CMD_WRITE_LOOP: begin
+                                o_test_start       <= 1'b1;
+                                o_test_base        <= p0[15:0];
+                                o_test_ram_tests   <= p2[2:0];
+                                o_test_stop_on_err <= p2[8];
+                                o_test_seed        <= p4;
+                                o_test_wvalue      <= p3[7:0];
+                                o_test_walt        <= p3[8];
+                                if (code == CMD_RAM_TEST || code == CMD_ROM_CRC) begin
+                                    // range start..end in memory
+                                    o_test_count <= 17'(p1[15:0]) - 17'(p0[15:0]) + 17'd1;
+                                    o_test_space <= SPACE_MEM;
+                                    o_test_fixed <= 1'b0;
+                                    o_test_passes <= (code == CMD_RAM_TEST) ? p3[15:0] : p2[15:0];
+                                    o_test_kind <= (code == CMD_RAM_TEST) ? TEST_RAM : TEST_ROM_CRC;
+                                end else begin
+                                    o_test_count <= n_bytes;
+                                    o_test_space <= bus_space;
+                                    o_test_fixed <= p0[20];
+                                    o_test_passes <= p2[15:0];
+                                    o_test_kind <= (code == CMD_READ_LOOP) ? TEST_READ_LOOP :
+                                        TEST_WRITE_LOOP;
+                                end
+                            end
+                            CMD_STOP_TEST: o_test_stop <= 1'b1;
                             default: begin
                             end
                         endcase
@@ -478,11 +672,13 @@ module pod_cmd
                             rd_addr   <= lpAW'(2);  // WRITE data starts at payload word 2
                             rd_ok     <= 1'b0;
                             state     <= S_BUS;
-                        end else if (code == CMD_ECHO) begin
+                        end else if (code == CMD_ECHO || code == CMD_GET_TEST_ERRORS) begin
                             rd_addr <= '0;
                             cidx    <= '0;
                             state   <= S_COPY;
-                        end else if (code == CMD_SET_CLOCK_CFG || code == CMD_SET_BUS) begin
+                        end else if (code == CMD_STOP_TEST) begin
+                            state <= S_STOPWAIT;
+                        end else if (no_payload) begin
                             state <= S_SEND;  // no response payload
                         end else begin
                             state <= S_RSP;
@@ -525,21 +721,32 @@ module pod_cmd
                     rd_addr <= lpAW'(cidx + 1'b1);
                     cidx    <= cidx + 1'b1;
                     if (cidx != '0) begin
-                        o_rsp_wr_en   <= 1'b1;
+                        o_rsp_wr_en <= 1'b1;
                         o_rsp_wr_addr <= lpAW'(cidx - 1'b1);
-                        o_rsp_wr_data <= i_cmd_rd_data;
+                        o_rsp_wr_data <= (cur_code == CMD_GET_TEST_ERRORS) ? i_test_log_rd_data :
+                            i_cmd_rd_data;
                     end
-                    if (cidx == 7'(len)) begin
+                    if (cidx == 7'(rsp_len)) begin
                         state <= S_SEND;
                     end
                 end
 
+                S_STOPWAIT: begin
+                    // the stop pulse went out on entry; report once the test has wound down
+                    if (!i_test_busy && !o_test_stop) begin
+                        state <= S_RSP;
+                    end
+                end
+
                 S_RSP: begin
-                    o_rsp_wr_en   <= 1'b1;
-                    o_rsp_wr_addr <= lpAW'(widx);
-                    o_rsp_wr_data <= rsp_word;
-                    widx          <= widx + 1'b1;
-                    if (widx == wr_n - 1'b1) begin
+                    // word widx is muxed into wq_*, written to the response RAM one cycle later
+                    if (widx != wr_n) begin
+                        wq_v    <= 1'b1;
+                        wq_addr <= widx;
+                        wq_data <= rsp_word;
+                        widx    <= widx + 1'b1;
+                    end else begin
+                        wq_v  <= 1'b0;
                         state <= S_SEND;
                     end
                 end

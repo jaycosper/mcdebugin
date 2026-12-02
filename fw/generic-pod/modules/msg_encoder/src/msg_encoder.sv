@@ -12,9 +12,9 @@ import protocol_pkg::*;
 // sent at all: o_rsp_sent still pulses and the error counter increments.
 //
 // The message is sent header, payload, CRC, each word LSB byte first, with no gaps (the
-// handheld's receiver uses line idle as the end of a message). The CRC is updated a byte per
-// clock over the 4 cycles after a word is loaded; sending a word takes at least 4 cycles, so the
-// CRC is final when it is sent.
+// handheld's receiver uses line idle as the end of a message). Each word is registered for the
+// CRC and its bytes added over the next 4 cycles (final 5 cycles after the word is loaded);
+// sending a word takes far longer, so the CRC is final when it is sent.
 module msg_encoder (
     input wire i_clk,
     input wire i_rst_n,
@@ -130,21 +130,27 @@ module msg_encoder (
     assign crc_start = crc_from_init || (state == stSEND && word_done && words_left != '0);
     assign crc_word = crc_from_init ? msg_data_t'(hdr_out) : rd_data;
 
-    logic [23:0] crc_bytes;  // remaining bytes of the word, MSB first
-    logic [ 1:0] crc_left;
+    // The word is registered first and its 4 bytes go through the CRC over the next 4 clocks, so
+    // the CRC is final 5 clocks after crc_start (words are far more than 5 clocks apart).
+    logic [31:0] crc_bytes;  // bytes of the word still to add, MSB first
+    logic [ 2:0] crc_left;
+    logic        crc_init;  // the next byte starts a new CRC
 
     always_ff @(posedge i_clk) begin
         if (!i_rst_n) begin
-            crc_calc <= pCRC_INIT;
-            crc_left <= '0;
+            crc_calc  <= pCRC_INIT;
+            crc_bytes <= '0;
+            crc_left  <= '0;
+            crc_init  <= 1'b0;
         end else if (crc_start) begin
-            crc_calc  <= crc32_update_byte(crc_from_init ? pCRC_INIT : crc_calc, crc_word[31:24]);
-            crc_bytes <= crc_word[23:0];
-            crc_left  <= 2'd3;
+            crc_bytes <= crc_word;
+            crc_left  <= 3'd4;
+            crc_init  <= crc_from_init;
         end else if (crc_left != '0) begin
-            crc_calc  <= crc32_update_byte(crc_calc, crc_bytes[23:16]);
-            crc_bytes <= {crc_bytes[15:0], 8'h00};
-            crc_left  <= crc_left - 2'd1;
+            crc_calc  <= crc32_update_byte(crc_init ? pCRC_INIT : crc_calc, crc_bytes[31:24]);
+            crc_init  <= 1'b0;
+            crc_bytes <= {crc_bytes[23:0], 8'h00};
+            crc_left  <= crc_left - 3'd1;
         end
     end
 

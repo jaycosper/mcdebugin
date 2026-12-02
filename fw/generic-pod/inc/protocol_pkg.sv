@@ -150,6 +150,17 @@ package protocol_pkg;
         SPACE_M1  = 2'd2
     } bus_space_t;
 
+    // background test / loop kinds (GET_TEST_STATUS word 0 [3:0])
+    typedef enum logic [3:0] {
+        TEST_NONE       = 4'd0,
+        TEST_RAM        = 4'd1,
+        TEST_ROM_CRC    = 4'd2,
+        TEST_READ_LOOP  = 4'd3,
+        TEST_WRITE_LOOP = 4'd4
+    } test_kind_t;
+
+    parameter int pTEST_LOG_DEPTH = 32;  // errors kept for GET_TEST_ERRORS
+
     parameter int pMAX_RW_BYTES = 128;  // READ/WRITE byte count limit
     parameter logic [7:0] pPOD_TYPE_Z80 = 8'd1;
 

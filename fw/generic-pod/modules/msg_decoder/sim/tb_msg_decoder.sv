@@ -2,8 +2,8 @@
 `default_nettype none
 
 // Testbench for msg_decoder: drives the byte stream directly (no UART), with byte spacing from
-// one clock (worst case for the byte-serial CRC) to UART-like gaps, and checks every accepted
-// command's header and payload (read back through the RAM read port).
+// one byte per two clocks (worst case for the byte-serial CRC) to UART-like gaps, and checks every
+// accepted command's header and payload (read back through the RAM read port).
 module tb_msg_decoder;
     import protocol_pkg::*;
 
