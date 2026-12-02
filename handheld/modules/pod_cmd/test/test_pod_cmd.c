@@ -36,8 +36,8 @@ static void test_mode(void) {
     TEST_ASSERT_EQ_U32(POD_MODE_STOP, m);
     // bus commands are refused outside TEST mode
     uint8_t buf[4];
-    TEST_ASSERT_EQ_INT(POD_RES_POD_ERROR, pod_cmd_read(&cmd, POD_BA(0, POD_SPACE_MEM, 0), buf, 4,
-                                                       NULL));
+    TEST_ASSERT_EQ_INT(POD_RES_POD_ERROR,
+                       pod_cmd_read(&cmd, POD_BA(0, POD_SPACE_MEM, 0), buf, 4, NULL));
     TEST_ASSERT_EQ_U32(POD_ERR_WRONG_MODE, cmd.err);
     // RUN is not implemented in v0.1, mode 7 is out of range
     TEST_ASSERT_EQ_INT(POD_RES_POD_ERROR, pod_cmd_set_mode(&cmd, POD_MODE_RUN, NULL));
@@ -56,7 +56,8 @@ static void test_clock(void) {
     TEST_ASSERT_EQ_U32(125000000u, clk.tick_hz);
     TEST_ASSERT_EQ_U32(0u, pod_clock_hz(&clk));
 
-    pod_clock_info_t measured = {.present = true, .valid = true, .period = 31, .tick_hz = 125000000u};
+    pod_clock_info_t measured = {
+        .present = true, .valid = true, .period = 31, .tick_hz = 125000000u};
     TEST_ASSERT_EQ_U32(4032258u, pod_clock_hz(&measured));  // 125 MHz / 31 ticks
 
     pod_clock_cfg_t cfg;
@@ -133,8 +134,8 @@ static void test_io_fixed_address(void) {
 
 static void test_fill(void) {
     setup();
-    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_fill(&cmd, POD_BA(0x8000, POD_SPACE_MEM, 0), 65536u,
-                                                0x5A, NULL));
+    TEST_ASSERT_EQ_INT(POD_RES_OK,
+                       pod_cmd_fill(&cmd, POD_BA(0x8000, POD_SPACE_MEM, 0), 65536u, 0x5A, NULL));
     TEST_ASSERT_EQ_U32(0x5Au, pod.mem[0x0000]);
     TEST_ASSERT_EQ_U32(0x5Au, pod.mem[0xFFFF]);
     TEST_ASSERT_EQ_INT(POD_RES_ARG, pod_cmd_fill(&cmd, 0, 65537u, 0, NULL));

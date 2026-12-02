@@ -11,12 +11,12 @@ void USART6_IRQHandler(void);
 // One word more than the largest message, so an overlong frame is visible as
 // > POD_MSG_MAX_BYTES (264) bytes.
 #define RX_DMA_BYTES (POD_MSG_MAX_BYTES + 4u)
-#define DMA_CHANNEL 5u  // USART6 on DMA2: RX Stream1 Ch5, TX Stream6 Ch5 (RM0090 table 43)
-#define RX_STREAM DMA2_Stream1
-#define TX_STREAM DMA2_Stream6
-#define RX_FLAGS                                                                                  \
+#define DMA_CHANNEL  5u  // USART6 on DMA2: RX Stream1 Ch5, TX Stream6 Ch5 (RM0090 table 43)
+#define RX_STREAM    DMA2_Stream1
+#define TX_STREAM    DMA2_Stream6
+#define RX_FLAGS \
     (DMA_LIFCR_CTCIF1 | DMA_LIFCR_CHTIF1 | DMA_LIFCR_CTEIF1 | DMA_LIFCR_CDMEIF1 | DMA_LIFCR_CFEIF1)
-#define TX_FLAGS                                                                                  \
+#define TX_FLAGS \
     (DMA_HIFCR_CTCIF6 | DMA_HIFCR_CHTIF6 | DMA_HIFCR_CTEIF6 | DMA_HIFCR_CDMEIF6 | DMA_HIFCR_CFEIF6)
 
 // DMA buffers must be in SRAM (not CCM): .bss is.

@@ -84,7 +84,8 @@ static void gpio_init(void) {
         kLedPort[i]->BSRR = 1u << (kLedPin[i] + 16u);
         gpio_config(kLedPort[i], kLedPin[i], GPIO_MODE_OUT, 0, GPIO_PULL_NONE, GPIO_SPEED_LOW);
     }
-    gpio_config(GPIOC, 13, GPIO_MODE_IN, 0, GPIO_PULL_NONE, GPIO_SPEED_LOW);  // B1, external pull-down
+    gpio_config(GPIOC, 13, GPIO_MODE_IN, 0, GPIO_PULL_NONE,
+                GPIO_SPEED_LOW);  // B1, external pull-down
 }
 
 void bsp_init(void) {

@@ -16,8 +16,8 @@
 #include <stdint.h>
 
 #define BSP_SYSCLK_HZ 180000000u
-#define BSP_PCLK1_HZ 45000000u
-#define BSP_PCLK2_HZ 90000000u
+#define BSP_PCLK1_HZ  45000000u
+#define BSP_PCLK2_HZ  90000000u
 
 // Clocks, timebase, LEDs, button, console. Call first.
 void bsp_init(void);

@@ -55,7 +55,7 @@ typedef struct {
     uint8_t marker;
     uint8_t len_words;  // payload length in 32-bit words
     uint8_t tag;
-    uint8_t code;       // command code (handheld -> pod) or response code (pod -> handheld)
+    uint8_t code;  // command code (handheld -> pod) or response code (pod -> handheld)
 } pod_hdr_t;
 
 static inline uint32_t pod_hdr_pack(uint8_t code, uint8_t tag, uint8_t len_words) {

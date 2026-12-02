@@ -95,8 +95,7 @@ pod_result_t pod_cmd_read(pod_cmd_t *cmd, uint32_t ba, uint8_t *buf, uint16_t n,
 pod_result_t pod_cmd_write(pod_cmd_t *cmd, uint32_t ba, const uint8_t *buf, uint16_t n,
                            uint32_t *bs);
 // count = 1..65536 write cycles of value.
-pod_result_t pod_cmd_fill(pod_cmd_t *cmd, uint32_t ba, uint32_t count, uint8_t value,
-                          uint32_t *bs);
+pod_result_t pod_cmd_fill(pod_cmd_t *cmd, uint32_t ba, uint32_t count, uint8_t value, uint32_t *bs);
 
 // ---- Bring-up -----------------------------------------------------------------------------
 

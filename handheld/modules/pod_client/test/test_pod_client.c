@@ -20,7 +20,7 @@ static void test_echo_vector_bytes_on_wire(void) {
     TEST_ASSERT_EQ_INT(POD_RES_OK, pod_client_transact(&client, 0x01, NULL, 0, &rsp));
     TEST_ASSERT_EQ_INT(sizeof wire, pod.last_rx_bytes);
     TEST_ASSERT_EQ_MEM(wire, pod.last_rx, sizeof wire);  // first command uses tag 0
-    TEST_ASSERT_EQ_U32(0x01u, rsp.code);  // GET_STATUS answers with 4 words
+    TEST_ASSERT_EQ_U32(0x01u, rsp.code);                 // GET_STATUS answers with 4 words
     TEST_ASSERT_EQ_U32(0u, rsp.tag);
     TEST_ASSERT_EQ_U32(4u, rsp.len_words);
 }

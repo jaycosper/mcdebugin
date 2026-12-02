@@ -43,7 +43,8 @@ static void test_encode_in_place(void) {
 static void test_encode_max_and_oversize(void) {
     uint32_t payload[POD_MAX_PAYLOAD_WORDS + 1] = {0};
     uint32_t buf[POD_MSG_MAX_WORDS + 1];
-    TEST_ASSERT_EQ_INT(POD_MSG_MAX_WORDS, pod_msg_encode(buf, 0, 0, payload, POD_MAX_PAYLOAD_WORDS, CRC));
+    TEST_ASSERT_EQ_INT(POD_MSG_MAX_WORDS,
+                       pod_msg_encode(buf, 0, 0, payload, POD_MAX_PAYLOAD_WORDS, CRC));
     TEST_ASSERT_EQ_INT(0, pod_msg_encode(buf, 0, 0, payload, POD_MAX_PAYLOAD_WORDS + 1, CRC));
 }
 
