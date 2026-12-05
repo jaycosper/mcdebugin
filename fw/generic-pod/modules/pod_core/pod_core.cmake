@@ -18,6 +18,10 @@ set(MODULE_SIM_SOURCES
     ${MODULES_DIR}/z80_bus/src/z80_bus.sv
     ${MODULES_DIR}/pod_cmd/src/pod_cmd.sv
     ${MODULES_DIR}/pod_test/src/pod_test.sv
+    ${MODULES_DIR}/pod_idle/src/pod_idle.sv
+    ${MODULES_DIR}/pod_sig/src/pod_sig.sv
+    ${MODULES_DIR}/pin_test/src/pin_test.sv
+    ${MODULES_DIR}/tgt_xlat/src/tgt_xlat.sv
 )
 # # module-specific lint options
 set(MODULE_SVLINT_OPTIONS )

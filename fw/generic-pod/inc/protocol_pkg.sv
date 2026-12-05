@@ -134,7 +134,8 @@ package protocol_pkg;
         ERR_BAD_PARAM   = 8'd3,
         ERR_WRONG_MODE  = 8'd4,
         ERR_BUSY        = 8'd5,
-        ERR_NOT_IMPL    = 8'd6
+        ERR_NOT_IMPL    = 8'd6,
+        ERR_NO_POWER    = 8'd7   // target supply not good (PIN_SHORT_TEST)
     } err_code_t;
 
     typedef enum logic [3:0] {

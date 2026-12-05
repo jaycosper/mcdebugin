@@ -21,6 +21,9 @@ set(MODULE_SIM_SOURCES
     ${MODULES_DIR}/z80_bus/src/z80_bus.sv
     ${MODULES_DIR}/pod_cmd/src/pod_cmd.sv
     ${MODULES_DIR}/pod_test/src/pod_test.sv
+    ${MODULES_DIR}/pod_idle/src/pod_idle.sv
+    ${MODULES_DIR}/pod_sig/src/pod_sig.sv
+    ${MODULES_DIR}/pin_test/src/pin_test.sv
     ${MODULES_DIR}/pod_core/src/pod_core.sv
     ${PROJECT_TOP_DIR}/ip/main_pll/main_pll_bb.v
     ${PROJECT_TOP_DIR}/ip/tgt_adc/tgt_adc_bb.v

@@ -44,6 +44,7 @@ enum pod_err {
     POD_ERR_WRONG_MODE  = 4,
     POD_ERR_BUSY        = 5,
     POD_ERR_NOT_IMPL    = 6,
+    POD_ERR_NO_POWER    = 7,   /* target supply not good (PIN_SHORT_TEST) */
 };
 #define POD_ERR_CODE(w)   ((uint8_t)(w))
 #define POD_ERR_DETAIL(w) ((uint8_t)((w) >> 8))
@@ -111,6 +112,82 @@ enum pod_clk_src { POD_CLK_AUTO = 0, POD_CLK_TARGET = 1, POD_CLK_INTERNAL = 2 };
 
 /* SET_CLOCK_CFG word 0 */
 #define POD_CLKCFG_CLEAR_COUNTS (1u << 8)
+
+/* GET_IDLE / SET_IDLE (w3: kick count, GET only) */
+#define POD_IDLE_WD_EN          (1u << 0)
+#define POD_IDLE_REFRESH_EN     (1u << 1)
+#define POD_IDLE_W0(wd_en, rf_en, wd_space, wd_value) \
+    (((wd_en) ? POD_IDLE_WD_EN : 0u) | ((rf_en) ? POD_IDLE_REFRESH_EN : 0u) | \
+     ((uint32_t)((wd_space) & 1u) << 8) | ((uint32_t)(uint8_t)(wd_value) << 16))
+#define POD_IDLE_W1(wd_addr, rf_addr) \
+    ((uint32_t)(uint16_t)(wd_addr) | ((uint32_t)(uint16_t)(rf_addr) << 16))
+
+/* Pin word (GET_PINS w0/w1 combined as {w1[7:0], w0[23:0]}, PIN_SHORT_TEST w0/w1/w3) */
+#define POD_PIN_A(n)    (1u << (n))          /* A0..A15 */
+#define POD_PIN_D(n)    (1u << (16 + (n)))   /* D0..D7 */
+#define POD_PIN_M1      (1u << 24)
+#define POD_PIN_MREQ    (1u << 25)
+#define POD_PIN_IORQ    (1u << 26)
+#define POD_PIN_RD      (1u << 27)
+#define POD_PIN_WR      (1u << 28)
+#define POD_PIN_RFSH    (1u << 29)
+#define POD_PIN_HALT    (1u << 30)
+#define POD_PIN_BUSACK  (1u << 31)
+
+/* GET_PINS */
+#define POD_PINS_ADDR(w0)  ((uint16_t)(w0))
+#define POD_PINS_DATA(w0)  ((uint8_t)((w0) >> 16))
+#define POD_PINS_WORD(w0, w1) (((w0) & 0x00FFFFFFu) | ((uint32_t)(uint8_t)(w1) << 24))
+#define POD_PINS_WAIT      (1u << 0)   /* w2 */
+#define POD_PINS_INT       (1u << 1)
+#define POD_PINS_NMI       (1u << 2)
+#define POD_PINS_RESET     (1u << 3)
+#define POD_PINS_BUSREQ    (1u << 4)
+#define POD_PINS_CLK       (1u << 5)
+#define POD_PINS_PROBE     (1u << 6)
+
+/* PIN_SHORT_TEST: w0 read-low mask, w1 read-high mask, w2 below, w3 lines read in pattern k */
+#define POD_PST_NFAIL(w2)    ((uint8_t)(w2))
+#define POD_PST_FIRST_K(w2)  ((uint8_t)((w2) >> 8))
+#define POD_PST_NPATTERNS    56u
+/* Pattern k as driven (compare with w3) */
+static inline uint32_t pod_pst_pattern(unsigned k)
+{
+    if (k < 24u) return 0xFF000000u | (1u << k);
+    if (k < 48u) return 0xFF000000u | (0x00FFFFFFu & ~(1u << (k - 24u)));
+    return (uint32_t)(uint8_t)~(1u << (k - 48u)) << 24;
+}
+
+/* SIG_CONFIG */
+#define POD_SIG_EN         (1u << 0)   /* w0 */
+#define POD_SIG_ADDR_QUAL  (1u << 1)   /* w0 */
+#define POD_SIG_W1(start, stop) \
+    ((uint32_t)(uint16_t)(start) | ((uint32_t)(uint16_t)(stop) << 16))
+#define POD_SIG_DELAY_MAX  15u          /* w2 [3:0], ticks */
+
+/* GET_SIGNATURE w0 (w1 samples in the last window, w2 windows, w3 first signature) */
+#define POD_SIG_VALUE(w0)  ((uint16_t)(w0))
+#define POD_SIG_VALID      (1u << 16)
+#define POD_SIG_STABLE     (1u << 17)
+#define POD_SIG_CHANGED    (1u << 18)
+#define POD_SIG_OVERRUN    (1u << 19)
+#define POD_SIG_ENABLED    (1u << 20)
+#define POD_SIG_OPEN       (1u << 21)
+
+/* HP 5004A LFSR step (x^16 + x^12 + x^9 + x^7 + 1), for checks on the handheld */
+static inline uint16_t pod_sig_step(uint16_t q, unsigned bit)
+{
+    unsigned fb = (bit ^ (q >> 6) ^ (q >> 8) ^ (q >> 11) ^ (q >> 15)) & 1u;
+    return (uint16_t)((q << 1) | fb);
+}
+
+/* HP 4-character form, sig[15:12] first; out needs 5 bytes */
+static inline void pod_sig_hp(uint16_t sig, char out[5])
+{
+    static const char hp[] = "0123456789ACFHPU";
+    for (int i = 0; i < 4; i++) out[i] = hp[(sig >> (12 - 4 * i)) & 0xFu];
+    out[4] = '\0';
+}
 
 /* Internal clock NCO step for f_hz, given the pod tick frequency (GET_CLOCK word 6) */
 static inline uint32_t pod_nco_step(uint32_t f_hz, uint32_t f_tick_hz)

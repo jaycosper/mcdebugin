@@ -60,9 +60,11 @@ module z80_bus
     output logic        o_clk_lost,      // target clock lost during the cycle
 
     // status
-    output logic              o_busy,
-    output bus_tstate_t       o_tstate,
-    output logic        [7:0] o_rreg,    // R register (refresh counter)
+    output logic               o_busy,
+    output bus_tstate_t        o_tstate,
+    output logic        [ 7:0] o_rreg,     // R register (refresh counter)
+    output logic               o_sample,   // pulse: data sample point of the current cycle
+    output logic        [15:0] o_cyc_addr, // address of the current (or last) cycle
 
     // bus pins (active-low controls)
     output logic [15:0] o_addr,
@@ -130,6 +132,7 @@ module z80_bus
     assign o_busy      = pend_valid || (tstate != TS_IDLE);
     assign o_tstate    = tstate;
     assign o_rreg      = rreg;
+    assign o_cyc_addr  = addr_q;
 
     // next T-state at a clock rise
     always_comb begin
@@ -191,8 +194,10 @@ module z80_bus
             o_waits        <= '0;
             o_wait_timeout <= 1'b0;
             o_clk_lost     <= 1'b0;
+            o_sample       <= 1'b0;
         end else begin
-            o_done <= 1'b0;
+            o_done   <= 1'b0;
+            o_sample <= 1'b0;
             if (i_req_valid && !pend_valid) begin
                 pend_valid <= 1'b1;
                 pend_op    <= i_req_op;
@@ -213,7 +218,8 @@ module z80_bus
                     wto <= 1'b1;
                 end
                 if (op == BUS_M1 && nxt == TS_T3) begin
-                    rdata <= data_s;  // opcode: sampled at the T3 rise
+                    rdata    <= data_s;  // opcode: sampled at the T3 rise
+                    o_sample <= 1'b1;
                 end
                 if (end_cyc) begin
                     o_done         <= 1'b1;
@@ -241,6 +247,9 @@ module z80_bus
                 end
                 if (tstate == TS_T3 && is_rd) begin
                     rdata <= data_s;
+                end
+                if (tstate == TS_T3 && op != BUS_M1) begin
+                    o_sample <= 1'b1;
                 end
             end
         end
