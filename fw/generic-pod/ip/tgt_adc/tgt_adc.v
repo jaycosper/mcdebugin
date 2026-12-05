@@ -30,7 +30,7 @@ module tgt_adc (
 		.hard_pwd                        (0),
 		.prescalar                       (0),
 		.refsel                          (1),
-		.device_partname_fivechar_prefix ("10M08"),
+		.device_partname_fivechar_prefix ("10M16"),
 		.is_this_first_or_second_adc     (1),
 		.analog_input_pin_mask           (65536),
 		.dual_adc_mode                   (0),

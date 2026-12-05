@@ -1,6 +1,6 @@
 # Quartus project for the selected board (BOARD, cached; make compile BOARD=pod):
 #   devkit - EK-10M08E144 dev kit, top level top.sv, prj/top.sdc (default)
-#   pod    - pod board (10M08SAM153), top level top_pod.sv, prj/top_pod.sdc, prj/pins_pod_m153.tcl
+#   pod    - pod board (10M16SAU169), top level top_pod.sv, prj/top_pod.sdc, prj/pins_pod_u169.tcl
 # Both build as the Quartus project "top" (output_files/top.sof); prj/top.tcl picks the device,
 # top-level entity, pins and SDC. Included last, so GLOBAL_SOURCES holds every module.
 set(BOARD devkit CACHE STRING "Target board: devkit or pod")
@@ -10,7 +10,7 @@ if(BOARD STREQUAL "devkit")
     set(BOARD_DEPENDS )  # pins are in top.tcl
 elseif(BOARD STREQUAL "pod")
     set(BOARD_SDC ${PROJECT_DIR}/top_pod.sdc)
-    set(BOARD_DEPENDS ${PROJECT_DIR}/pins_pod_m153.tcl)
+    set(BOARD_DEPENDS ${PROJECT_DIR}/pins_pod_u169.tcl)
     # the ADC core only for the pod (its .qip/.sdc would only produce warnings on the dev kit)
     list(APPEND GLOBAL_IP ${TGT_ADC_QIP})
 else()

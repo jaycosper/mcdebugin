@@ -25,7 +25,7 @@ scripts/quartus-container.sh --mount $PWD -- \
   /opt/intelFPGA_lite/23.1/quartus/sopc_builder/bin/ip-generate \
   --component-name=altera_modular_adc --output-name=tgt_adc \
   --output-directory=$PWD/ip/tgt_adc --file-set=QUARTUS_SYNTH --language=VERILOG \
-  --system-info=DEVICE_FAMILY='MAX 10' --system-info=DEVICE=10M08SAM153C8G \
+  --system-info=DEVICE_FAMILY='MAX 10' --system-info=DEVICE=10M16SAU169C8G \
   --component-parameter=CORE_VAR=3 --component-parameter=clkdiv=2 \
   --component-parameter=sample_rate=0 --component-parameter=use_ch0=true \
   --component-parameter=refsel=1 --component-parameter=int_vref_vr=3.3 \
