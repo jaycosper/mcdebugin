@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-McDebugin is a hand-held, stand-alone alternative to the Fluke 9010A Micro-System Troubleshooter (see `requirements.md` for product requirements: target CPUs Z80/6502/6809, keypad/display, RAM/ROM tests, signature analysis, etc.). The only code so far is FPGA firmware for the **pod** in `fw/generic-pod/`: SystemVerilog targeting an Intel/Altera **MAX 10 (10M08SAE144C8GES, EK-10M08E144 dev kit)**, built with Quartus Lite. The pod talks to the handheld (STM32 master) over a 10 Mbit/s UART carried on LVDS pairs ("Emulation Option #2" and §6 in `requirements.md`). Pod clocking/bus-timing design: `fw/generic-pod/docs/clocking.md`.
+McDebugin is a hand-held, stand-alone alternative to the Fluke 9010A Micro-System Troubleshooter (see `requirements.md` for product requirements: target CPUs Z80/6502/6809, keypad/display, RAM/ROM tests, signature analysis, etc.). The only code so far is FPGA firmware for the **pod** in `fw/generic-pod/`: SystemVerilog targeting an Intel/Altera **MAX 10 (10M08SAE144C8GES, EK-10M08E144 dev kit)**, built with Quartus Lite. The pod talks to the handheld (STM32 master) over a 10 Mbit/s UART carried on LVDS pairs ("Emulation Option #2" and §6 in `requirements.md`). Pod clocking/bus-timing design: `fw/generic-pod/docs/clocking.md`. Pod board parts/BOM and hardware decisions: `fw/generic-pod/docs/pod-hardware.md`; FPGA (10M08SAM153) ball map: `fw/generic-pod/docs/pod-pinout.md`, pin file `prj/pins_pod_m153.tcl` (not yet sourced by the build, which targets the dev kit).
 
 ## Commands
 
