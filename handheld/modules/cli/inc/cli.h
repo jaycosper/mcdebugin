@@ -25,7 +25,8 @@ typedef struct cli cli_t;
 typedef struct {
     void *ctx;
     void (*write)(void *ctx, const char *s, size_t n);
-    // Optional: polled while a command waits (test runs, echo/soak loops); true stops it.
+    // Optional: polled while a command waits (test runs, echo/soak loops); true stops it. Should
+    // not consume other type-ahead (the board and sim stop on Esc / Ctrl-C only).
     bool (*abort_requested)(void *ctx);
     // Optional: app commands, tried before the built-in ones. Return false if argv[0] is not
     // one of them. Errors are reported by the command itself.

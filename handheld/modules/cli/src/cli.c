@@ -33,8 +33,8 @@ static const char kHelp[] =
     "  pst                            pin short test (needs target power)\r\n"
     "  sig [on [delay] | win start stop [delay] | off]   signature analysis over the next\r\n"
     "                                 test or loop (per pass, or an address window)\r\n"
-    "tests with passes > 0 wait for the result (any key stops them); passes 0 runs in the\r\n"
-    "background until tstop\r\n";
+    "tests with passes > 0 wait for the result (Esc or Ctrl-C stops them); passes 0 runs in\r\n"
+    "the background until tstop\r\n";
 
 void cli_init(cli_t *cli, const cli_io_t *io, pod_cmd_t *cmd) {
     memset(cli, 0, sizeof *cli);

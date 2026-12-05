@@ -61,6 +61,23 @@ int console_getc(void) {
     return c;
 }
 
+bool console_abort_requested(void) {
+    uint32_t head = rx_head;
+    for (uint32_t t = rx_tail; t != head; t++) {
+        uint8_t c = rx_buf[t % RX_SIZE];
+        if (c == 0x1Bu || c == 0x03u) {
+            // drop only this key: shift the earlier characters up by one, into the consumer's
+            // part of the ring (the IRQ only writes at rx_head)
+            for (uint32_t i = t; i != rx_tail; i--) {
+                rx_buf[i % RX_SIZE] = rx_buf[(i - 1u) % RX_SIZE];
+            }
+            rx_tail = rx_tail + 1u;
+            return true;
+        }
+    }
+    return false;
+}
+
 int console_printf(const char *fmt, ...) {
     char buf[256];
     va_list ap;

@@ -113,7 +113,7 @@ for decimal); a bus address is `[io:|m1:]addr[!]` (`!` = same address every cycl
 > rd 8000 40            dump 64 bytes of memory
 > wr io:10 55           write port 10
 > fill 8000 800 00      clear 2 KB
-> ramtest 8000 87ff 2   RAM test, 2 passes (any key stops it)
+> ramtest 8000 87ff 2   RAM test, 2 passes (Esc or Ctrl-C stops it)
 > romcrc 0 1fff         ROM signature (CRC-32/MPEG-2)
 > rdloop io:40! 1       read port 40 until tstop (scope loop)
 > tstat / tstop / terrs
