@@ -26,6 +26,13 @@ static const char kHelp[] =
     "  wrloop ba n value [passes] [alt]  write loop (alt: ~value on odd passes)\r\n"
     "  tstat | tstop | terrs          test status / stop / error log\r\n"
     "  echo [words] [count]           ECHO round trips (default 8 words, 1)\r\n"
+    "  idle [off]                     idle behaviours (TEST mode)\r\n"
+    "  idle kick [io:]addr value us | idle kick off   watchdog kick every us (decimal, k = ms)\r\n"
+    "  idle refresh addr | idle refresh off   DRAM refresh (M1 cycles at addr, point at ROM)\r\n"
+    "  pins                           line levels at the pod\r\n"
+    "  pst                            pin short test (needs target power)\r\n"
+    "  sig [on [delay] | win start stop [delay] | off]   signature analysis over the next\r\n"
+    "                                 test or loop (per pass, or an address window)\r\n"
     "tests with passes > 0 wait for the result (any key stops them); passes 0 runs in the\r\n"
     "background until tstop\r\n";
 
@@ -682,6 +689,259 @@ static bool cmd_echo(cli_t *cli, int argc, char **argv) {
     return ok == i;
 }
 
+// ---- Idle behaviours ----------------------------------------------------------------------
+
+static void show_idle(cli_t *cli, const pod_idle_cfg_t *ic) {
+    if (ic->wd_en && ic->wd_period_us != 0) {
+        cli_printf(
+            cli, "watchdog kick: write %02X to %s%04X every %" PRIu32 " us, %" PRIu32 " kicks\r\n",
+            ic->wd_value, ic->wd_space == POD_SPACE_IO ? "io:" : "", ic->wd_addr, ic->wd_period_us,
+            ic->kicks);
+    } else {
+        cli_printf(cli, "watchdog kick: off\r\n");
+    }
+    if (ic->refresh_en) {
+        cli_printf(cli, "DRAM refresh: on, M1 cycles at %04X\r\n", ic->refresh_addr);
+    } else {
+        cli_printf(cli, "DRAM refresh: off\r\n");
+    }
+}
+
+static bool cmd_idle(cli_t *cli, int argc, char **argv) {
+    static const char kUsage[] =
+        "idle [off] | idle kick [io:]addr value us | idle kick off | idle refresh addr|off";
+    pod_idle_cfg_t ic;
+    if (!check(cli, pod_cmd_get_idle(cli->cmd, &ic))) {
+        return false;
+    }
+    if (argc == 1) {
+        show_idle(cli, &ic);
+        return true;
+    }
+    bool off = argc == 3 && strcmp(argv[2], "off") == 0;
+    if (argc == 2 && strcmp(argv[1], "off") == 0) {
+        ic.wd_en = false;
+        ic.refresh_en = false;
+    } else if (strcmp(argv[1], "kick") == 0 && off) {
+        ic.wd_en = false;
+    } else if (strcmp(argv[1], "kick") == 0 && argc == 5) {
+        uint32_t ba;
+        uint32_t value;
+        uint32_t us;
+        if (!arg_ba(cli, argv, 2, &ba) || !arg_num(cli, argv, 3, 0xFFu, &value)) {
+            return false;
+        }
+        uint8_t space = (uint8_t)((ba >> 16) & 3u);
+        if (space == POD_SPACE_M1 || (ba & (1u << 20)) != 0) {
+            cli_printf(cli, "error: kick address is memory or io:, without !\r\n");
+            return false;
+        }
+        if (!cli_parse_freq(argv[4], &us) || us == 0) {
+            cli_printf(cli, "error: bad period '%s' (us, decimal, k = ms)\r\n", argv[4]);
+            return false;
+        }
+        ic.wd_en = true;
+        ic.wd_space = space;
+        ic.wd_addr = (uint16_t)ba;
+        ic.wd_value = (uint8_t)value;
+        ic.wd_period_us = us;
+    } else if (strcmp(argv[1], "refresh") == 0 && off) {
+        ic.refresh_en = false;
+    } else if (strcmp(argv[1], "refresh") == 0 && argc == 3) {
+        uint32_t a;
+        if (!arg_num(cli, argv, 2, 0xFFFFu, &a)) {
+            return false;
+        }
+        ic.refresh_en = true;
+        ic.refresh_addr = (uint16_t)a;
+    } else {
+        return usage(cli, kUsage);
+    }
+    if (!check(cli, pod_cmd_set_idle(cli->cmd, &ic)) ||
+        !check(cli, pod_cmd_get_idle(cli->cmd, &ic))) {
+        return false;
+    }
+    show_idle(cli, &ic);
+    return true;
+}
+
+// ---- Pins -----------------------------------------------------------------------------------
+
+static const char *const kPinNames[32] = {
+    "A0",  "A1",  "A2",  "A3",    "A4",    "A5",  "A6",  "A7",    "A8",    "A9",      "A10",
+    "A11", "A12", "A13", "A14",   "A15",   "D0",  "D1",  "D2",    "D3",    "D4",      "D5",
+    "D6",  "D7",  "/M1", "/MREQ", "/IORQ", "/RD", "/WR", "/RFSH", "/HALT", "/BUSACK",
+};
+
+const char *cli_pin_name(unsigned bit) { return bit < 32u ? kPinNames[bit] : "?"; }
+
+bool cli_parse_pin(const char *s, unsigned *bit) {
+    if (*s == '/') {
+        s++;
+    }
+    for (unsigned b = 0; b < 32u; b++) {
+        const char *n = kPinNames[b];
+        if (*n == '/') {
+            n++;
+        }
+        size_t i = 0;
+        while (n[i] != '\0' && s[i] != '\0' &&
+               (s[i] == n[i] || (s[i] >= 'a' && s[i] <= 'z' && s[i] - 'a' + 'A' == n[i]))) {
+            i++;
+        }
+        if (n[i] == '\0' && s[i] == '\0') {
+            *bit = b;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Names of the lines in mask, space separated.
+static void print_lines(cli_t *cli, uint32_t mask) {
+    if (mask == 0) {
+        cli_printf(cli, " none");
+    }
+    for (unsigned b = 0; b < 32u; b++) {
+        if (mask & (1u << b)) {
+            cli_printf(cli, " %s", kPinNames[b]);
+        }
+    }
+}
+
+static bool cmd_pins(cli_t *cli) {
+    pod_pins_t p;
+    if (!check(cli, pod_cmd_get_pins(cli->cmd, &p))) {
+        return false;
+    }
+    cli_printf(cli, "address %04X  data %02X\r\n", POD_PINS_ADDR(p.lines), POD_PINS_DATA(p.lines));
+    for (unsigned b = 24; b < 32u; b++) {
+        cli_printf(cli, "%s %u%s", kPinNames[b], (unsigned)((p.lines >> b) & 1u),
+                   b < 31u ? "  " : "\r\n");
+    }
+    static const char *const kIn[7] = {"/WAIT",   "/INT", "/NMI", "/RESET",
+                                       "/BUSREQ", "CLK",  "probe"};
+    for (unsigned b = 0; b < 7u; b++) {
+        cli_printf(cli, "%s %u%s", kIn[b], (unsigned)((p.inputs >> b) & 1u),
+                   b < 6u ? "  " : "\r\n");
+    }
+    return true;
+}
+
+static unsigned popcount32(uint32_t v) {
+    unsigned n = 0;
+    for (; v; v &= v - 1u) {
+        n++;
+    }
+    return n;
+}
+
+static bool cmd_pst(cli_t *cli) {
+    pod_pst_result_t r;
+    if (!check(cli, pod_cmd_pin_short_test(cli->cmd, &r))) {
+        return false;
+    }
+    if (r.nfail == 0) {
+        cli_printf(cli, "pin short test: all 32 lines good (%u patterns)\r\n", POD_PST_NPATTERNS);
+        return true;
+    }
+    cli_printf(cli, "pin short test: %u of %u patterns failed\r\n", r.nfail, POD_PST_NPATTERNS);
+    cli_printf(cli, "read low (driven high):");
+    print_lines(cli, r.read_low);
+    cli_printf(cli, "\r\nread high (driven low):");
+    print_lines(cli, r.read_high);
+    uint32_t pat = pod_pst_pattern(r.first_k);
+    cli_printf(cli,
+               "\r\nfirst failing pattern %u: drove %08" PRIX32 ", read %08" PRIX32 ", differ:",
+               r.first_k, pat, r.first_read);
+    print_lines(cli, pat ^ r.first_read);
+    cli_printf(cli, "\r\n");
+    // the patterns of docs/pod-commands.md §8: a stuck line fails ~24, a short pair ~4
+    uint32_t bad = r.read_low | r.read_high;
+    if (popcount32(bad) == 1 && r.read_low) {
+        cli_printf(cli, "likely: stuck low / shorted to GND\r\n");
+    } else if (popcount32(bad) == 1) {
+        cli_printf(cli, "likely: stuck high / shorted to +5 V\r\n");
+    } else if (popcount32(bad) == 2 && r.read_high == 0 && r.nfail <= 8u) {
+        cli_printf(cli, "likely: the two lines are shorted together\r\n");
+    }
+    return false;  // a fault was found (counts as an error, like a failed RAM test)
+}
+
+// ---- Signature analysis ---------------------------------------------------------------------
+
+static bool show_sig(cli_t *cli) {
+    pod_sig_info_t si;
+    if (!check(cli, pod_cmd_get_signature(cli->cmd, &si))) {
+        return false;
+    }
+    if (!si.valid) {
+        cli_printf(cli, "no signature yet (%s%s)\r\n", si.enabled ? "enabled" : "disabled",
+                   si.open ? ", window open" : "");
+        return true;
+    }
+    char hp[5];
+    char first[5];
+    pod_sig_hp(si.sig, hp);
+    pod_sig_hp(si.first, first);
+    cli_printf(cli, "signature %s  (hex %04X), %s%s\r\n", hp, si.sig,
+               si.changed  ? "UNSTABLE (changed since the first window)"
+               : si.stable ? "stable"
+                           : "not yet stable",
+               si.overrun ? ", overrun" : "");
+    cli_printf(cli, "%" PRIu32 " windows, %" PRIu32 " samples in the last, first %s%s%s\r\n",
+               si.windows, si.samples, first, si.enabled ? "" : ", disabled",
+               si.open ? ", window open" : "");
+    return true;
+}
+
+static bool cmd_sig(cli_t *cli, int argc, char **argv) {
+    static const char kUsage[] = "sig [on [delay] | win start stop [delay] | off]";
+    if (argc == 1) {
+        return show_sig(cli);
+    }
+    pod_sig_cfg_t cfg = {0};
+    uint32_t v;
+    int delay_arg = 0;
+    if (strcmp(argv[1], "off") == 0 && argc == 2) {
+        cfg.enable = false;
+    } else if (strcmp(argv[1], "on") == 0 && argc <= 3) {
+        cfg.enable = true;
+        delay_arg = argc == 3 ? 2 : 0;
+    } else if (strcmp(argv[1], "win") == 0 && (argc == 4 || argc == 5)) {
+        uint32_t a;
+        uint32_t b;
+        if (!arg_num(cli, argv, 2, 0xFFFFu, &a) || !arg_num(cli, argv, 3, 0xFFFFu, &b)) {
+            return false;
+        }
+        cfg.enable = true;
+        cfg.addr_qual = true;
+        cfg.start = (uint16_t)a;
+        cfg.stop = (uint16_t)b;
+        delay_arg = argc == 5 ? 4 : 0;
+    } else {
+        return usage(cli, kUsage);
+    }
+    if (delay_arg != 0) {
+        if (!arg_num(cli, argv, delay_arg, POD_SIG_DELAY_MAX, &v)) {
+            return false;
+        }
+        cfg.delay = (uint8_t)v;
+    }
+    if (!check(cli, pod_cmd_sig_config(cli->cmd, &cfg))) {
+        return false;
+    }
+    if (!cfg.enable) {
+        cli_printf(cli, "signature analysis off\r\n");
+    } else if (cfg.addr_qual) {
+        cli_printf(cli, "signature window %04X-%04X, delay %u; start a test or loop\r\n", cfg.start,
+                   cfg.stop, cfg.delay);
+    } else {
+        cli_printf(cli, "signature per pass, delay %u; start a test or loop\r\n", cfg.delay);
+    }
+    return true;
+}
+
 // ---- Line handling --------------------------------------------------------------------------
 
 bool cli_exec(cli_t *cli, char *line) {
@@ -732,6 +992,14 @@ bool cli_exec(cli_t *cli, char *line) {
         ok = cmd_terrs(cli);
     } else if (strcmp(c, "echo") == 0) {
         ok = cmd_echo(cli, argc, argv);
+    } else if (strcmp(c, "idle") == 0) {
+        ok = cmd_idle(cli, argc, argv);
+    } else if (strcmp(c, "pins") == 0) {
+        ok = cmd_pins(cli);
+    } else if (strcmp(c, "pst") == 0) {
+        ok = cmd_pst(cli);
+    } else if (strcmp(c, "sig") == 0) {
+        ok = cmd_sig(cli, argc, argv);
     } else {
         cli_printf(cli, "unknown command '%s', try help\r\n", c);
         ok = false;

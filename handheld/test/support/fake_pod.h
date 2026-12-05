@@ -1,9 +1,12 @@
 // Host model of the pod behind a pod_transport_t (docs/pod-link-protocol.md §4, §7 and
-// docs/pod-commands.md v0.1). Each send() is one idle-terminated frame. The fake validates it the
-// way the pod does (silently dropping bad ones) and answers like the v0.1 command dispatcher:
+// docs/pod-commands.md v0.2). Each send() is one idle-terminated frame. The fake validates it the
+// way the pod does (silently dropping bad ones) and answers like the v0.2 command dispatcher:
 // ECHO, status/mode/clock/bus get and set, READ/WRITE/FILL on a 64 KB memory and I/O space
 // (0xFF until written; no target clock, so BS reports INTERNAL), the background tests and loops
-// (RAM test, ROM CRC, read/write loop, as pod_test.sv), error responses otherwise.
+// (RAM test, ROM CRC, read/write loop, as pod_test.sv), idle watchdog kicks (pod_idle.sv; the
+// DRAM refresh setting is stored but has no visible effect), GET_PINS, the pin short test
+// (pin_test.sv) and signature analysis (pod_sig.sv) with a modelled probe, error responses
+// otherwise. Target power is off by default, like the dev kit (PIN_SHORT_TEST -> NO_POWER).
 // Faults can be injected. Time is simulated: every now_us() call advances it by tick_us, and a
 // running test issues test_cycles_per_us bus cycles per simulated microsecond.
 //
@@ -54,6 +57,22 @@ typedef struct {
     unsigned log_count;
 } fake_pod_test_t;
 
+// What the probe touches: a fixed level, or one bit of each bus cycle's data or address.
+enum fake_probe_src { FAKE_PROBE_LOW, FAKE_PROBE_HIGH, FAKE_PROBE_DATA, FAKE_PROBE_ADDR };
+
+// Signature analysis state (pod_sig.sv)
+typedef struct {
+    bool en, aq;
+    uint16_t start, stop;
+    uint8_t delay;
+    bool open;
+    uint16_t lfsr;
+    uint32_t n;
+    bool valid, stable, changed;
+    uint16_t sig_last, sig_first;
+    uint32_t n_last, windows;
+} fake_pod_sig_t;
+
 typedef struct {
     // simulated clock
     uint32_t now;
@@ -81,6 +100,31 @@ typedef struct {
 
     unsigned test_cycles_per_us;  // default 1
     fake_pod_test_t test;
+
+    // target power (GET_STATUS w2; PIN_SHORT_TEST needs it)
+    bool tgt_power;
+    uint16_t tgt_mv;
+
+    // pin faults in the pin word layout (POD_PIN_*), seen by PIN_SHORT_TEST and GET_PINS. The
+    // data-bus faults stuck0/stuck1 above apply to D0-D7 here too. pin_short: lines short_a and
+    // short_b (bit numbers) are shorted together, wired AND (the low driver wins).
+    uint32_t pin_stuck0;
+    uint32_t pin_stuck1;
+    bool pin_short;
+    uint8_t short_a, short_b;
+    uint16_t last_addr;  // address of the last bus cycle (GET_PINS: the pod drives it)
+
+    // probe level from the handheld (signature analysis, GET_PINS w2 bit 6)
+    uint8_t probe_src;  // enum fake_probe_src
+    uint8_t probe_bit;  // FAKE_PROBE_DATA / _ADDR: which bit of the bus cycle
+
+    // idle behaviours (SET_IDLE words as stored, GET_IDLE w3)
+    uint32_t idle[3];
+    uint32_t kicks;
+    uint32_t idle_us_left;
+    bool kick_pend;
+
+    fake_pod_sig_t sig;
 
     // pod state
     uint8_t mode;
@@ -113,5 +157,9 @@ void fake_pod_inject_frame(fake_pod_t *p, const uint32_t *words, size_t nbytes);
 // Run the test engine for n bus cycles now (no time passes). Tests use this to finish a
 // background test without polling.
 void fake_pod_run_test(fake_pod_t *p, unsigned n);
+
+// Let us microseconds of simulated time pass (background tests and idle kicks run), as each
+// now_us() call does for tick_us. Interactive hosts call it with real elapsed time while idle.
+void fake_pod_advance(fake_pod_t *p, uint32_t us);
 
 #endif  // FAKE_POD_H

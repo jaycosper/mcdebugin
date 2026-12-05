@@ -1,4 +1,4 @@
-// Typed handheld API for the pod command set v0.1 (docs/pod-commands.md).
+// Typed handheld API for the pod command set v0.2 (docs/pod-commands.md).
 //
 // Each call runs one command through pod_client (time-out and retry included) and checks the
 // response: the command's own code with the documented payload length gives POD_RES_OK; the
@@ -53,6 +53,69 @@ pod_result_t pod_cmd_get_status(pod_cmd_t *cmd, pod_status_info_t *out);
 pod_result_t pod_cmd_get_mode(pod_cmd_t *cmd, uint8_t *mode);
 // *now (may be NULL) receives the mode in effect afterwards.
 pod_result_t pod_cmd_set_mode(pod_cmd_t *cmd, uint8_t mode, uint8_t *now);
+
+// Idle behaviours in TEST mode: watchdog kick (one write every period) and DRAM refresh.
+typedef struct {
+    bool wd_en;
+    bool refresh_en;
+    uint8_t wd_space;  // POD_SPACE_MEM or POD_SPACE_IO
+    uint8_t wd_value;
+    uint16_t wd_addr;
+    uint16_t refresh_addr;  // M1 fetch address of the refresh cycles (point it at ROM)
+    uint32_t wd_period_us;  // 0 = no kicks
+    uint32_t kicks;         // GET_IDLE only: kicks since SET_IDLE
+} pod_idle_cfg_t;
+
+pod_result_t pod_cmd_get_idle(pod_cmd_t *cmd, pod_idle_cfg_t *out);
+// Restarts the watchdog period and clears the kick count (cfg->kicks is ignored).
+pod_result_t pod_cmd_set_idle(pod_cmd_t *cmd, const pod_idle_cfg_t *cfg);
+
+// ---- Pins -----------------------------------------------------------------------------------
+
+typedef struct {
+    uint32_t lines;  // pin word (POD_PIN_*): A0-A15, D0-D7, CPU outputs; 1 = high
+    uint8_t inputs;  // POD_PINS_WAIT ... POD_PINS_PROBE (GET_PINS w2)
+} pod_pins_t;
+
+pod_result_t pod_cmd_get_pins(pod_cmd_t *cmd, pod_pins_t *out);
+
+typedef struct {
+    uint32_t read_low;    // lines read low in a pattern that drove them high
+    uint32_t read_high;   // lines read high in a pattern that drove them low
+    uint8_t nfail;        // failing patterns, 0 = all lines good
+    uint8_t first_k;      // first failing pattern (pod_pst_pattern(k) is what was driven)
+    uint32_t first_read;  // lines as read in pattern first_k
+} pod_pst_result_t;
+
+// Needs TEST mode and target power (else POD_ERR_NO_POWER).
+pod_result_t pod_cmd_pin_short_test(pod_cmd_t *cmd, pod_pst_result_t *out);
+
+// ---- Signature analysis ---------------------------------------------------------------------
+
+typedef struct {
+    bool enable;
+    bool addr_qual;  // window from start to stop address, else one window per pass
+    uint16_t start;
+    uint16_t stop;
+    uint8_t delay;  // sample delay, pod ticks, 0..POD_SIG_DELAY_MAX
+} pod_sig_cfg_t;
+
+typedef struct {
+    uint16_t sig;  // last completed window; show with pod_sig_hp()
+    bool valid;    // at least one window completed
+    bool stable;   // the last two windows matched
+    bool changed;  // some window differed from the first (sticky)
+    bool overrun;
+    bool enabled;
+    bool open;         // a window is open
+    uint32_t samples;  // in the last window
+    uint32_t windows;
+    uint16_t first;  // signature of the first window
+} pod_sig_info_t;
+
+// Clears the signature results gathered so far.
+pod_result_t pod_cmd_sig_config(pod_cmd_t *cmd, const pod_sig_cfg_t *cfg);
+pod_result_t pod_cmd_get_signature(pod_cmd_t *cmd, pod_sig_info_t *out);
 
 // ---- Clock ----------------------------------------------------------------------------------
 

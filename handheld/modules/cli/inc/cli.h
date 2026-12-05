@@ -68,4 +68,9 @@ bool cli_parse_freq(const char *s, uint32_t *hz);
 // Bus address word (POD_BA) from [io:|m1:]addr[!].
 bool cli_parse_ba(const char *s, uint32_t *ba);
 
+// Pin word line names (bit 0 = A0 ... bit 31 = /BUSACK) and the reverse (case-insensitive,
+// leading / optional).
+const char *cli_pin_name(unsigned bit);
+bool cli_parse_pin(const char *s, unsigned *bit);
+
 #endif  // CLI_H

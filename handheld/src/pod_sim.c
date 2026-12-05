@@ -5,11 +5,14 @@
 // the board); Ctrl-C discards the line, Ctrl-D or "quit" exits, and any key stops a waiting
 // test. With input from a pipe or file the lines are run in order, e.g.
 //   printf 'rd 0 40\nromcrc 0 1fff 1\n' | _build/host/pod_sim
+#define _POSIX_C_SOURCE 200809L  // clock_gettime, poll
+
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "cli.h"
@@ -80,6 +83,29 @@ static bool sim_commands(cli_t *c, int argc, char **argv) {
     return false;
 }
 
+static uint32_t real_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u);
+}
+
+// Wait for a key on the terminal while the fake pod's time follows real time (background tests,
+// watchdog kicks). From a pipe, input is read at once and no extra time passes.
+static int next_char(void) {
+    if (tty_raw) {
+        uint32_t last = real_us();
+        struct pollfd fd = {.fd = STDIN_FILENO, .events = POLLIN};
+        while (poll(&fd, 1, 10) == 0) {
+            uint32_t now = real_us();
+            fake_pod_advance(&pod, now - last);
+            last = now;
+        }
+        unsigned char c;  // read() rather than stdio, whose buffer poll() cannot see
+        return read(STDIN_FILENO, &c, 1) == 1 ? c : EOF;
+    }
+    return getchar();
+}
+
 int main(void) {
     demo_pod_init(&pod);
     static pod_client_t client;
@@ -103,7 +129,7 @@ int main(void) {
         "type help for commands, quit to exit\r\n");
     cli_prompt(&cli);
     while (!quit) {
-        int ch = getchar();
+        int ch = next_char();
         if (ch == EOF || (tty_raw && ch == 0x04)) {
             break;
         }

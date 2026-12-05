@@ -33,6 +33,37 @@ static void test_encode_vector_with_payload(void) {
     TEST_ASSERT_EQ_MEM(wire, buf, sizeof wire);
 }
 
+// Example packets from docs/pod-commands.md §1 (words, then the same bytes on the wire).
+static void test_command_set_examples(void) {
+    static const struct {
+        uint8_t code, tag, len;
+        uint32_t payload[3];
+        uint32_t crc;
+    } ex[] = {
+        {0x01, 0x01, 0, {0}, 0xFD4BAC4Eu},                                      // GET_STATUS
+        {0x10, 0x02, 2, {0x00000100u, 0x00000004u}, 0xFB4ED14Du},               // READ 4 @ 0100
+        {0x10, 0x02, 2, {0x00000000u, 0xC300ED31u}, 0xCA0FE43Du},               // its response
+        {0x90, 0x03, 1, {0x00000103u}, 0x4DA09E32u},                            // BAD_PARAM 1
+        {0x05, 0x04, 3, {0x00A50001u, 0x00004000u, 0x000003E8u}, 0x70E1B2D9u},  // SET_IDLE
+        {0x30, 0x05, 0, {0}, 0x689CFDC0u},                                      // PIN_SHORT_TEST
+    };
+    for (size_t i = 0; i < sizeof ex / sizeof ex[0]; i++) {
+        uint32_t buf[POD_MSG_MAX_WORDS];
+        size_t n = pod_msg_encode(buf, ex[i].code, ex[i].tag, ex[i].payload, ex[i].len, CRC);
+        TEST_ASSERT_EQ_INT(ex[i].len + 2, n);
+        TEST_ASSERT_EQ_U32(
+            0xA5000000u | ((uint32_t)ex[i].len << 16) | ((uint32_t)ex[i].tag << 8) | ex[i].code,
+            buf[0]);
+        TEST_ASSERT_EQ_U32(ex[i].crc, buf[n - 1]);
+    }
+    // wire order of the SET_IDLE example
+    static const uint8_t wire[] = {0x05, 0x04, 0x03, 0xA5, 0x01, 0x00, 0xA5, 0x00, 0x00, 0x40,
+                                   0x00, 0x00, 0xE8, 0x03, 0x00, 0x00, 0xD9, 0xB2, 0xE1, 0x70};
+    uint32_t buf[POD_MSG_MAX_WORDS];
+    pod_msg_encode(buf, 0x05, 0x04, ex[4].payload, 3, CRC);
+    TEST_ASSERT_EQ_MEM(wire, buf, sizeof wire);
+}
+
 static void test_encode_in_place(void) {
     uint32_t buf[POD_MSG_MAX_WORDS] = {0, 0x12345678u, 0xDEADBEEFu};
     TEST_ASSERT_EQ_INT(4, pod_msg_encode(buf, 0x01, 0x07, buf + 1, 2, CRC));
@@ -134,6 +165,7 @@ int main(void) {
     RUN_TEST(test_hdr_pack_unpack);
     RUN_TEST(test_encode_vector_header_only);
     RUN_TEST(test_encode_vector_with_payload);
+    RUN_TEST(test_command_set_examples);
     RUN_TEST(test_encode_in_place);
     RUN_TEST(test_encode_max_and_oversize);
     RUN_TEST(test_retag);

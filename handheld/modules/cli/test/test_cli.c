@@ -1,5 +1,8 @@
 #include "cli.h"
 
+#include <stdio.h>
+#include <string.h>
+
 #include "crc32_mpeg2.h"
 #include "fake_pod.h"
 #include "mcd_test.h"
@@ -145,7 +148,7 @@ static void test_help_and_unknown(void) {
 static void test_status_mode_clock_bus(void) {
     setup();
     const char *o = type("status");
-    TEST_ASSERT_HAS(o, "pod type 1, firmware 0.1.0");
+    TEST_ASSERT_HAS(o, "pod type 1, firmware 0.2.0");
     TEST_ASSERT_HAS(o, "mode test");
     o = type("mode stop");
     TEST_ASSERT_HAS(o, "mode stop");
@@ -289,6 +292,88 @@ static void test_echo(void) {
     TEST_ASSERT_HAS(o, "1/1 ok");
 }
 
+static void test_idle_pins(void) {
+    setup();
+    const char *o = type("idle");
+    TEST_ASSERT_HAS(o, "watchdog kick: off");
+    TEST_ASSERT_HAS(o, "DRAM refresh: off");
+    o = type("idle kick io:40 a5 1000");
+    TEST_ASSERT_HAS(o, "watchdog kick: write A5 to io:0040 every 1000 us, 0 kicks");
+    o = type("idle refresh 100");
+    TEST_ASSERT_HAS(o, "DRAM refresh: on, M1 cycles at 0100");
+    TEST_ASSERT_HAS(o, "watchdog kick: write A5 to io:0040");  // kept
+    o = type("idle kick m1:40 a5 1000");
+    TEST_ASSERT_HAS(o, "error: kick address is memory or io:");
+    o = type("idle off");
+    TEST_ASSERT_HAS(o, "watchdog kick: off");
+    TEST_ASSERT_HAS(o, "DRAM refresh: off");
+    o = type("idle bogus");
+    TEST_ASSERT_HAS(o, "usage: idle");
+    type("rd 1234 1");
+    o = type("pins");
+    TEST_ASSERT_HAS(o, "address 1234  data FF");
+    TEST_ASSERT_HAS(o, "/BUSACK 1");
+    TEST_ASSERT_HAS(o, "/BUSREQ 1  CLK 0  probe 0");
+    unsigned b = 99;
+    TEST_ASSERT(cli_parse_pin("busack", &b) && b == 31u);
+    TEST_ASSERT(cli_parse_pin("/WR", &b) && b == 28u);
+    TEST_ASSERT(cli_parse_pin("a15", &b) && b == 15u);
+    TEST_ASSERT(!cli_parse_pin("A16", &b));
+    TEST_ASSERT(strcmp(cli_pin_name(17), "D1") == 0);
+}
+
+static void test_pin_short_test(void) {
+    setup();
+    const char *o = type("pst");
+    TEST_ASSERT_HAS(o, "error: pod: no target power (7, detail 0)");
+    pod.tgt_power = true;
+    unsigned before = cli.errors;
+    o = type("pst");
+    TEST_ASSERT_HAS(o, "all 32 lines good (56 patterns)");
+    TEST_ASSERT_EQ_U32(before, cli.errors);
+    pod.pin_stuck1 = POD_PIN_A(7);
+    o = type("pst");
+    TEST_ASSERT_HAS(o, "32 of 56 patterns failed");  // 23 walking 1, 1 walking 0, 8 all-low
+    TEST_ASSERT_HAS(o, "read high (driven low): A7");
+    TEST_ASSERT_HAS(o, "likely: stuck high / shorted to +5 V");
+    TEST_ASSERT_EQ_U32(before + 1u, cli.errors);
+    pod.pin_stuck1 = 0;
+    pod.pin_short = true;
+    pod.short_a = 3;
+    pod.short_b = 4;
+    o = type("pst");
+    TEST_ASSERT_HAS(o, "read low (driven high): A3 A4");
+    TEST_ASSERT_HAS(o, "likely: the two lines are shorted together");
+}
+
+static void test_signature(void) {
+    setup();
+    for (unsigned i = 0; i < 0x100; i++) pod.mem[i] = (uint8_t)i;
+    pod.probe_src = FAKE_PROBE_DATA;
+    pod.probe_bit = 0;
+    const char *o = type("sig");
+    TEST_ASSERT_HAS(o, "no signature yet (disabled)");
+    o = type("sig on");
+    TEST_ASSERT_HAS(o, "signature per pass, delay 0");
+    type("romcrc 0 ff 2");
+    o = type("sig");
+    // probe on D0 of 00..FF: 0101... -> compute the expected HP form
+    uint16_t q = 0;
+    for (unsigned i = 0; i < 0x100; i++) q = pod_sig_step(q, i & 1u);
+    char hp[5];
+    char want[64];
+    pod_sig_hp(q, hp);
+    snprintf(want, sizeof want, "signature %s  (hex %04X), stable", hp, q);
+    TEST_ASSERT_HAS(o, want);
+    TEST_ASSERT_HAS(o, "2 windows, 256 samples in the last");
+    o = type("sig win 10 1f 3");
+    TEST_ASSERT_HAS(o, "signature window 0010-001F, delay 3");
+    o = type("sig on 10");
+    TEST_ASSERT_HAS(o, "bad number '10' (max F)");
+    o = type("sig off");
+    TEST_ASSERT_HAS(o, "signature analysis off");
+}
+
 int main(void) {
     RUN_TEST(test_parse_numbers);
     RUN_TEST(test_parse_ba);
@@ -300,5 +385,8 @@ int main(void) {
     RUN_TEST(test_romcrc_and_loops);
     RUN_TEST(test_wait_aborted_by_key);
     RUN_TEST(test_echo);
+    RUN_TEST(test_idle_pins);
+    RUN_TEST(test_pin_short_test);
+    RUN_TEST(test_signature);
     return TEST_REPORT();
 }
