@@ -83,7 +83,10 @@ function(add_firmware NAME)
     endif()
 endfunction()
 
-add_firmware(handheld ${PROJECT_TOP_DIR}/src/main.c)
+# The handheld image also carries the fake pod (test/support/fake_pod.c) for "pod fake".
+add_firmware(handheld ${PROJECT_TOP_DIR}/src/main.c ${PROJECT_TOP_DIR}/src/demo_pod.c
+             ${TEST_DIR}/support/fake_pod.c)
+target_include_directories(handheld PRIVATE ${PROJECT_TOP_DIR}/src ${TEST_DIR}/support)
 target_link_libraries(handheld PRIVATE cli pod_bringup pod_cmd pod_client pod_msg crc32_mpeg2)
 
 add_firmware(blinky ${PROJECT_TOP_DIR}/src/blinky.c)

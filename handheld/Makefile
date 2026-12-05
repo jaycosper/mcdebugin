@@ -19,7 +19,7 @@ PROBE_ARGS  := $(if $(PROBE),-DMCD_PROBE=$(PROBE)) \
 TARGET_ARGS := -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/scripts/toolchain-arm-none-eabi.cmake \
                $(if $(ARM_TOOLCHAIN_DIR),-DARM_TOOLCHAIN_DIR=$(ARM_TOOLCHAIN_DIR)) $(PROBE_ARGS)
 
-.PHONY: all init-host init-target test build flash format format-check lint precheck clean distclean help
+.PHONY: all init-host init-target test sim build flash format format-check lint precheck clean distclean help
 
 all: test build
 
@@ -40,6 +40,11 @@ test: init-host
 # One module's unit tests, e.g. make test-pod_client
 test-%: init-host
 	@cmake --build $(HOST_DIR) --target test-$*
+
+# Command line against a fake pod with demo data, in this terminal (no board needed)
+sim: init-host
+	@cmake --build $(HOST_DIR) --target pod_sim
+	@$(HOST_DIR)/pod_sim
 
 # Firmware: _build/target/{handheld,blinky}.elf/.bin/.hex
 build: init-target
@@ -76,6 +81,7 @@ distclean: clean
 help:
 	@echo "make test           build + run all unit tests (host)"
 	@echo "make test-<module>  one module's unit tests, e.g. make test-pod_client"
+	@echo "make sim            command line against a fake pod, in this terminal (host)"
 	@echo "make build          firmware -> _build/target/{handheld,blinky}.elf (arm-none-eabi-gcc)"
 	@echo "make flash          build and program the link bring-up image (J-Link; PROBE=stlink: openocd)"
 	@echo "make flash-blinky   build and program the LED/console hello world"
