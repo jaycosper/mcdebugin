@@ -179,6 +179,15 @@ module pod_cmd
     assign count_bad = (n_req == '0) ||
         (cnt17 ? (p1[31:17] != '0 || n_req > 17'h1_0000) : (n_req > 17'(pMAX_RW_BYTES)));
 
+    // Checks on p1 registered ahead of S_DECODE (timing): p1 is loaded at fetch count 2, three
+    // clocks before S_DECODE reads these, and the header (code, len) is stable since S_IDLE.
+    logic count_bad_q, end_lt_base_q, wr_len_bad_q;
+    always_ff @(posedge i_clk) begin
+        count_bad_q   <= count_bad;
+        end_lt_base_q <= p1[15:0] < p0[15:0];
+        wr_len_bad_q  <= len != wr_len;
+    end
+
     always_comb begin
         known        = 1'b1;
         later        = 1'b0;
@@ -286,11 +295,11 @@ module pod_cmd
             d_err        = 1'b1;
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd0;
-        end else if (uses_ba && count_bad) begin
+        end else if (uses_ba && count_bad_q) begin
             d_err        = 1'b1;
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd1;
-        end else if ((code == CMD_RAM_TEST || code == CMD_ROM_CRC) && (p1[15:0] < p0[15:0])) begin
+        end else if ((code == CMD_RAM_TEST || code == CMD_ROM_CRC) && end_lt_base_q) begin
             d_err        = 1'b1;
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd1;
@@ -298,7 +307,7 @@ module pod_cmd
             d_err        = 1'b1;
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd2;
-        end else if (code == CMD_WRITE && len != wr_len) begin
+        end else if (code == CMD_WRITE && wr_len_bad_q) begin
             d_err      = 1'b1;
             d_err_code = ERR_BAD_LENGTH;
         end else if (code == CMD_SET_MODE && p0[3:0] == MODE_RUN) begin

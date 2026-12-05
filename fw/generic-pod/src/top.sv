@@ -2,6 +2,7 @@
 `default_nettype none
 
 import protocol_pkg::*;
+import version_pkg::*;
 
 module top (
     input logic i_clk,    // Clock input
@@ -58,8 +59,6 @@ module top (
     // Pod core: link, command dispatcher, target clock front end, Z80 bus engine.
     // The dev kit has no target connector yet: the target CLK is tied low (the pod runs on its
     // internal clock), reads return 0xFF, /WAIT is inactive and the bus outputs are unused.
-    localparam logic [23:0] lpFW_VERSION = 24'h00_01_00;  // 0.1.0
-    localparam logic [31:0] lpGIT_HASH = 32'h0;  // TODO: from the generated version package
 
     logic      link_active;
     logic      tgt_present;
@@ -70,7 +69,7 @@ module top (
         .i_clk         (sys_clk),
         .i_rst_n       (sys_rst_n),
         .i_fw_version  (lpFW_VERSION),
-        .i_git_hash    (lpGIT_HASH),
+        .i_git_hash    (lpGIT_ID),
         .i_link_rx     (i_lvds_rx),
         .o_link_tx     (o_lvds_tx),
         .i_tgt_clk     (1'b0),

@@ -5,6 +5,7 @@
 set(MODULE_NAME top)
 # # module source files
 set(SOURCES
+    ${INCLUDE_DIR}/auto_version_pkg.sv
     ${INCLUDE_DIR}/protocol_pkg.sv
     ${CMAKE_CURRENT_LIST_DIR}/${MODULE_NAME}.sv
 )
@@ -42,19 +43,3 @@ create_module_targets(
     SOURCES ${SOURCES}
     SIM_SOURCES ${MODULE_SIM_SOURCES}
 )
-
-# Quartus is only needed for synthesis/programming; sim and lint targets work without it.
-find_package(Quartus)
-if(Quartus_FOUND)
-    include(${PROJECT_TOP_DIR}/scripts/quartus-flow.cmake)
-
-    add_quartus_custom_flow(
-        PROJECT      ${MODULE_NAME}
-        TCL_SCRIPT   ${PROJECT_TOP_DIR}/prj/top.tcl
-        SOURCES      ${GLOBAL_SOURCES}
-        DEPENDS      ${PROJECT_DIR}/${MODULE_NAME}.sdc ${GLOBAL_IP}
-        #PFG_CONFIG   flash_config.pfg          # ← add this line if you want POF
-    )
-else()
-    message(WARNING "Quartus not found: synthesis/programming targets (compile, program) are unavailable")
-endif()

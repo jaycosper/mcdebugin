@@ -81,7 +81,10 @@ module z80_bus
     // ────────────────────────────────────────────────
     // Input sample history
     // ────────────────────────────────────────────────
-    logic [pHIST_DEPTH-1:0][8:0] hist;  // {wait_n, data}; [0] is the I/O cell register
+    // {wait_n, data}; [0] is the I/O cell register. Kept in flip-flops: Quartus would otherwise
+    // map the history to an M9K shift register, which takes the pins without I/O-cell registers.
+    (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *)
+    logic [pHIST_DEPTH-1:0][8:0] hist;
     logic [            7:0]      data_s;
     logic                        wait_s;
 

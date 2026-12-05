@@ -8,6 +8,9 @@ CMAKE_ARGS += $(if $(QUARTUS_MODE),-DQUARTUS_MODE=$(QUARTUS_MODE))
 CMAKE_ARGS += $(if $(QUARTUS_IMAGE),-DQUARTUS_IMAGE=$(QUARTUS_IMAGE))
 CMAKE_ARGS += $(if $(CONTAINER_ENGINE),-DCONTAINER_ENGINE=$(CONTAINER_ENGINE))
 CMAKE_ARGS += $(if $(QUARTUS_LICENSE),-DQUARTUS_LICENSE=$(QUARTUS_LICENSE))
+# Board selection, cached in _build like the above
+#	BOARD            - devkit (default, EK-10M08E144) or pod (pod board, 10M08SAM153)
+CMAKE_ARGS += $(if $(BOARD),-DBOARD=$(BOARD))
 
 # create CMake targets for project
 init-project:
@@ -22,20 +25,20 @@ version : init-project
 	@echo "+------------------------------------------------+"
 
 # create sv lint target
-sv-lint : init-project
+sv-lint : version
 	@echo "+--------------- SV lint ------------------------+"
 	# The -k option allows SVLint to continue after first failure.
 	@cd _build && make -k svlint
 	@echo "+------------------------------------------------+"
 
 # create verible-verilog-lint target
-verible-lint : init-project
+verible-lint : version
 	@echo "+---------- verible-verilog-lint ----------------+"
 	@cd _build && make vlint
 	@echo "+------------------------------------------------+"
 
 # create verilator-lint target
-verilator-lint : init-project
+verilator-lint : version
 	@echo "+---------- verilator-lint ----------------+"
 	@cd _build && make lint
 	@echo "+------------------------------------------------+"
@@ -44,7 +47,7 @@ verilator-lint : init-project
 lint: verible-lint sv-lint
 
 # create format target
-format : init-project
+format : version
 	@echo "+-------------- format --------------------------+"
 	@cd _build && make format
 	@echo "+------------------------------------------------+"
@@ -93,3 +96,4 @@ project-help :
 	@echo "Quartus selection (compile/program): native install if found, else container image"
 	@echo "	make compile QUARTUS_MODE=native|container|auto   (remembered in _build until clean)"
 	@echo "	QUARTUS_IMAGE=<image>  CONTAINER_ENGINE=docker|podman  QUARTUS_LICENSE=<file|port@server>"
+	@echo "Board (compile/program): make compile BOARD=devkit|pod   (remembered in _build until clean)"

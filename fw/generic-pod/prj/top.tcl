@@ -18,6 +18,26 @@ proc get_opt {optname default} {
 set proj_name [get_opt "--project" "dut"]
 set src_file_list [get_opt "--src_files" "src.f"]
 set ip_file_list [get_opt "--ip_files" "ip.f"]
+# board: devkit (EK-10M08E144, top.sv) or pod (pod board, top_pod.sv)
+set board [get_opt "--board" "devkit"]
+set prj_dir [file dirname [file normalize [info script]]]
+switch -- $board {
+    devkit {
+        set device 10M08SAE144C8GES
+        set top_entity top
+        set sdc_file $prj_dir/top.sdc
+    }
+    pod {
+        set device 10M08SAM153C8G
+        set top_entity top_pod
+        set sdc_file $prj_dir/top_pod.sdc
+    }
+    default {
+        post_message -type error "unknown --board $board (devkit or pod)"
+        exit 1
+    }
+}
+puts "Board: $board, device $device, top level $top_entity"
 
 set need_to_close_project 0
 set make_assignments 1
@@ -76,8 +96,8 @@ if {$make_assignments} {
     #set_global_assignment -name PRE_FLOW_SCRIPT_FILE quartus_sh:pre-flow-script.tcl
 ########### Synthesis Options #################################################
     set_global_assignment -name FAMILY "MAX 10"
-    set_global_assignment -name DEVICE 10M08SAE144C8GES
-    set_global_assignment -name TOP_LEVEL_ENTITY $proj_name
+    set_global_assignment -name DEVICE $device
+    set_global_assignment -name TOP_LEVEL_ENTITY $top_entity
     set_global_assignment -name ORIGINAL_QUARTUS_VERSION 14.1.0
     set_global_assignment -name PROJECT_CREATION_TIME_DATE "15:53:13  FEBRUARY 03, 2015"
     set_global_assignment -name LAST_QUARTUS_VERSION "25.1std.0 Lite Edition"
@@ -96,7 +116,7 @@ if {$make_assignments} {
     set_global_assignment -name PARALLEL_SYNTHESIS ON
     set_global_assignment -name NUM_PARALLEL_PROCESSORS ALL
     set_global_assignment -name SEARCH_PATH ../inc
-    set_global_assignment -name SDC_FILE ../prj/${proj_name}.sdc
+    set_global_assignment -name SDC_FILE $sdc_file
 
     if {$SYNTHESIS} {
        set_global_assignment -name VERILOG_MACRO "SYNTHESIS=true"
@@ -151,27 +171,32 @@ if {$make_assignments} {
     # Paritions
 
     # PIN ASSIGNMENTS
-    set_location_assignment PIN_27 -to i_clk
-    set_location_assignment PIN_121 -to i_resetn
-    #set_instance_assignment -name CURRENT_STRENGTH_NEW 8MA -to LED*
-    set_location_assignment PIN_132 -to o_leds[1]
-    set_location_assignment PIN_134 -to o_leds[2]
-    set_location_assignment PIN_135 -to o_leds[3]
-    set_location_assignment PIN_140 -to o_leds[4]
-    set_location_assignment PIN_141 -to o_leds[5]
+    if {$board eq "pod"} {
+        source $prj_dir/pins_pod_m153.tcl
+    } else {
+        # EK-10M08E144 dev kit
+        set_location_assignment PIN_27 -to i_clk
+        set_location_assignment PIN_121 -to i_resetn
+        #set_instance_assignment -name CURRENT_STRENGTH_NEW 8MA -to LED*
+        set_location_assignment PIN_132 -to o_leds[1]
+        set_location_assignment PIN_134 -to o_leds[2]
+        set_location_assignment PIN_135 -to o_leds[3]
+        set_location_assignment PIN_140 -to o_leds[4]
+        set_location_assignment PIN_141 -to o_leds[5]
 
-    set_location_assignment PIN_120 -to i_switch[1]
-    set_location_assignment PIN_124 -to i_switch[2]
-    set_location_assignment PIN_127 -to i_switch[3]
-    set_location_assignment PIN_130 -to i_switch[4]
-    set_location_assignment PIN_131 -to i_switch[5]
+        set_location_assignment PIN_120 -to i_switch[1]
+        set_location_assignment PIN_124 -to i_switch[2]
+        set_location_assignment PIN_127 -to i_switch[3]
+        set_location_assignment PIN_130 -to i_switch[4]
+        set_location_assignment PIN_131 -to i_switch[5]
 
-    # Link: UART over LVDS (example locations – check your board schematic!)
-    set_location_assignment PIN_58 -to i_lvds_rx
-    set_instance_assignment -name IO_STANDARD "LVDS" -to i_lvds_rx
+        # Link: UART over LVDS (example locations – check your board schematic!)
+        set_location_assignment PIN_58 -to i_lvds_rx
+        set_instance_assignment -name IO_STANDARD "LVDS" -to i_lvds_rx
 
-    set_location_assignment PIN_60 -to o_lvds_tx
-    set_instance_assignment -name IO_STANDARD "LVDS" -to o_lvds_tx
+        set_location_assignment PIN_60 -to o_lvds_tx
+        set_instance_assignment -name IO_STANDARD "LVDS" -to o_lvds_tx
+    }
 
     # Commit assignments
     export_assignments
