@@ -126,6 +126,8 @@ module tb_pod_core;
         .i_rst_n       (rst_n),
         .i_fw_version  (24'h01_02_03),
         .i_git_hash    (32'hABCD_EF10),
+        .i_tgt_pwr_ok  (1'b1),
+        .i_tgt_mv      (16'd4987),
         .i_link_rx     (host_tx),
         .o_link_tx     (dut_tx),
         .i_tgt_clk     (tgt_clk),
@@ -374,8 +376,8 @@ module tb_pod_core;
         if (rpl.size() == 4) begin
             check(rpl[0] == 32'h03_02_01_01, $sformatf("status w0 %h", rpl[0]));
             check(rpl[1] == 32'hABCD_EF10, "status w1 (git hash)");
-            check(rpl[2] == 32'h0000_0100, $sformatf("status w2 %h (mode TEST, clock present)",
-                                                     rpl[2]));
+            check(rpl[2] == 32'h137B_0900, $sformatf(
+                  "status w2 %h (4987 mV, power, mode TEST, clock present)", rpl[2]));
             check(rpl[3] == 32'h0, $sformatf("status w3 %h (link counters)", rpl[3]));
         end
         cmd(CMD_GET_MODE, pl);

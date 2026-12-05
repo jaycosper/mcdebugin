@@ -17,11 +17,13 @@ set(MODULE_SIM_SOURCES
     ${MODULES_DIR}/msg_encoder/src/msg_encoder.sv
     ${MODULES_DIR}/tgt_clock/src/tgt_clock.sv
     ${MODULES_DIR}/tgt_xlat/src/tgt_xlat.sv
+    ${MODULES_DIR}/tgt_power/src/tgt_power.sv
     ${MODULES_DIR}/z80_bus/src/z80_bus.sv
     ${MODULES_DIR}/pod_cmd/src/pod_cmd.sv
     ${MODULES_DIR}/pod_test/src/pod_test.sv
     ${MODULES_DIR}/pod_core/src/pod_core.sv
     ${PROJECT_TOP_DIR}/ip/main_pll/main_pll_bb.v
+    ${PROJECT_TOP_DIR}/ip/tgt_adc/tgt_adc_bb.v
 )
 # # module-specific lint options
 set(MODULE_SVLINT_OPTIONS -i ${CMAKE_CURRENT_LIST_DIR}/../inc)

@@ -23,6 +23,10 @@ module pod_core
     input wire [23:0] i_fw_version,  // {major, minor, patch}
     input wire [31:0] i_git_hash,
 
+    // target supply (tgt_power at the top level; tie to 0 when not measured)
+    input wire        i_tgt_pwr_ok,
+    input wire [15:0] i_tgt_mv,
+
     // handheld link
     input  wire  i_link_rx,
     output logic o_link_tx,
@@ -194,6 +198,8 @@ module pod_core
         .i_rst_n           (i_rst_n),
         .i_fw_version      (i_fw_version),
         .i_git_hash        (i_git_hash),
+        .i_tgt_pwr_ok      (i_tgt_pwr_ok),
+        .i_tgt_mv          (i_tgt_mv),
         .i_cmd_valid       (cmd_valid),
         .i_cmd_hdr         (cmd_hdr),
         .o_cmd_complete    (cmd_complete),

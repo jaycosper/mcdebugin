@@ -23,6 +23,10 @@ module pod_cmd
     input wire [23:0] i_fw_version,  // {major, minor, patch}
     input wire [31:0] i_git_hash,    // [31:4] short hash, [3:0] 0 clean / F dirty
 
+    // target supply (tgt_power; 0 = not measured)
+    input wire        i_tgt_pwr_ok,  // target powered
+    input wire [15:0] i_tgt_mv,      // target supply, mV
+
     // command (pod_protocol)
     input  wire                                 i_cmd_valid,
     input  header_t                             i_cmd_hdr,
@@ -421,9 +425,9 @@ module pod_cmd
                     3'd1: rsp_word = i_git_hash;
                     3'd2:
                     rsp_word = {
-                        16'd0,
+                        i_tgt_mv,
                         4'd0,
-                        1'b0,
+                        i_tgt_pwr_ok,
                         i_test_busy,
                         i_src_internal,
                         i_tgt_present,

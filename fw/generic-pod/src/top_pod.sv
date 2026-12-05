@@ -48,25 +48,20 @@ module top_pod
 
     // Translator groups (index into o_xlat_*)
     localparam int lpG_DATA = 0;  // U2: D0-D7
-    localparam int lpG_ALO = 1;  // U3: A0-A7
-    localparam int lpG_AHI = 2;  // U4: A8-A15
+    localparam int lpG_ALO  = 1;  // U3: A0-A7
+    localparam int lpG_AHI  = 2;  // U4: A8-A15
     localparam int lpG_COUT = 3;  // U5: CPU outputs /M1 /MREQ /IORQ /RD /WR /RFSH /HALT /BUSACK
-    localparam int lpG_CIN = 4;  // U6: CPU inputs /WAIT /INT /NMI /BUSREQ /RESET
-
-    // Target power: until the ADC (ANAIN1, target +5 V divider) is in, assume it is present. That
-    // is safe: the translators run from the target's +5 V, so with the target off they are
-    // unpowered and Hi-Z whatever the FPGA does (pod-hardware.md decision 4).
-    localparam logic lpTGT_PWR_OK = 1'b1;
+    localparam int lpG_CIN  = 4;  // U6: CPU inputs /WAIT /INT /NMI /BUSREQ /RESET
 
     // ────────────────────────────────────────────────
     // Clock and reset
     // ────────────────────────────────────────────────
-    logic sys_clk, pll_locked;
+    logic sys_clk, adc_clk, pll_locked;
     main_pll u_clk (
         .areset(1'b0),
         .inclk0(i_osc_clk),
-        .c0    (sys_clk),    // 125 MHz
-        .c1    (),           // 25 MHz, unused
+        .c0    (adc_clk),    // 10 MHz: the ADC clock must be PLL counter C0
+        .c1    (sys_clk),    // 125 MHz
         .locked(pll_locked)
     );
 
@@ -83,6 +78,56 @@ module top_pod
     assign sys_rst_n = rst_sync[1];
 
     // ────────────────────────────────────────────────
+    // Target supply: ADC on ANAIN1 (target +5 V through a 20 k / 10 k divider)
+    // ────────────────────────────────────────────────
+    // The translators are powered from the target's +5 V, so with the target off they are Hi-Z
+    // whatever the FPGA does (pod-hardware.md decision 4); power good additionally keeps them
+    // disabled until the target supply has settled.
+    logic adc_cmd_valid, adc_cmd_sop, adc_cmd_eop, adc_cmd_ready, adc_rsp_valid;
+    logic [4:0] adc_cmd_channel, adc_rsp_channel;
+    logic [11:0] adc_rsp_data;
+    logic        tgt_pwr_ok;
+    logic [15:0] tgt_mv;
+
+    tgt_adc u_tgt_adc (
+        .clock_clk             (sys_clk),
+        .reset_sink_reset_n    (sys_rst_n),
+        .adc_pll_clock_clk     (adc_clk),
+        .adc_pll_locked_export (pll_locked),
+        .command_valid         (adc_cmd_valid),
+        .command_channel       (adc_cmd_channel),
+        .command_startofpacket (adc_cmd_sop),
+        .command_endofpacket   (adc_cmd_eop),
+        .command_ready         (adc_cmd_ready),
+        .response_valid        (adc_rsp_valid),
+        .response_channel      (adc_rsp_channel),
+        .response_data         (adc_rsp_data),
+        .response_startofpacket(),
+        .response_endofpacket  ()
+    );
+
+    tgt_power #(
+        .pCLK_HZ   (125_000_000),
+        .pVREF_MV  (3300),
+        .pDIV_X1000(3000)
+    ) u_tgt_power (
+        .i_clk        (sys_clk),
+        .i_rst_n      (sys_rst_n),
+        .o_cmd_valid  (adc_cmd_valid),
+        .o_cmd_channel(adc_cmd_channel),
+        .o_cmd_sop    (adc_cmd_sop),
+        .o_cmd_eop    (adc_cmd_eop),
+        .i_cmd_ready  (adc_cmd_ready),
+        .i_rsp_valid  (adc_rsp_valid),
+        .i_rsp_channel(adc_rsp_channel),
+        .i_rsp_data   (adc_rsp_data),
+        .o_valid      (),
+        .o_mv         (tgt_mv),
+        .o_pwr_ok     (tgt_pwr_ok),
+        .o_update     ()
+    );
+
+    // ────────────────────────────────────────────────
     // Pod core
     // ────────────────────────────────────────────────
     logic [15:0] core_addr;
@@ -96,6 +141,8 @@ module top_pod
         .i_rst_n       (sys_rst_n),
         .i_fw_version  (lpFW_VERSION),
         .i_git_hash    (lpGIT_ID),
+        .i_tgt_pwr_ok  (tgt_pwr_ok),
+        .i_tgt_mv      (tgt_mv),
         .i_link_rx     (i_link_rx),
         .o_link_tx     (o_link_tx),
         .i_tgt_clk     (io_tgt_clk),
@@ -137,7 +184,7 @@ module top_pod
     ) u_tgt_xlat (
         .i_clk   (sys_clk),
         .i_rst_n (sys_rst_n),
-        .i_enable(lpTGT_PWR_OK),
+        .i_enable(tgt_pwr_ok),
         .i_drive (xlat_drive),
         .o_dir   (xlat_dir),
         .o_oe_n  (xlat_oe_n),

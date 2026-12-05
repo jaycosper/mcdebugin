@@ -10,8 +10,8 @@ set_time_format -unit ns -decimal_places 3
 create_clock -name {i_clk} -period 20.000 -waveform {0.000 10.000} [get_ports {i_clk}]
 
 # main_pll outputs (from the PLL's own settings):
-#   clk[0] = 125 MHz sys_clk      -- all logic, including the UART link
-#   clk[1] =  25 MHz              -- unused since the link moved to UART
+#   clk[0] =  10 MHz              -- ADC clock, unused on the dev kit
+#   clk[1] = 125 MHz sys_clk      -- all logic, including the UART link
 derive_pll_clocks
 derive_clock_uncertainty
 

@@ -13,8 +13,9 @@ function(add_quartus_custom_flow)
     )
     # SOURCES: HDL files and DEPENDS: other inputs (SDC, .qip) -- a change to any of them
     # triggers a recompile of the .sof
-    # TCL_ARGS: extra arguments for TCL_SCRIPT (e.g. --board pod)
-    set(multiValueArgs SOURCES DEPENDS TCL_ARGS)
+    # TCL_ARGS: extra arguments for TCL_SCRIPT (e.g. --board pod); TCL_DEPENDS: files TCL_SCRIPT
+    # reads (e.g. a sourced pin file), whose change regenerates the project
+    set(multiValueArgs SOURCES DEPENDS TCL_ARGS TCL_DEPENDS)
 
     cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
@@ -49,7 +50,7 @@ function(add_quartus_custom_flow)
         COMMAND ${CMAKE_COMMAND} -E touch ${PROJ_STAMP}
         # the .f lists are only rewritten when their contents change (see CMakeLists.txt)
         DEPENDS ${ARG_TCL_SCRIPT} ${BUILD_DIR}/${PROJ}-src-generated.f ${BUILD_DIR}/${PROJ}-ip-generated.f
-                ${TCL_ARGS_FILE}
+                ${TCL_ARGS_FILE} ${ARG_TCL_DEPENDS}
         WORKING_DIRECTORY ${BUILD_DIR}
         COMMENT "Generating Quartus project files via TCL"
         VERBATIM

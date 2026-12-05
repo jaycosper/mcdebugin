@@ -19,8 +19,8 @@ module top (
     main_pll u_clk (
         .areset(!i_resetn),
         .inclk0(i_clk),
-        .c0    (sys_clk),    // 125MHz
-        .c1    (),           // 25MHz, unused since the UART link
+        .c0    (),           // 10 MHz, ADC clock (unused on the dev kit)
+        .c1    (sys_clk),    // 125 MHz
         .locked(sys_rst_n)
     );
 
@@ -70,6 +70,8 @@ module top (
         .i_rst_n       (sys_rst_n),
         .i_fw_version  (lpFW_VERSION),
         .i_git_hash    (lpGIT_ID),
+        .i_tgt_pwr_ok  (1'b0),          // no target power sense on the dev kit
+        .i_tgt_mv      (16'd0),
         .i_link_rx     (i_lvds_rx),
         .o_link_tx     (o_lvds_tx),
         .i_tgt_clk     (1'b0),
