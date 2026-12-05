@@ -1,4 +1,4 @@
-// Handheld firmware, link bring-up build (docs/pod-link-protocol.md §7, pod firmware v0.1).
+// Handheld firmware, link bring-up build (docs/pod-link-protocol.md §7, pod firmware v0.2).
 //
 // Runs the bring-up tests against the pod and reports on the ST-LINK virtual COM port
 // (115200 8N1):
@@ -331,7 +331,16 @@ int main(void) {
 
     bool button_was_down = false;
     unsigned errors_seen = 0;
+    uint32_t last_us = bsp_now_us();
     for (;;) {
+        // the fake pod's time follows real time while idle (background tests, watchdog kicks)
+        uint32_t now_us = bsp_now_us();
+        if (using_fake && now_us - last_us >= 1000u) {
+            fake_pod_advance(&fake, now_us - last_us > 2000u ? 2000u : now_us - last_us);
+        }
+        if (now_us - last_us >= 1000u) {
+            last_us = now_us;
+        }
         int ch = console_getc();
         if (ch >= 0) {
             cli_input(&cli, (char)ch);

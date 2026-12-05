@@ -5,8 +5,9 @@ C firmware for the McDebugin handheld (the link master). Prototype target: **ST 
 them is specified in `../docs/pod-link-protocol.md`, product requirements in `../requirements.md`.
 
 Status: link layer (CRC, message codec, request/response client with time-out/retry), typed
-commands for pod command set v0.1 (`../docs/pod-commands.md`, including the background tests:
-RAM test, ROM CRC, read/write loops), a debug command line on the console, a link bring-up app
+commands for the whole pod command set v0.2 (`../docs/pod-commands.md`: background tests and
+loops, idle behaviours, pin levels, pin short test, signature analysis; emulation is not defined
+yet), a debug command line on the console, a link bring-up app
 and an LED/console hello world (`blinky`).
 
 Protocol constants (marker, 64-word maximum payload, command codes, field layouts) come from
@@ -31,13 +32,13 @@ Modules:
 | `crc32_mpeg2` | software CRC-32/MPEG-2 over words (reference; same result as the STM32 CRC unit) |
 | `pod_msg` | header pack/unpack, message encode/decode/validate (§2, §3) |
 | `pod_client` | one-outstanding-command client: tags, time-out, retry with a new tag (§4, §5) |
-| `pod_cmd` | typed v0.1 commands (status, mode, clock, bus config, READ/WRITE/FILL, tests and loops, ECHO), error responses |
-| `cli` | debug command line: status, mode, clock, bus, rd/wr/fill, ramtest, romcrc, loops, echo |
+| `pod_cmd` | typed v0.2 commands (status, mode, idle, pins, clock, bus config, READ/WRITE/FILL, tests and loops, pin short test, signatures, ECHO), error responses |
+| `cli` | debug command line: status, mode, clock, bus, rd/wr/fill, ramtest, romcrc, loops, idle, pins, pst, sig, echo |
 | `pod_bringup` | bring-up tests (§7): CRC vectors, ECHO, random round trips, fault recovery, command checks |
 
 Modules have no hardware dependencies: the CRC is passed in as a function and the UART is
 reached through `pod_transport_t` (`pod_client.h`). So they are unit-tested on the host against
-`fake_pod` (a model of the pod's v0.1 command dispatcher), and run unchanged on the board with `bsp/nucleo_f429zi/src/pod_uart.c`.
+`fake_pod` (a model of the pod's v0.2 command dispatcher), and run unchanged on the board with `bsp/nucleo_f429zi/src/pod_uart.c`.
 
 ## Build
 
@@ -116,15 +117,25 @@ for decimal); a bus address is `[io:|m1:]addr[!]` (`!` = same address every cycl
 > romcrc 0 1fff         ROM signature (CRC-32/MPEG-2)
 > rdloop io:40! 1       read port 40 until tstop (scope loop)
 > tstat / tstop / terrs
+> idle kick io:40 a5 1000  watchdog kick: write A5 to port 40 every 1000 us (decimal, k = ms)
+> idle refresh 0        DRAM refresh cycles at 0000; idle off stops both
+> pins                  line levels at the pod
+> pst                   pin short test (needs target power)
+> sig on                signature per pass of the next test/loop; sig win 10 26 = address
+> romcrc 0 1fff 3         window; then: sig (HP 4-character form, stable/unstable)
+> sig
 > bringup | soak | stats | link [on|off]
 > pod fake              switch to the on-chip fake pod (demo data); pod real switches back
 > pod fault stuck0 08   fake pod only: inject a target fault (stuck0/stuck1 m, addrmask m,
-                        flaky a, clear); pod reset reloads the demo data
+                        flaky a, low/high line, short line line, clear); pod reset reloads
+> pod power off         fake pod only: target supply (on/off/mV); pod probe d3 = what the
+                        probe touches (low, high, dN, aN)
 ```
 
 The fake pod is `test/support/fake_pod.c` with demo contents (`src/demo_pod.h`): a "ROM" at
 0000-1FFF (reset stub, ASCII banner at 0010), zeroed "RAM" at 8000-87FF, I/O ports 10-13 =
-12 34 56 78, FF elsewhere. Its time is simulated, so timings it reports are not real.
+12 34 56 78, FF elsewhere; target power on, probe on D0. Its time follows real time while the
+command line waits, so background loops and watchdog kicks run; timings it reports are not real.
 
 Without a board, `make sim` runs the same command line in your terminal against the same fake
 pod (`src/pod_sim.c`; Ctrl-D or `quit` exits). It also takes commands from a pipe:

@@ -15,6 +15,7 @@ const char *pod_err_str(uint8_t err) {
         case POD_ERR_WRONG_MODE: return "wrong mode";
         case POD_ERR_BUSY: return "busy";
         case POD_ERR_NOT_IMPL: return "not implemented";
+        case POD_ERR_NO_POWER: return "no target power";
         default: return "?";
     }
 }
@@ -91,6 +92,87 @@ pod_result_t pod_cmd_set_mode(pod_cmd_t *cmd, uint8_t mode, uint8_t *now) {
         *now = (uint8_t)(cmd->rsp.payload[0] & 0xFu);
     }
     return r;
+}
+
+pod_result_t pod_cmd_get_idle(pod_cmd_t *cmd, pod_idle_cfg_t *out) {
+    pod_result_t r = simple(cmd, POD_CMD_GET_IDLE, NULL, 0, 4);
+    if (r != POD_RES_OK) {
+        return r;
+    }
+    const uint32_t *w = cmd->rsp.payload;
+    out->wd_en = (w[0] & POD_IDLE_WD_EN) != 0;
+    out->refresh_en = (w[0] & POD_IDLE_REFRESH_EN) != 0;
+    out->wd_space = (uint8_t)((w[0] >> 8) & 3u);
+    out->wd_value = (uint8_t)(w[0] >> 16);
+    out->wd_addr = (uint16_t)w[1];
+    out->refresh_addr = (uint16_t)(w[1] >> 16);
+    out->wd_period_us = w[2];
+    out->kicks = w[3];
+    return POD_RES_OK;
+}
+
+pod_result_t pod_cmd_set_idle(pod_cmd_t *cmd, const pod_idle_cfg_t *cfg) {
+    const uint32_t w[3] = {
+        POD_IDLE_W0(cfg->wd_en, cfg->refresh_en, cfg->wd_space, cfg->wd_value),
+        POD_IDLE_W1(cfg->wd_addr, cfg->refresh_addr),
+        cfg->wd_period_us,
+    };
+    return simple(cmd, POD_CMD_SET_IDLE, w, 3, 0);
+}
+
+// ---- Pins -------------------------------------------------------------------------------
+
+pod_result_t pod_cmd_get_pins(pod_cmd_t *cmd, pod_pins_t *out) {
+    pod_result_t r = simple(cmd, POD_CMD_GET_PINS, NULL, 0, 3);
+    if (r == POD_RES_OK) {
+        const uint32_t *w = cmd->rsp.payload;
+        out->lines = POD_PINS_WORD(w[0], w[1]);
+        out->inputs = (uint8_t)(w[2] & 0x7Fu);
+    }
+    return r;
+}
+
+pod_result_t pod_cmd_pin_short_test(pod_cmd_t *cmd, pod_pst_result_t *out) {
+    pod_result_t r = simple(cmd, POD_CMD_PIN_SHORT_TEST, NULL, 0, 4);
+    if (r == POD_RES_OK) {
+        const uint32_t *w = cmd->rsp.payload;
+        out->read_low = w[0];
+        out->read_high = w[1];
+        out->nfail = POD_PST_NFAIL(w[2]);
+        out->first_k = POD_PST_FIRST_K(w[2]);
+        out->first_read = w[3];
+    }
+    return r;
+}
+
+// ---- Signature analysis -----------------------------------------------------------------
+
+pod_result_t pod_cmd_sig_config(pod_cmd_t *cmd, const pod_sig_cfg_t *cfg) {
+    const uint32_t w[3] = {
+        (cfg->enable ? POD_SIG_EN : 0u) | (cfg->addr_qual ? POD_SIG_ADDR_QUAL : 0u),
+        POD_SIG_W1(cfg->start, cfg->stop),
+        cfg->delay,
+    };
+    return simple(cmd, POD_CMD_SIG_CONFIG, w, 3, 0);
+}
+
+pod_result_t pod_cmd_get_signature(pod_cmd_t *cmd, pod_sig_info_t *out) {
+    pod_result_t r = simple(cmd, POD_CMD_GET_SIGNATURE, NULL, 0, 4);
+    if (r != POD_RES_OK) {
+        return r;
+    }
+    const uint32_t *w = cmd->rsp.payload;
+    out->sig = POD_SIG_VALUE(w[0]);
+    out->valid = (w[0] & POD_SIG_VALID) != 0;
+    out->stable = (w[0] & POD_SIG_STABLE) != 0;
+    out->changed = (w[0] & POD_SIG_CHANGED) != 0;
+    out->overrun = (w[0] & POD_SIG_OVERRUN) != 0;
+    out->enabled = (w[0] & POD_SIG_ENABLED) != 0;
+    out->open = (w[0] & POD_SIG_OPEN) != 0;
+    out->samples = w[1];
+    out->windows = w[2];
+    out->first = (uint16_t)w[3];
+    return POD_RES_OK;
 }
 
 // ---- Clock ------------------------------------------------------------------------------

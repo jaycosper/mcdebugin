@@ -33,6 +33,7 @@ static uint8_t *space_mem(fake_pod_t *p, uint8_t space) {
 }
 
 static uint8_t bus_read(fake_pod_t *p, uint8_t space, uint16_t addr) {
+    p->last_addr = addr;
     addr &= p->addr_mask;
     uint8_t v = space_mem(p, space)[addr];
     if (p->flaky && addr == p->flaky_addr) {
@@ -42,7 +43,163 @@ static uint8_t bus_read(fake_pod_t *p, uint8_t space, uint16_t addr) {
 }
 
 static void bus_write(fake_pod_t *p, uint8_t space, uint16_t addr, uint8_t v) {
+    p->last_addr = addr;
     space_mem(p, space)[addr & p->addr_mask] = v;
+}
+
+// ---- Probe and signature analysis (pod_sig.sv) ----
+
+static bool probe_level(const fake_pod_t *p, uint16_t addr, uint8_t data) {
+    switch (p->probe_src) {
+        case FAKE_PROBE_HIGH: return true;
+        case FAKE_PROBE_DATA: return ((data >> (p->probe_bit & 7u)) & 1u) != 0;
+        case FAKE_PROBE_ADDR: return ((addr >> (p->probe_bit & 15u)) & 1u) != 0;
+        default: return false;
+    }
+}
+
+static void sig_close(fake_pod_sig_t *s) {
+    s->stable = s->valid && s->lfsr == s->sig_last;
+    s->valid = true;
+    s->sig_last = s->lfsr;
+    s->n_last = s->n;
+    if (s->windows == 0) {
+        s->sig_first = s->lfsr;
+    } else if (s->lfsr != s->sig_first) {
+        s->changed = true;
+    }
+    if (s->windows != 0xFFFFFFFFu) s->windows++;
+}
+
+// One stimulus bus cycle (address, data read or written).
+static void sig_sample(fake_pod_t *p, uint16_t addr, uint8_t data) {
+    fake_pod_sig_t *s = &p->sig;
+    if (!s->en) return;
+    bool aq_open = s->aq && !s->open && addr == s->start;
+    if (!s->open && !aq_open) return;
+    if (aq_open) {
+        s->open = true;
+        s->lfsr = 0;
+        s->n = 0;
+    }
+    s->lfsr = pod_sig_step(s->lfsr, probe_level(p, addr, data) ? 1u : 0u);
+    s->n++;
+    if (s->aq && addr == s->stop) {
+        sig_close(s);
+        s->open = false;
+    }
+}
+
+// Per-pass windows: a test starts (opens one), a pass ends (closes it, opens the next while the
+// test is still running), or the test ends mid-pass (discarded).
+static void sig_test_start(fake_pod_t *p) {
+    fake_pod_sig_t *s = &p->sig;
+    if (s->en && !s->aq) {
+        s->open = true;
+        s->lfsr = 0;
+        s->n = 0;
+    }
+}
+
+static void sig_pass_end(fake_pod_t *p) {
+    fake_pod_sig_t *s = &p->sig;
+    if (!s->en || s->aq) return;
+    if (s->open) sig_close(s);
+    s->open = p->test.busy;
+    s->lfsr = 0;
+    s->n = 0;
+}
+
+static void sig_test_stopped(fake_pod_t *p) {
+    if (p->sig.en && !p->sig.aq) p->sig.open = false;
+}
+
+static void sig_words(const fake_pod_t *p, uint32_t *w) {
+    const fake_pod_sig_t *s = &p->sig;
+    w[0] = s->sig_last | (s->valid ? POD_SIG_VALID : 0u) | (s->stable ? POD_SIG_STABLE : 0u) |
+           (s->changed ? POD_SIG_CHANGED : 0u) | (s->en ? POD_SIG_ENABLED : 0u) |
+           (s->open ? POD_SIG_OPEN : 0u);
+    w[1] = s->n_last;
+    w[2] = s->windows;
+    w[3] = s->sig_first;
+}
+
+// Stimulus cycles of the background test: sampled for signatures.
+static uint8_t tbus_read(fake_pod_t *p, uint8_t space, uint16_t addr) {
+    uint8_t v = bus_read(p, space, addr);
+    sig_sample(p, addr, v);
+    return v;
+}
+
+static void tbus_write(fake_pod_t *p, uint8_t space, uint16_t addr, uint8_t v) {
+    bus_write(p, space, addr, v);
+    sig_sample(p, addr, v);
+}
+
+// ---- Pins (GET_PINS, pin_test.sv) ----
+
+static uint32_t pin_faults(const fake_pod_t *p, uint32_t v) {
+    if (p->pin_short) {
+        uint32_t a = 1u << (p->short_a & 31u);
+        uint32_t b = 1u << (p->short_b & 31u);
+        if (((v & a) == 0) != ((v & b) == 0)) v &= ~(a | b);
+    }
+    uint32_t s0 = p->pin_stuck0 | ((uint32_t)p->stuck0 << 16);
+    uint32_t s1 = p->pin_stuck1 | ((uint32_t)p->stuck1 << 16);
+    return (v & ~s0) | s1;
+}
+
+static void pins_words(const fake_pod_t *p, uint32_t *w) {
+    // the pod drives the last address with the controls inactive; the data bus floats high
+    uint32_t v = pin_faults(p, p->last_addr | 0xFFFF0000u);
+    w[0] = v & 0x00FFFFFFu;
+    w[1] = v >> 24;
+    // /WAIT /INT /NMI /RESET /BUSREQ high, CLK low (no target clock), probe
+    w[2] = 0x1Fu | (probe_level(p, p->last_addr, (uint8_t)(v >> 16)) ? POD_PINS_PROBE : 0u);
+}
+
+static void pin_short_test(const fake_pod_t *p, uint32_t *w) {
+    uint32_t low = 0, high = 0, first_read = 0;
+    unsigned nfail = 0, first_k = 0;
+    for (unsigned k = 0; k < POD_PST_NPATTERNS; k++) {
+        uint32_t pat = pod_pst_pattern(k);
+        uint32_t rd = pin_faults(p, pat);
+        low |= pat & ~rd;
+        high |= ~pat & rd;
+        if (rd != pat) {
+            if (nfail == 0) {
+                first_k = k;
+                first_read = rd;
+            }
+            nfail++;
+        }
+    }
+    w[0] = low;
+    w[1] = high;
+    w[2] = (uint32_t)nfail | ((uint32_t)first_k << 8);
+    w[3] = first_read;
+}
+
+// ---- Idle behaviours (pod_idle.sv): watchdog kicks; refresh has no visible effect ----
+
+static void idle_tick(fake_pod_t *p, uint32_t us) {
+    bool wd_run = (p->idle[0] & POD_IDLE_WD_EN) != 0 && p->idle[2] != 0;
+    while (us--) {
+        if (wd_run) {
+            if (p->idle_us_left == 0) {
+                p->idle_us_left = p->idle[2] - 1u;
+                p->kick_pend = true;
+            } else {
+                p->idle_us_left--;
+            }
+        }
+        if (p->kick_pend && !p->test.busy && p->mode == POD_MODE_TEST) {
+            uint8_t space = (p->idle[0] >> 8) & 1u ? POD_SPACE_IO : POD_SPACE_MEM;
+            bus_write(p, space, (uint16_t)p->idle[1], (uint8_t)(p->idle[0] >> 16));
+            if (p->kicks != 0xFFFFFFFFu) p->kicks++;  // saturating, as pod_idle.sv
+            p->kick_pend = false;
+        }
+    }
 }
 
 // ---- Background test engine (pod_test.sv, one bus cycle per step, no pipeline) ----
@@ -85,6 +242,7 @@ static void test_error(fake_pod_t *p, uint16_t addr, uint8_t exp, uint8_t act) {
         t->err_stopped = true;
         t->busy = false;
         t->done = false;
+        sig_test_stopped(p);
     }
 }
 
@@ -105,6 +263,7 @@ static void test_pass_end(fake_pod_t *p, bool crc) {
         t->busy = false;
         t->done = true;
     }
+    sig_pass_end(p);
 }
 
 // One bus cycle of the running test.
@@ -122,9 +281,9 @@ static void test_step(fake_pod_t *p) {
                 pat = (uint8_t)(1u << t->bitn);
                 if (t->sub == SUB_WALK0) pat = (uint8_t)~pat;
                 if (!t->rw) {
-                    bus_write(p, t->space, addr, pat);
+                    tbus_write(p, t->space, addr, pat);
                 } else {
-                    uint8_t v = bus_read(p, t->space, addr);
+                    uint8_t v = tbus_read(p, t->space, addr);
                     if (v != pat) test_error(p, addr, pat, v);
                 }
                 addr_step = t->rw && t->bitn == 7;
@@ -132,11 +291,11 @@ static void test_step(fake_pod_t *p) {
                 t->rw = !t->rw;
                 break;
             case SUB_RNDW:
-                bus_write(p, t->space, addr, (uint8_t)t->rng);
+                tbus_write(p, t->space, addr, (uint8_t)t->rng);
                 t->rng = xorshift32(t->rng);
                 break;
             default: {  // SUB_RNDR
-                uint8_t v = bus_read(p, t->space, addr);
+                uint8_t v = tbus_read(p, t->space, addr);
                 if (v != (uint8_t)t->rng) test_error(p, addr, (uint8_t)t->rng, v);
                 t->rng = xorshift32(t->rng);
                 break;
@@ -164,9 +323,9 @@ static void test_step(fake_pod_t *p) {
 
     if (t->kind == 4) {  // write loop
         uint8_t v = (t->walt && (t->iss_pass & 1u)) ? (uint8_t)~t->wvalue : t->wvalue;
-        bus_write(p, t->space, addr, v);
+        tbus_write(p, t->space, addr, v);
     } else {  // ROM CRC, read loop
-        t->crc = crc32_mpeg2_update_byte(t->crc, bus_read(p, t->space, addr));
+        t->crc = crc32_mpeg2_update_byte(t->crc, tbus_read(p, t->space, addr));
     }
     if (!end_sweep) {
         t->idx++;
@@ -211,6 +370,7 @@ static void test_start(fake_pod_t *p, uint8_t code, const uint32_t *cw) {
     t->rng = nz(t->seed);
     t->crc = CRC32_MPEG2_INIT;
     t->busy = true;
+    sig_test_start(p);
 }
 
 static void test_status_words(const fake_pod_t *p, uint32_t *w) {
@@ -226,7 +386,7 @@ static void test_status_words(const fake_pod_t *p, uint32_t *w) {
     w[7] = POD_BS_INTERNAL;
 }
 
-// ---- Command model (docs/pod-commands.md v0.1, check order as in pod_cmd.sv) ----
+// ---- Command model (docs/pod-commands.md v0.2, check order as in pod_cmd.sv) ----
 
 static size_t error_rsp(uint32_t *rsp, const pod_hdr_t *h, uint8_t err, uint8_t detail) {
     const uint32_t w = (uint32_t)err | ((uint32_t)detail << 8);
@@ -236,18 +396,6 @@ static size_t error_rsp(uint32_t *rsp, const pod_hdr_t *h, uint8_t err, uint8_t 
 
 static size_t ok_rsp(uint32_t *rsp, const pod_hdr_t *h, const uint32_t *w, uint8_t len) {
     return pod_msg_encode(rsp, h->code, h->tag, w, len, crc32_mpeg2_words);
-}
-
-static bool is_later(uint8_t code) {
-    switch (code) {
-        case POD_CMD_GET_IDLE:
-        case POD_CMD_SET_IDLE:
-        case POD_CMD_GET_PINS:
-        case POD_CMD_PIN_SHORT_TEST:
-        case POD_CMD_SIG_CONFIG:
-        case POD_CMD_GET_SIGNATURE: return true;
-        default: return false;
-    }
 }
 
 // Expected command payload length, or -1 for unknown codes. WRITE: minimum (2).
@@ -260,12 +408,18 @@ static int expected_len(uint8_t code) {
         case POD_CMD_GET_BUS:
         case POD_CMD_GET_TEST_STATUS:
         case POD_CMD_STOP_TEST:
-        case POD_CMD_GET_TEST_ERRORS: return 0;
+        case POD_CMD_GET_TEST_ERRORS:
+        case POD_CMD_GET_IDLE:
+        case POD_CMD_GET_PINS:
+        case POD_CMD_PIN_SHORT_TEST:
+        case POD_CMD_GET_SIGNATURE: return 0;
         case POD_CMD_SET_MODE:
         case POD_CMD_SET_BUS: return 1;
         case POD_CMD_READ:
         case POD_CMD_WRITE: return 2;
         case POD_CMD_SET_CLOCK_CFG:
+        case POD_CMD_SET_IDLE:
+        case POD_CMD_SIG_CONFIG:
         case POD_CMD_FILL:
         case POD_CMD_ROM_CRC:
         case POD_CMD_READ_LOOP: return 3;
@@ -283,7 +437,7 @@ static size_t execute(fake_pod_t *p, const pod_hdr_t *h, const uint32_t *cw, uin
     }
     int exp = expected_len(code);
     if (exp < 0) {
-        return error_rsp(rsp, h, is_later(code) ? POD_ERR_NOT_IMPL : POD_ERR_UNKNOWN_CMD, 0);
+        return error_rsp(rsp, h, POD_ERR_UNKNOWN_CMD, 0);
     }
     if (code == POD_CMD_WRITE ? len < exp : len != exp) {
         return error_rsp(rsp, h, POD_ERR_BAD_LENGTH, 0);
@@ -294,12 +448,22 @@ static size_t execute(fake_pod_t *p, const pod_hdr_t *h, const uint32_t *cw, uin
     bool uses_ba = is_bus || code == POD_CMD_READ_LOOP || code == POD_CMD_WRITE_LOOP;
     bool ba_write = code == POD_CMD_WRITE || code == POD_CMD_FILL || code == POD_CMD_WRITE_LOOP;
     bool cnt17 = code == POD_CMD_FILL || code == POD_CMD_READ_LOOP || code == POD_CMD_WRITE_LOOP;
+    bool is_pt = code == POD_CMD_PIN_SHORT_TEST;
     uint32_t w[POD_MAX_PAYLOAD_WORDS] = {0};
-    if ((is_bus || is_test) && p->mode != POD_MODE_TEST) {
+    if ((is_bus || is_test || is_pt) && p->mode != POD_MODE_TEST) {
         return error_rsp(rsp, h, POD_ERR_WRONG_MODE, 0);
     }
-    if ((is_bus || is_test || code == POD_CMD_SET_MODE) && p->test.busy) {
+    if ((is_bus || is_test || is_pt || code == POD_CMD_SET_MODE) && p->test.busy) {
         return error_rsp(rsp, h, POD_ERR_BUSY, 0);
+    }
+    if (is_pt && !p->tgt_power) {
+        return error_rsp(rsp, h, POD_ERR_NO_POWER, 0);
+    }
+    if (code == POD_CMD_SET_IDLE && (cw[0] & (1u << 9))) {
+        return error_rsp(rsp, h, POD_ERR_BAD_PARAM, 0);
+    }
+    if (code == POD_CMD_SIG_CONFIG && (cw[2] & ~0xFu)) {
+        return error_rsp(rsp, h, POD_ERR_BAD_PARAM, 2);
     }
     if (uses_ba) {
         uint8_t space = (uint8_t)((cw[0] >> 16) & 3u);
@@ -346,9 +510,10 @@ static size_t execute(fake_pod_t *p, const pod_hdr_t *h, const uint32_t *cw, uin
     }
     switch (code) {
         case POD_CMD_GET_STATUS:
-            w[0] = 1u | (0u << 8) | (1u << 16) | (0u << 24);  // Z80, firmware 0.1.0
+            w[0] = 1u | (0u << 8) | (2u << 16) | (0u << 24);  // Z80, firmware 0.2.0
             w[1] = 0;
-            w[2] = p->mode | POD_ST_CLK_INTERNAL | (p->test.busy ? POD_ST_TEST_RUNNING : 0u);
+            w[2] = p->mode | POD_ST_CLK_INTERNAL | (p->test.busy ? POD_ST_TEST_RUNNING : 0u) |
+                   (p->tgt_power ? POD_ST_TGT_POWER : 0u) | ((uint32_t)p->tgt_mv << 16);
             w[3] = (p->rx_crc_errors & 0xFFu);
             return ok_rsp(rsp, h, w, 4);
         case POD_CMD_GET_MODE: w[0] = p->mode; return ok_rsp(rsp, h, w, 1);
@@ -379,6 +544,7 @@ static size_t execute(fake_pod_t *p, const pod_hdr_t *h, const uint32_t *cw, uin
             if (p->test.busy) {
                 p->test.busy = false;
                 p->test.done = false;
+                sig_test_stopped(p);
             }
             test_status_words(p, w);
             return ok_rsp(rsp, h, w, 8);
@@ -386,6 +552,31 @@ static size_t execute(fake_pod_t *p, const pod_hdr_t *h, const uint32_t *cw, uin
         case POD_CMD_GET_TEST_ERRORS:
             memcpy(w, p->test.log, p->test.log_count * sizeof(uint32_t));
             return ok_rsp(rsp, h, w, (uint8_t)p->test.log_count);
+        case POD_CMD_GET_IDLE:
+            w[0] = p->idle[0];
+            w[1] = p->idle[1];
+            w[2] = p->idle[2];
+            w[3] = p->kicks;
+            return ok_rsp(rsp, h, w, 4);
+        case POD_CMD_SET_IDLE:
+            p->idle[0] = cw[0] & 0x00FF0303u;
+            p->idle[1] = cw[1];
+            p->idle[2] = cw[2];
+            p->idle_us_left = cw[2] - 1u;
+            p->kick_pend = false;
+            p->kicks = 0;
+            return ok_rsp(rsp, h, w, 0);
+        case POD_CMD_GET_PINS: pins_words(p, w); return ok_rsp(rsp, h, w, 3);
+        case POD_CMD_PIN_SHORT_TEST: pin_short_test(p, w); return ok_rsp(rsp, h, w, 4);
+        case POD_CMD_SIG_CONFIG:
+            memset(&p->sig, 0, sizeof p->sig);
+            p->sig.en = (cw[0] & POD_SIG_EN) != 0;
+            p->sig.aq = (cw[0] & POD_SIG_ADDR_QUAL) != 0;
+            p->sig.start = (uint16_t)cw[1];
+            p->sig.stop = (uint16_t)(cw[1] >> 16);
+            p->sig.delay = (uint8_t)(cw[2] & 0xFu);
+            return ok_rsp(rsp, h, w, 0);
+        case POD_CMD_GET_SIGNATURE: sig_words(p, w); return ok_rsp(rsp, h, w, 4);
         default: return error_rsp(rsp, h, POD_ERR_UNKNOWN_CMD, 0);
     }
 }
@@ -472,10 +663,15 @@ static void fake_flush_rx(void *ctx) {
     }
 }
 
+void fake_pod_advance(fake_pod_t *p, uint32_t us) {
+    p->now += us;
+    fake_pod_run_test(p, us * p->test_cycles_per_us);
+    idle_tick(p, us);
+}
+
 static uint32_t fake_now_us(void *ctx) {
     fake_pod_t *p = ctx;
-    p->now += p->tick_us;
-    fake_pod_run_test(p, p->tick_us * p->test_cycles_per_us);
+    fake_pod_advance(p, p->tick_us);
     return p->now;
 }
 

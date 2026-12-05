@@ -102,7 +102,7 @@ static void test_commands_pass_on_dev_kit_model(void) {
     TEST_ASSERT_EQ_INT(POD_RES_OK, r.unknown);
     TEST_ASSERT_EQ_INT(POD_RES_OK, r.rom_crc);
     TEST_ASSERT_EQ_U32(2u, r.test_status.passes);
-    TEST_ASSERT_EQ_U32(1u, r.status_info.fw_minor);
+    TEST_ASSERT_EQ_U32(2u, r.status_info.fw_minor);
     TEST_ASSERT_EQ_U32(125000000u, r.clock_info.tick_hz);
 }
 

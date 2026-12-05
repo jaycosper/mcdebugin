@@ -20,11 +20,17 @@ static void test_get_status(void) {
     TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_status(&cmd, &st));
     TEST_ASSERT_EQ_U32(1u, st.pod_type);
     TEST_ASSERT_EQ_U32(0u, st.fw_major);
-    TEST_ASSERT_EQ_U32(1u, st.fw_minor);
+    TEST_ASSERT_EQ_U32(2u, st.fw_minor);
     TEST_ASSERT_EQ_U32(0u, st.fw_patch);
     TEST_ASSERT_EQ_U32(POD_MODE_TEST, st.mode);
     TEST_ASSERT(st.clk_internal);
     TEST_ASSERT(!st.clk_present);
+    TEST_ASSERT(!st.tgt_power);
+    pod.tgt_power = true;
+    pod.tgt_mv = 5020;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_status(&cmd, &st));
+    TEST_ASSERT(st.tgt_power);
+    TEST_ASSERT_EQ_U32(5020u, st.tgt_mv);
 }
 
 static void test_mode(void) {
@@ -39,7 +45,7 @@ static void test_mode(void) {
     TEST_ASSERT_EQ_INT(POD_RES_POD_ERROR,
                        pod_cmd_read(&cmd, POD_BA(0, POD_SPACE_MEM, 0), buf, 4, NULL));
     TEST_ASSERT_EQ_U32(POD_ERR_WRONG_MODE, cmd.err);
-    // RUN is not implemented in v0.1, mode 7 is out of range
+    // RUN (emulation) is not implemented, mode 7 is out of range
     TEST_ASSERT_EQ_INT(POD_RES_POD_ERROR, pod_cmd_set_mode(&cmd, POD_MODE_RUN, NULL));
     TEST_ASSERT_EQ_U32(POD_ERR_NOT_IMPL, cmd.err);
     TEST_ASSERT_EQ_INT(POD_RES_POD_ERROR, pod_cmd_set_mode(&cmd, 7, NULL));
@@ -172,8 +178,11 @@ static void test_error_responses(void) {
     TEST_ASSERT_EQ_INT(POD_RES_POD_ERROR, pod_cmd_raw(&cmd, 0x7E, NULL, 0, -1, 0));
     TEST_ASSERT_EQ_U32(POD_ERR_UNKNOWN_CMD, cmd.err);
     TEST_ASSERT_EQ_U32(0x7Eu | 0x80u, cmd.rsp.code);
+    // emulation codes are reserved: unknown
+    TEST_ASSERT_EQ_INT(POD_RES_POD_ERROR, pod_cmd_raw(&cmd, 0x40, NULL, 0, -1, 0));
+    TEST_ASSERT_EQ_U32(POD_ERR_UNKNOWN_CMD, cmd.err);
     TEST_ASSERT_EQ_INT(POD_RES_POD_ERROR, pod_cmd_raw(&cmd, POD_CMD_SIG_CONFIG, NULL, 0, -1, 0));
-    TEST_ASSERT_EQ_U32(POD_ERR_NOT_IMPL, cmd.err);
+    TEST_ASSERT_EQ_U32(POD_ERR_BAD_LENGTH, cmd.err);
     TEST_ASSERT_EQ_INT(POD_RES_POD_ERROR, pod_cmd_raw(&cmd, POD_CMD_RAM_TEST, NULL, 0, -1, 0));
     TEST_ASSERT_EQ_U32(POD_ERR_BAD_LENGTH, cmd.err);
     const uint32_t extra = 0;
@@ -415,6 +424,183 @@ static void test_test_bad_params(void) {
     TEST_ASSERT(strcmp(pod_test_kind_str(PODT_ROM_CRC), "ROM CRC") == 0);
 }
 
+// ---- v0.2: idle behaviours, pins, pin short test, signatures ----
+
+static void test_idle(void) {
+    setup();
+    pod_idle_cfg_t ic;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_idle(&cmd, &ic));
+    TEST_ASSERT(!ic.wd_en);
+    TEST_ASSERT(!ic.refresh_en);
+    TEST_ASSERT_EQ_U32(0u, ic.wd_period_us);
+    pod_idle_cfg_t set = {.wd_en = true,
+                          .refresh_en = true,
+                          .wd_space = POD_SPACE_IO,
+                          .wd_value = 0xA5,
+                          .wd_addr = 0x0040,
+                          .refresh_addr = 0x0123,
+                          .wd_period_us = 1000};
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_set_idle(&cmd, &set));
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_idle(&cmd, &ic));
+    TEST_ASSERT(ic.wd_en && ic.refresh_en);
+    TEST_ASSERT_EQ_U32(POD_SPACE_IO, ic.wd_space);
+    TEST_ASSERT_EQ_U32(0xA5u, ic.wd_value);
+    TEST_ASSERT_EQ_U32(0x0040u, ic.wd_addr);
+    TEST_ASSERT_EQ_U32(0x0123u, ic.refresh_addr);
+    TEST_ASSERT_EQ_U32(1000u, ic.wd_period_us);
+    // kicks write the value to the port every period
+    TEST_ASSERT_EQ_U32(0xFFu, pod.io[0x40]);
+    uint32_t t0 = pod.now;
+    while ((uint32_t)(pod.now - t0) < 3500u) pod.transport.now_us(pod.transport.ctx);
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_idle(&cmd, &ic));
+    TEST_ASSERT(ic.kicks >= 3u && ic.kicks <= 4u);
+    TEST_ASSERT_EQ_U32(0xA5u, pod.io[0x40]);
+    // SET_IDLE clears the count; watchdog space 2/3 is rejected
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_set_idle(&cmd, &set));
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_idle(&cmd, &ic));
+    TEST_ASSERT_EQ_U32(0u, ic.kicks);
+    set.wd_space = 2;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_set_idle(&cmd, &set));  // POD_IDLE_W0 masks to 1 bit
+    const uint32_t bad[3] = {1u << 9, 0, 0};
+    TEST_ASSERT_EQ_INT(POD_RES_POD_ERROR, pod_cmd_raw(&cmd, POD_CMD_SET_IDLE, bad, 3, 0, 0));
+    TEST_ASSERT_EQ_U32(POD_ERR_BAD_PARAM, cmd.err);
+    TEST_ASSERT_EQ_U32(0u, cmd.err_detail);
+}
+
+static void test_get_pins(void) {
+    setup();
+    uint8_t buf[1];
+    TEST_ASSERT_EQ_INT(POD_RES_OK,
+                       pod_cmd_read(&cmd, POD_BA(0x1234, POD_SPACE_MEM, 0), buf, 1, NULL));
+    pod_pins_t pins;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_pins(&cmd, &pins));
+    TEST_ASSERT_EQ_U32(0x1234u, POD_PINS_ADDR(pins.lines));
+    TEST_ASSERT_EQ_U32(0xFFu, POD_PINS_DATA(pins.lines));
+    TEST_ASSERT_EQ_U32(0xFFu, pins.lines >> 24);  // controls inactive
+    TEST_ASSERT_EQ_U32(0x1Fu, pins.inputs);       // inputs high, CLK and probe low
+    pod.probe_src = FAKE_PROBE_HIGH;
+    pod.stuck0 = 0x01;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_pins(&cmd, &pins));
+    TEST_ASSERT(pins.inputs & POD_PINS_PROBE);
+    TEST_ASSERT_EQ_U32(0xFEu, POD_PINS_DATA(pins.lines));
+}
+
+static void test_pin_short_test(void) {
+    setup();
+    pod_pst_result_t r;
+    // no target power (the dev kit)
+    TEST_ASSERT_EQ_INT(POD_RES_POD_ERROR, pod_cmd_pin_short_test(&cmd, &r));
+    TEST_ASSERT_EQ_U32(POD_ERR_NO_POWER, cmd.err);
+    TEST_ASSERT(strcmp(pod_err_str(POD_ERR_NO_POWER), "no target power") == 0);
+    pod.tgt_power = true;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_pin_short_test(&cmd, &r));
+    TEST_ASSERT_EQ_U32(0u, r.nfail);
+    TEST_ASSERT_EQ_U32(0u, r.read_low | r.read_high);
+    // A3 stuck low: fails in every pattern that drives it high
+    pod.pin_stuck0 = POD_PIN_A(3);
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_pin_short_test(&cmd, &r));
+    TEST_ASSERT_EQ_U32(POD_PIN_A(3), r.read_low);
+    TEST_ASSERT_EQ_U32(0u, r.read_high);
+    TEST_ASSERT_EQ_U32(24u, r.nfail);  // walking 1 k=3, and walking 0 k=24..47 except 27
+    TEST_ASSERT_EQ_U32(3u, r.first_k);
+    TEST_ASSERT_EQ_U32(pod_pst_pattern(3) & ~POD_PIN_A(3), r.first_read);
+    // /WR stuck high
+    pod.pin_stuck0 = 0;
+    pod.pin_stuck1 = POD_PIN_WR;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_pin_short_test(&cmd, &r));
+    TEST_ASSERT_EQ_U32(POD_PIN_WR, r.read_high);
+    TEST_ASSERT_EQ_U32(1u, r.nfail);
+    TEST_ASSERT_EQ_U32(48u + 4u, r.first_k);
+    // D1 shorted to D2: each one drags the other low when driven apart
+    pod.pin_stuck1 = 0;
+    pod.pin_short = true;
+    pod.short_a = 17;
+    pod.short_b = 18;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_pin_short_test(&cmd, &r));
+    TEST_ASSERT_EQ_U32(POD_PIN_D(1) | POD_PIN_D(2), r.read_low);
+    TEST_ASSERT_EQ_U32(4u, r.nfail);
+    // TEST mode and no test running
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_rom_crc(&cmd, 0, 0xFFFF, 0));
+    TEST_ASSERT_EQ_INT(POD_RES_POD_ERROR, pod_cmd_pin_short_test(&cmd, &r));
+    TEST_ASSERT_EQ_U32(POD_ERR_BUSY, cmd.err);
+    pod_test_status_t st;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_stop_test(&cmd, &st));
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_set_mode(&cmd, POD_MODE_STOP, NULL));
+    TEST_ASSERT_EQ_INT(POD_RES_POD_ERROR, pod_cmd_pin_short_test(&cmd, &r));
+    TEST_ASSERT_EQ_U32(POD_ERR_WRONG_MODE, cmd.err);
+}
+
+// Expected signature of one pass of a read over mem[start..end] with the probe on data bit b.
+static uint16_t expected_sig(uint16_t start, uint16_t end, unsigned b) {
+    uint16_t q = 0;
+    for (uint32_t a = start; a <= end; a++) q = pod_sig_step(q, (pod.mem[a] >> b) & 1u);
+    return q;
+}
+
+static void test_signature_per_pass(void) {
+    setup();
+    for (unsigned i = 0; i < 0x100; i++) pod.mem[i] = (uint8_t)(i * 37u + 11u);
+    pod.probe_src = FAKE_PROBE_DATA;
+    pod.probe_bit = 2;
+    pod_sig_info_t si;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_signature(&cmd, &si));
+    TEST_ASSERT(!si.enabled && !si.valid);
+    const pod_sig_cfg_t cfg = {.enable = true};
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_sig_config(&cmd, &cfg));
+    pod_test_status_t st;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_rom_crc(&cmd, 0, 0xFF, 3));
+    TEST_ASSERT_EQ_INT(POD_RES_OK, finish(&st));
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_signature(&cmd, &si));
+    TEST_ASSERT(si.enabled && si.valid && si.stable && !si.changed && !si.open);
+    TEST_ASSERT_EQ_U32(expected_sig(0, 0xFF, 2), si.sig);
+    TEST_ASSERT_EQ_U32(si.sig, si.first);
+    TEST_ASSERT_EQ_U32(256u, si.samples);
+    TEST_ASSERT_EQ_U32(3u, si.windows);
+    // an unstable node: the probe on a flaky address's bit changes the signature
+    pod.flaky = true;
+    pod.flaky_addr = 0x10;
+    pod.probe_bit = 0;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_sig_config(&cmd, &cfg));
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_rom_crc(&cmd, 0, 0xFF, 3));
+    TEST_ASSERT_EQ_INT(POD_RES_OK, finish(&st));
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_signature(&cmd, &si));
+    TEST_ASSERT(si.changed);
+    // a pass cut short is discarded
+    pod.flaky = false;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_sig_config(&cmd, &cfg));
+    TEST_ASSERT_EQ_INT(POD_RES_OK,
+                       pod_cmd_read_loop(&cmd, POD_BA(0, POD_SPACE_MEM, 0), 0x10000, 0));
+    pod_cmd_get_signature(&cmd, &si);
+    TEST_ASSERT(si.open);
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_stop_test(&cmd, &st));
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_signature(&cmd, &si));
+    TEST_ASSERT(!si.open && !si.valid);
+    TEST_ASSERT_EQ_U32(0u, si.windows);
+}
+
+static void test_signature_address_window(void) {
+    setup();
+    for (unsigned i = 0; i < 0x100; i++) pod.mem[i] = (uint8_t)(i ^ 0x5Au);
+    pod.probe_src = FAKE_PROBE_DATA;
+    pod.probe_bit = 6;
+    const pod_sig_cfg_t cfg = {.enable = true, .addr_qual = true, .start = 0x20, .stop = 0x3F};
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_sig_config(&cmd, &cfg));
+    pod_test_status_t st;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_rom_crc(&cmd, 0, 0xFF, 2));
+    TEST_ASSERT_EQ_INT(POD_RES_OK, finish(&st));
+    pod_sig_info_t si;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_signature(&cmd, &si));
+    TEST_ASSERT_EQ_U32(expected_sig(0x20, 0x3F, 6), si.sig);
+    TEST_ASSERT_EQ_U32(0x20u, si.samples);
+    TEST_ASSERT_EQ_U32(2u, si.windows);
+    TEST_ASSERT(si.stable);
+    // sample delay is 4 bits
+    const uint32_t bad[3] = {1, 0, 0x10};
+    TEST_ASSERT_EQ_INT(POD_RES_POD_ERROR, pod_cmd_raw(&cmd, POD_CMD_SIG_CONFIG, bad, 3, 0, 0));
+    TEST_ASSERT_EQ_U32(POD_ERR_BAD_PARAM, cmd.err);
+    TEST_ASSERT_EQ_U32(2u, cmd.err_detail);
+}
+
 int main(void) {
     RUN_TEST(test_get_status);
     RUN_TEST(test_mode);
@@ -438,5 +624,10 @@ int main(void) {
     RUN_TEST(test_read_and_write_loops);
     RUN_TEST(test_busy_and_stop);
     RUN_TEST(test_test_bad_params);
+    RUN_TEST(test_idle);
+    RUN_TEST(test_get_pins);
+    RUN_TEST(test_pin_short_test);
+    RUN_TEST(test_signature_per_pass);
+    RUN_TEST(test_signature_address_window);
     return TEST_REPORT();
 }
