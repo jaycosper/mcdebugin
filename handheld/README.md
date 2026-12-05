@@ -89,6 +89,9 @@ USART6 runs at exactly 10 Mbit/s (`OVER8 = 1`, PCLK2 = 90 MHz). Connecting to th
 an SN65LVDS180 LVDS transceiver on the handheld side (decision and wiring: `docs/hw-spec.md`). To check the STM32 side alone, wire
 PG14 to PG9: each command comes back as itself, so the ECHO tests (1–3, 6) pass. Tests 4 and 5
 then report FAIL, because the loopback echoes the bad messages and has no command dispatcher.
+First loopback run on this board (2026-12-05, b472cd7): tests 1, 2 and 6 pass (8-byte ECHO
+round trip 14.56 µs average), 4 and 5 fail as expected, and `soak` ran 26,000 random ECHOs with no
+errors.
 
 `make flash` (the `handheld` image) prints:
 1. CRC unit against the spec's test vectors and against the software CRC

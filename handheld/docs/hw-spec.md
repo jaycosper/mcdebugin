@@ -16,6 +16,9 @@ Status of each item: **Decided**, **Proposed** (needs review or hardware check),
 | Handheld transceiver | **TI SN65LVDS180**, one per handheld (1 driver + 1 receiver) | Decided 2026-12-01 |
 | Pod side | MAX 10 native LVDS I/O, no transceiver | Decided (pod design) |
 | Termination | 100 Ω differential across each receiver input, at the receiver | Decided |
+| Pod power | Handheld supplies +5 V on the cable through an MCU-controlled load switch; link driver on whenever the pod is powered (§1.8) | Proposed 2026-12-05 |
+| Cable | 10-pin JST GH, pinout from the pod design (§1.8) | Proposed (pod design) |
+| Probe-level pair | Second LVDS driver, handheld → pod (§1.7) | Open |
 | Bench bring-up | Direct 3.3 V LVTTL wiring, short wires, no transceivers (§1.6) | Proposed |
 
 ### 1.2 The rate the handheld can actually use
@@ -108,13 +111,17 @@ SN65LVDS180 pins (D/PW package):
     switch. `false` reverses the order.
   - The `handheld` image enables the link at boot. The console command `link [on|off]` /
     `link tx|rx on|off` switches the enables and shows their state.
-  - Planned: drive the link only while a pod is detected (needs a detect signal, open).
+  - Planned: tie the driver to pod power (§1.8): the driver is on whenever the cable +5 V is
+    on, and off otherwise.
 - **Polarity:** keep + to + across the cable. If a pair is swapped, the UART sees inverted data
   (a constant break). The pod FPGA could invert in logic, but the fix belongs in the wiring.
-- **Pod side:** 100 Ω across the FPGA's LVDS input pair (unless on-chip termination is used),
-  close to the FPGA. The MAX 10 LVDS receiver has no fail-safe, so the pod needs external bias
-  resistors to hold an unplugged input at a defined "1". This is the pod's open item
-  (`requirements.md` §9 item 1).
+- **Pod side** (`fw/generic-pod/docs/pod-hardware.md` decision 9): the FPGA's bank 3 LVDS I/O at
+  VCCIO 2.5 V, no transceivers, 100 Ω across each receive pair at the FPGA (MAX 10 has no on-chip
+  LVDS termination). The pod's true-LVDS transmitter drives the SN65LVDS180 receiver directly.
+  **The pod has no fail-safe bias** on its LVDS receivers. That is safe only because the pod is
+  powered from the same cable: its receivers are never live while the cable is unplugged. The
+  catch moves to the handheld, which must drive the "handheld → pod" pair whenever the pod is
+  powered (§1.8).
 
 ### 1.6 Bench bring-up without transceivers
 
@@ -134,11 +141,17 @@ kit with 3.3 V single-ended signals:
   guide; 3.3 V is unsupported and can damage the device). Confirm on the EK-10M08E144 schematic
   which banks are 2.5 V before using the current LVDS pin locations (PIN_58/60). Intel's kit page
   mentions an adjustable VCCIO only for bank 8. (Pod side.)
-- **Probe level pair** (handheld → pod, `requirements.md` §8.1): a second driver is needed. Either
-  a second SN65LVDS180 with its receiver disabled, or an SN65LVDS1, or move both directions plus
-  the probe into an SN65LVDS050 (2 + 2, 100 Mbit/s).
-- **Cable and connector** (`requirements.md` §9 item 5): 100–120 Ω twisted pairs, termination
-  within 10 % of the cable impedance (datasheet).
+- **Probe level pair** (handheld → pod, `requirements.md` §8.1): the pod has the receiver
+  (`i_probe`, bank 3, 100 Ω at the FPGA; cable pins 9/10), so the handheld needs a second LVDS
+  driver. Options: an SN65LVDS1 (single driver, SOT-23-5, simplest), a second SN65LVDS180 with
+  its receiver disabled, or one SN65LVDS050 for both link directions plus the probe (2 + 2,
+  100 Mbit/s). Like the link driver, it must drive whenever the pod is powered, because the pod's
+  probe input has no fail-safe either. Leaning SN65LVDS1; decide with the probe front end.
+- **Cable** (`requirements.md` §9 item 5; pod open issue 4): conductor type (twisted-pair ribbon
+  vs round shielded), 100–120 Ω pairs with termination within 10 % of the cable impedance
+  (datasheet), and the handheld-end connector. The pinout is fixed by the pod (§1.8).
+- **Pod power budget** (pod open issue 3): not estimated yet. It sets the load switch's current
+  limit and the handheld's 5 V supply (and battery, `requirements.md` §9 item 10).
 - **ESD protection** at the cable connector: the SN65LVDS180's bus pins are not rated for
   connector-level ESD. Choose a low-capacitance TVS array (open).
 - **Clock accuracy:** this Nucleo's probe runs J-Link OB firmware, which provides no 8 MHz MCO,
@@ -150,8 +163,50 @@ kit with 3.3 V single-ended signals:
   - Fit the X3 footprint: 8 MHz, 8 pF, 20 ppm (NX3225GD-8.000M recommended), with C37/C38, SB8
     and SB9 ON, SB149 OFF. The firmware then needs HSE crystal mode (HSEBYP off), which is not
     implemented yet.
-- **Pod detect:** a signal (or periodic GET_STATUS) to enable the driver only while a pod is
-  connected.
+- **Pod detect:** with switched pod power (§1.8), detection is a GET_STATUS after power-up. The
+  handheld keeps the driver on while the pod is powered, whether or not one answers. A load-switch
+  fault (short or overcurrent on the cable) shows on FLT. No separate detect signal is needed.
+
+### 1.8 Pod power and cable
+
+The pod has no power of its own (`fw/generic-pod/docs/pod-hardware.md` decision 7): the handheld
+supplies +5 V on the cable, and the pod regulates 3.3 V and 2.5 V from it. The pod never runs
+from the target's +5 V (pod open issue 1 proposes cable-only power for v1).
+
+**Rule: the "handheld → pod" LVDS drivers (link and probe) are on whenever the cable +5 V is
+on.** The pod has no fail-safe bias, so a powered pod with an undriven input sees an undefined
+level: noise on the link input decodes as garbage bytes, and on the probe input as false
+signature edges.
+
+The DE pull-down alone cannot meet this rule if the cable +5 V is always on: from reset until
+`pod_uart_init()`, and during any `link off`, the pod would be powered with its input floating.
+So the handheld switches the pod's power (Proposed 2026-12-05):
+
+- **Load switch** on the cable +5 V, for example TI TPS2553 (active-high EN, resistor-set current
+  limit, open-drain FLT; check its limit range and reverse-current behaviour in the datasheet
+  before committing). Set the limit from the pod power
+  budget (§1.7), at most 1 A (the GH contact rating). The limit also protects the handheld against
+  a damaged cable or pod.
+- **EN on an STM32 GPIO with a 10 kΩ pull-down**, so pod power is off from reset, like DE. The
+  Nucleo pin is not chosen yet: PE13 (Zio D3, CN10, next to D2/D4) is the candidate, to be
+  checked against UM1974 Table 17. FLT goes to a GPIO with the internal pull-up.
+- **Order:** power on = RE on, DE on (TX idles high), then EN on; then wait for the pod's
+  configuration (MAX 10 internal flash, a few ms; measure on the dev kit), then GET_STATUS. Power off
+  = EN off, wait for the cable +5 V to decay, then DE off. With this order, an undriven pod input
+  is never powered.
+- **Firmware** (not implemented): `pod_power(on)` in the BSP, with the order above. The
+  `link off` command must then also turn the pod off, or refuse while it is powered.
+
+Cable connector (proposed by the pod design, decision 10): 10-pin JST GH, 1.25 mm, latching, 1 m.
+The handheld end uses the same pinout:
+
+| Pin | Signal | Handheld side | Pin | Signal | Handheld side |
+|-----|--------|---------------|-----|--------|---------------|
+| 1 | +5 V | load switch output | 6 | Link TX+ (pod → handheld) | SN65LVDS180 A (pin 12) |
+| 2 | GND | | 7 | Link TX− | SN65LVDS180 B (pin 11) |
+| 3 | Link RX+ (handheld → pod) | SN65LVDS180 Y (pin 9) | 8 | GND | |
+| 4 | Link RX− | SN65LVDS180 Z (pin 10) | 9 | Probe+ | probe driver + |
+| 5 | GND | | 10 | Probe− | probe driver − |
 
 ## References
 
