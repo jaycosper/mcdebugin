@@ -120,6 +120,8 @@ module tb_z80_bus;
         .o_busy        (busy),
         .o_tstate      (tstate),
         .o_rreg        (rreg),
+        .o_sample      (),
+        .o_cyc_addr    (),
         .o_addr        (addr),
         .o_data        (dout),
         .o_data_oe     (data_oe),

@@ -49,6 +49,7 @@ module pod_test
     output logic              o_err_stopped,  // stopped on the first error
     output logic              o_crc_changed,
     output logic       [31:0] o_passes,       // passes completed
+    output logic              o_pass_end,     // pulse: o_passes steps (signature window)
     output logic       [31:0] o_err_count,    // saturating
     output logic       [31:0] o_first_err,    // {actual, expected, address}
     output logic       [31:0] o_last_err,
@@ -232,11 +233,12 @@ module pod_test
     logic        bs_int;
     logic [15:0] bs_waits;
 
-    assign crc_new   = crc32_update_byte(crc, s1_data);
-    assign s1_err    = s1_tag.cmp && (s1_data != s1_tag.exp);
-    assign err_word  = {s1_data, s1_tag.exp, s1_tag.addr};
-    assign waits_sum = {1'b0, bs_waits} + {1'b0, i_waits};
-    assign o_bs      = {bs_waits, 13'd0, bs_int, bs_lost, bs_wto};
+    assign crc_new    = crc32_update_byte(crc, s1_data);
+    assign s1_err     = s1_tag.cmp && (s1_data != s1_tag.exp);
+    assign err_word   = {s1_data, s1_tag.exp, s1_tag.addr};
+    assign waits_sum  = {1'b0, bs_waits} + {1'b0, i_waits};
+    assign o_bs       = {bs_waits, 13'd0, bs_int, bs_lost, bs_wto};
+    assign o_pass_end = s2_v;
 
     (* ramstyle = "M9K" *) logic [31:0] log_ram[pTEST_LOG_DEPTH];
     always_ff @(posedge i_clk) begin

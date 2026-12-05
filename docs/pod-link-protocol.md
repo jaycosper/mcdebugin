@@ -2,7 +2,7 @@
 
 Brief spec of the serial link between the handheld (STM32F429, master) and the pod (MAX 10 FPGA, slave), for implementing the handheld side. Requirements background: `requirements.md` §6 (link) and §7 (command set). Pod implementation: `fw/generic-pod/modules/{uart_phy,msg_decoder,msg_encoder,pod_protocol}` and `fw/generic-pod/inc/protocol_pkg.sv`. Those sources are authoritative if this note disagrees.
 
-Status: the physical and message layers are implemented and simulated on the pod. Command codes and payload layouts are in **`docs/pod-commands.md`**; the pod firmware implements the v0.1 commands (§7 below).
+Status: the physical and message layers are implemented and simulated on the pod. Command codes and the full command / response layouts are in **`docs/pod-commands.md`** (v0.2, all implemented; example packets with CRCs in its §1). C constants and helpers: `fw/common/pod_link.h`.
 
 ## 1. Physical layer
 
@@ -37,7 +37,7 @@ Wire order of the header is therefore: `cmd_rsp`, `tag`, `payload_length`, `0xA5
 
 ```c
 #define POD_MARKER 0xA5u
-#define POD_MAX_PAYLOAD_WORDS 32u
+#define POD_MAX_PAYLOAD_WORDS 64u
 static inline uint32_t pod_hdr(uint8_t cmd, uint8_t tag, uint8_t len_words) {
     return ((uint32_t)POD_MARKER << 24) | ((uint32_t)len_words << 16) |
            ((uint32_t)tag << 8) | cmd;
@@ -95,9 +95,9 @@ This is exactly what the **STM32F4 hardware CRC unit** computes: reset it (`CRC-
 
 ## 7. Current pod firmware (bring-up target)
 
-The pod runs the v0.1 command set (`docs/pod-commands.md`). Use **`ECHO` (0x7F)** for link bring-up: it returns the command's payload (0..64 words) unchanged with the same tag, so a correct handheld implementation gets back exactly the bytes it sent. Other codes are answered as specified, including error responses.
+The pod runs the v0.2 command set (`docs/pod-commands.md`). Use **`ECHO` (0x7F)** for link bring-up: it returns the command's payload (0..64 words) unchanged with the same tag, so a correct handheld implementation gets back exactly the bytes it sent. Other codes are answered as specified, including error responses.
 
-On the EK-10M08E144 dev kit there is no target connector: the target clock input is tied low, so the pod runs on its internal clock (AUTO falls back to it), `READ` returns `0xFF` bytes and `WRITE`/`FILL` complete normally. `GET_STATUS` reports firmware 0.1.0 and a git hash of 0 for now.
+On the EK-10M08E144 dev kit there is no target connector: the target clock input is tied low, so the pod runs on its internal clock (AUTO falls back to it), `READ` returns `0xFF` bytes and `WRITE`/`FILL` complete normally. Target power is not measured (`GET_STATUS` w2: 0 mV, power bit 0), so `PIN_SHORT_TEST` answers `ERR_NO_POWER`; `GET_PINS` reads all lines high except the probe (0). `GET_STATUS` reports firmware 0.2.0 and the git short hash of the build.
 
 Dev-kit LEDs: LED5 lights while good commands are arriving; with switch 2 off, LED1 = running on the internal clock, LED2 = target clock present, LEDs 3–4 = pod mode.
 
@@ -111,6 +111,5 @@ Suggested bring-up tests:
 
 ## 8. Open items affecting the handheld
 
-- Command set v0.1 is defined in `docs/pod-commands.md` and implemented on the pod (`modules/pod_cmd`).
+- Command set v0.2 is defined in `docs/pod-commands.md` and implemented on the pod (`modules/pod_cmd`). Command-level failures get an error response (code | 0x80, error word); link-level errors stay silent (§4).
 - LVDS driver/receiver parts and fail-safe biasing (`requirements.md` §9 item 1).
-- Whether the response `cmd_rsp` carries a status/error code for command-level failures (e.g. unknown command, bad parameters). Link-level errors stay silent (§4).

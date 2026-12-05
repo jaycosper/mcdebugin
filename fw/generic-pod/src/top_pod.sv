@@ -18,7 +18,7 @@ module top_pod
     // handheld cable (bank 3, LVDS)
     input  wire  i_link_rx,  // link receive (UART)
     output logic o_link_tx,  // link transmit (UART)
-    input  wire  i_probe,    // probe level from the handheld (signature analysis, not used yet)
+    input  wire  i_probe,    // probe level from the handheld (signature analysis)
 
     // target Z80 socket, through the translators
     inout wire [15:0] io_tgt_a,
@@ -135,46 +135,70 @@ module top_pod
     logic        core_data_oe;
     logic core_m1_n, core_mreq_n, core_iorq_n, core_rd_n, core_wr_n, core_rfsh_n;
     logic link_active;
+    logic pt_active, pt_drive;
+    logic [31:0] pt_value;
+    logic [ 4:0] xlat_ready;
 
     pod_core u_pod_core (
-        .i_clk         (sys_clk),
-        .i_rst_n       (sys_rst_n),
-        .i_fw_version  (lpFW_VERSION),
-        .i_git_hash    (lpGIT_ID),
-        .i_tgt_pwr_ok  (tgt_pwr_ok),
-        .i_tgt_mv      (tgt_mv),
-        .i_link_rx     (i_link_rx),
-        .o_link_tx     (o_link_tx),
-        .i_tgt_clk     (io_tgt_clk),
-        .o_addr        (core_addr),
-        .o_data        (core_data),
-        .o_data_oe     (core_data_oe),
-        .o_m1_n        (core_m1_n),
-        .o_mreq_n      (core_mreq_n),
-        .o_iorq_n      (core_iorq_n),
-        .o_rd_n        (core_rd_n),
-        .o_wr_n        (core_wr_n),
-        .o_rfsh_n      (core_rfsh_n),
-        .i_data        (io_tgt_d),
-        .i_wait_n      (io_tgt_wait_n),
-        .o_link_active (link_active),
-        .o_tgt_present (),
+        .i_clk(sys_clk),
+        .i_rst_n(sys_rst_n),
+        .i_fw_version(lpFW_VERSION),
+        .i_git_hash(lpGIT_ID),
+        .i_tgt_pwr_ok(tgt_pwr_ok),
+        .i_tgt_mv(tgt_mv),
+        .i_link_rx(i_link_rx),
+        .o_link_tx(o_link_tx),
+        .i_tgt_clk(io_tgt_clk),
+        .o_addr(core_addr),
+        .o_data(core_data),
+        .o_data_oe(core_data_oe),
+        .o_m1_n(core_m1_n),
+        .o_mreq_n(core_mreq_n),
+        .o_iorq_n(core_iorq_n),
+        .o_rd_n(core_rd_n),
+        .o_wr_n(core_wr_n),
+        .o_rfsh_n(core_rfsh_n),
+        .i_data(io_tgt_d),
+        .i_wait_n(io_tgt_wait_n),
+        .i_pad_addr(io_tgt_a),
+        .i_pad_ctrl({
+            io_tgt_busack_n,
+            io_tgt_halt_n,
+            io_tgt_rfsh_n,
+            io_tgt_wr_n,
+            io_tgt_rd_n,
+            io_tgt_iorq_n,
+            io_tgt_mreq_n,
+            io_tgt_m1_n
+        }),
+        .i_int_n(io_tgt_int_n),
+        .i_nmi_n(io_tgt_nmi_n),
+        .i_reset_n(io_tgt_reset_n),
+        .i_busreq_n(io_tgt_busreq_n),
+        .i_probe(i_probe),
+        .o_pt_active(pt_active),
+        .o_pt_drive(pt_drive),
+        .o_pt_value(pt_value),
+        .i_xlat_ready(xlat_ready[3:0]),
+        .o_link_active(link_active),
+        .o_tgt_present(),
         .o_src_internal(),
-        .o_mode        ()
+        .o_mode()
     );
 
     // ────────────────────────────────────────────────
     // Translator sequencing
     // ────────────────────────────────────────────────
     // Test mode: address and CPU outputs driven, CPU inputs read, data driven only for writes.
+    // The pin test turns the four output groups (data, address, CPU outputs) together.
     logic [4:0] xlat_drive, xlat_dir, xlat_oe_n, xlat_pad_oe;
 
     always_comb begin
         xlat_drive           = '0;
-        xlat_drive[lpG_DATA] = core_data_oe;
-        xlat_drive[lpG_ALO]  = 1'b1;
-        xlat_drive[lpG_AHI]  = 1'b1;
-        xlat_drive[lpG_COUT] = 1'b1;
+        xlat_drive[lpG_DATA] = pt_active ? pt_drive : core_data_oe;
+        xlat_drive[lpG_ALO]  = pt_active ? pt_drive : 1'b1;
+        xlat_drive[lpG_AHI]  = pt_active ? pt_drive : 1'b1;
+        xlat_drive[lpG_COUT] = pt_active ? pt_drive : 1'b1;
         xlat_drive[lpG_CIN]  = 1'b0;
     end
 
@@ -189,7 +213,7 @@ module top_pod
         .o_dir   (xlat_dir),
         .o_oe_n  (xlat_oe_n),
         .o_pad_oe(xlat_pad_oe),
-        .o_ready ()
+        .o_ready (xlat_ready)
     );
 
     // ────────────────────────────────────────────────
@@ -202,15 +226,20 @@ module top_pod
     logic [7:0] c_q = '1, c_oe_q = '0;  // {/BUSACK, /HALT, /RFSH, /WR, /RD, /IORQ, /MREQ, /M1}
     logic [4:0] xdir_q = '0, xoe_n_q = '1;
 
+    // /HALT and /BUSACK are driven inactive in test mode
+    logic [7:0] core_ctrl;
+    assign core_ctrl = {
+        1'b1, 1'b1, core_rfsh_n, core_wr_n, core_rd_n, core_iorq_n, core_mreq_n, core_m1_n
+    };
+
     always_ff @(posedge sys_clk) begin
-        a_q <= core_addr;
-        a_oe_q <= {{8{xlat_pad_oe[lpG_AHI]}}, {8{xlat_pad_oe[lpG_ALO]}}};
-        d_q <= core_data;
-        d_oe_q <= {8{xlat_pad_oe[lpG_DATA]}};
-        // /HALT and /BUSACK are driven inactive in test mode
-        c_q <= {1'b1, 1'b1, core_rfsh_n, core_wr_n, core_rd_n, core_iorq_n, core_mreq_n, core_m1_n};
-        c_oe_q <= {8{xlat_pad_oe[lpG_COUT]}};
-        xdir_q <= xlat_dir;
+        a_q     <= pt_active ? pt_value[15:0] : core_addr;
+        a_oe_q  <= {{8{xlat_pad_oe[lpG_AHI]}}, {8{xlat_pad_oe[lpG_ALO]}}};
+        d_q     <= pt_active ? pt_value[23:16] : core_data;
+        d_oe_q  <= {8{xlat_pad_oe[lpG_DATA]}};
+        c_q     <= pt_active ? pt_value[31:24] : core_ctrl;
+        c_oe_q  <= {8{xlat_pad_oe[lpG_COUT]}};
+        xdir_q  <= xlat_dir;
         xoe_n_q <= xlat_oe_n;
     end
 

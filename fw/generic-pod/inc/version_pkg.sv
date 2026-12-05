@@ -10,7 +10,7 @@
 package version_pkg;
 
     localparam logic [7:0] lpVERSION_MAJOR = 8'd0;
-    localparam logic [7:0] lpVERSION_MINOR = 8'd1;
+    localparam logic [7:0] lpVERSION_MINOR = 8'd2;
     localparam logic [7:0] lpVERSION_PATCH = 8'd0;
 
     localparam logic [27:0] lpGIT_HASH = 28'h0000000;  // version.tcl: git short hash
