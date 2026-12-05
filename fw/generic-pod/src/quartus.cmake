@@ -7,10 +7,12 @@ set(BOARD devkit CACHE STRING "Target board: devkit or pod")
 set_property(CACHE BOARD PROPERTY STRINGS devkit pod)
 if(BOARD STREQUAL "devkit")
     set(BOARD_SDC ${PROJECT_DIR}/top.sdc)
-    set(BOARD_DEPENDS )
+    set(BOARD_DEPENDS )  # pins are in top.tcl
 elseif(BOARD STREQUAL "pod")
     set(BOARD_SDC ${PROJECT_DIR}/top_pod.sdc)
     set(BOARD_DEPENDS ${PROJECT_DIR}/pins_pod_m153.tcl)
+    # the ADC core only for the pod (its .qip/.sdc would only produce warnings on the dev kit)
+    list(APPEND GLOBAL_IP ${TGT_ADC_QIP})
 else()
     message(FATAL_ERROR "BOARD must be devkit or pod, not '${BOARD}'")
 endif()
@@ -25,8 +27,9 @@ if(Quartus_FOUND)
         PROJECT      top
         TCL_SCRIPT   ${PROJECT_TOP_DIR}/prj/top.tcl
         TCL_ARGS     --board ${BOARD}
+        TCL_DEPENDS  ${BOARD_DEPENDS}
         SOURCES      ${GLOBAL_SOURCES}
-        DEPENDS      ${BOARD_SDC} ${BOARD_DEPENDS} ${GLOBAL_IP}
+        DEPENDS      ${BOARD_SDC} ${GLOBAL_IP}
         #PFG_CONFIG   flash_config.pfg          # ← add this line if you want POF
     )
 else()

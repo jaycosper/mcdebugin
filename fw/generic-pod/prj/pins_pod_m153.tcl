@@ -9,7 +9,9 @@
 # edge (bank 8) faces the pin 1/40 end and its bottom edge (bank 3) faces the pin 20/21 end, where the
 # cable leaves. Each Z80 signal is on the free ball nearest its DIP pin.
 #
-# Banks 1A, 1B, 2, 5, 6, 8: VCCIO 3.3 V, target signals (through the level translators).
+# Banks 1B, 2, 5, 6, 8: VCCIO 3.3 V, target signals (through the level translators).
+# Bank 1A: no user I/O. With the ADC in use (target supply on ANAIN1, ball D4), Quartus reserves every
+# bank-1A ADC1IN ball (B1 C1 C2 D2 E1 E2 F5 G5) as analog input.
 # Bank 3: VCCIO 2.5 V, LVDS only (true LVDS TX exists only in bank 3; MAX 10 LVDS needs VCCIO 2.5 V).
 # Kept free: JTAG (G1 TMS, J1 TCK, H5 TDI, H4 TDO, G7 JTAGEN) and config (E8 nCONFIG, D6 nSTATUS,
 # E6 CONF_DONE, D8 CONFIG_SEL).
@@ -20,11 +22,11 @@ set_location_assignment PIN_A5   -to {io_tgt_a[12]}      ;# DIP  2 A12     bank 
 set_location_assignment PIN_B4   -to {io_tgt_a[13]}      ;# DIP  3 A13     bank 8
 set_location_assignment PIN_A3   -to {io_tgt_a[14]}      ;# DIP  4 A14     bank 8
 set_location_assignment PIN_A2   -to {io_tgt_a[15]}      ;# DIP  5 A15     bank 8
-set_location_assignment PIN_C2   -to {io_tgt_clk}        ;# DIP  6 CLK     bank 1A
-set_location_assignment PIN_B1   -to {io_tgt_d[4]}       ;# DIP  7 D4      bank 1A
-set_location_assignment PIN_C1   -to {io_tgt_d[3]}       ;# DIP  8 D3      bank 1A
-set_location_assignment PIN_D2   -to {io_tgt_d[5]}       ;# DIP  9 D5      bank 1A
-set_location_assignment PIN_E1   -to {io_tgt_d[6]}       ;# DIP 10 D6      bank 1A
+set_location_assignment PIN_J4   -to {io_tgt_clk}        ;# DIP  6 CLK     bank 2  (CLK0n, inner ball)
+set_location_assignment PIN_D7   -to {io_tgt_d[4]}       ;# DIP  7 D4      bank 8  (inner ball)
+set_location_assignment PIN_C8   -to {io_tgt_d[3]}       ;# DIP  8 D3      bank 8  (inner ball)
+set_location_assignment PIN_E7   -to {io_tgt_d[5]}       ;# DIP  9 D5      bank 8  (inner ball)
+set_location_assignment PIN_D10  -to {io_tgt_d[6]}       ;# DIP 10 D6      bank 8  (inner ball)
 set_location_assignment PIN_G2   -to {io_tgt_d[2]}       ;# DIP 12 D2      bank 1B
 set_location_assignment PIN_J2   -to {io_tgt_d[7]}       ;# DIP 13 D7      bank 1B
 set_location_assignment PIN_L1   -to {io_tgt_d[0]}       ;# DIP 14 D0      bank 1B
@@ -72,7 +74,7 @@ foreach pin {io_tgt_a[*] io_tgt_d[*] io_tgt_m1_n io_tgt_mreq_n io_tgt_iorq_n io_
 # 4 = CPU inputs (/WAIT /INT /NMI /BUSREQ /RESET). DIR = 1: A -> B (pod drives the target).
 # OE_n = 1: both sides Hi-Z; each OE_n has an external pull-up so the translators stay off until configured.
 # CLK goes through a 74LVC1T45 (VCCB = target +5 V): o_clk_dir = 1 drives the target CLK; pulled down (read).
-set_location_assignment PIN_E2   -to {o_xlat_dir[0]}      ;# D0-D7, toggles every read/write
+set_location_assignment PIN_B8   -to {o_xlat_dir[0]}      ;# D0-D7, toggles every read/write
 set_location_assignment PIN_H3   -to {o_xlat_oe_n[0]}
 set_location_assignment PIN_C14  -to {o_xlat_dir[1]}      ;# A0-A7
 set_location_assignment PIN_E14  -to {o_xlat_oe_n[1]}
@@ -82,7 +84,7 @@ set_location_assignment PIN_L11  -to {o_xlat_dir[3]}      ;# CPU outputs
 set_location_assignment PIN_K11  -to {o_xlat_oe_n[3]}
 set_location_assignment PIN_L5   -to {o_xlat_dir[4]}      ;# CPU inputs
 set_location_assignment PIN_J5   -to {o_xlat_oe_n[4]}
-set_location_assignment PIN_F5   -to o_clk_dir            ;# 74LVC1T45 DIR, next to CLK (C2)
+set_location_assignment PIN_K5   -to o_clk_dir            ;# 74LVC1T45 DIR (static; CLK1n, beside the oscillator)
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to o_xlat_*
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to o_clk_dir
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to o_xlat_*

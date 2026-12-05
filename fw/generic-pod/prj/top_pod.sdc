@@ -16,9 +16,14 @@ set_time_format -unit ns -decimal_places 3
 # 50 MHz board oscillator into CLK1p
 create_clock -name {i_osc_clk} -period 20.000 -waveform {0.000 10.000} [get_ports {i_osc_clk}]
 
-# main_pll: clk[0] = 125 MHz sys_clk, clk[1] = 25 MHz (unused)
+# main_pll: clk[0] = 10 MHz ADC clock (counter C0 feeds the ADC hard block), clk[1] = 125 MHz
+# sys_clk. The ADC control core's own constraints (ip/tgt_adc, via its .qip) cut the hard-block
+# to fabric paths; nothing else crosses between the two.
 derive_pll_clocks
 derive_clock_uncertainty
+set_clock_groups -asynchronous \
+    -group [get_clocks {u_clk|altpll_component|auto_generated|pll1|clk[0]}] \
+    -group [get_clocks {u_clk|altpll_component|auto_generated|pll1|clk[1]}]
 
 #**************************************************************
 # Reset
