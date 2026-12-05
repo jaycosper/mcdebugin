@@ -28,7 +28,7 @@ switch -- $board {
         set sdc_file $prj_dir/top.sdc
     }
     pod {
-        set device 10M08SAM153C8G
+        set device 10M16SAU169C8G
         set top_entity top_pod
         set sdc_file $prj_dir/top_pod.sdc
     }
@@ -172,7 +172,7 @@ if {$make_assignments} {
 
     # PIN ASSIGNMENTS
     if {$board eq "pod"} {
-        source $prj_dir/pins_pod_m153.tcl
+        source $prj_dir/pins_pod_u169.tcl
     } else {
         # EK-10M08E144 dev kit
         set_location_assignment PIN_27 -to i_clk

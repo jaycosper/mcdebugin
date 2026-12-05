@@ -1,10 +1,10 @@
-## Timing constraints for top_pod (pod board, MAX 10 10M08SAM153C8G)
+## Timing constraints for top_pod (pod board, MAX 10 10M16SAU169C8G)
 ##
 ## Everything runs on sys_clk (125 MHz). The target bus is not synchronous to it: the target CLK
 ## is sampled like any other input and turned into clock enables (docs/clocking.md). So target
 ## pins get no input/output delays. Their timing is fixed by construction instead: every first
 ## input flop and every output / output-enable / translator-control flop is an I/O-cell register
-## (FAST_*_REGISTER in pins_pod_m153.tcl), giving a pin skew of well under a sys_clk period. The
+## (FAST_*_REGISTER in pins_pod_u169.tcl), giving a pin skew of well under a sys_clk period. The
 ## Fitter's "Input/Output register placement" report confirms the packing.
 
 set_time_format -unit ns -decimal_places 3

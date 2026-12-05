@@ -27,9 +27,12 @@ translators to the target, and a cable to the handheld. FPGA ball assignment: `p
 
 ## Decisions
 
-1. **FPGA: 10M08SAM153C8G.** 8 x 8 mm, the largest MAX 10 in that package (requirements §9 item 14), single 3.3 V
-   supply, configuration from internal flash (no configuration device). The SA variant's ADC measures the target
-   voltage (§5).
+1. **FPGA: 10M16SAU169C8G.** 11 x 11 mm UBGA, 0.8 mm pitch, single 3.3 V supply, configuration from internal
+   flash (no configuration device). The SA variant's ADC measures the target voltage (§5). Changed from the
+   10M08SAM153 (8 x 8 mm, 0.5 mm) on 2026-12-05: test mode plus the T80 core for emulation mode is about 8,200
+   LEs, more than the 10M08's 8,064; the 10M16 has 15,840. The 10M08 M153 was also on a 52-week lead time, and the
+   0.8 mm pitch avoids HDI escape routing. The pod logic alone is 5,933 LEs (37 %) on the 10M16. 11 mm still fits
+   between the DIP rows (15.24 mm).
 2. **Bus translation: five SN74LVC245A** (U2–U6), 3.3 V supply, one DIR and one OE_n each from the FPGA:
 
    | Ref | Signals | DIP pins | Normal direction |
@@ -113,7 +116,7 @@ translators to the target, and a cable to the handheld. FPGA ball assignment: `p
 
 | Ref | Qty | Part | Package | Notes |
 |-----|-----|------|---------|-------|
-| U1 | 1 | Intel MAX 10 10M08SAM153C8G | MBGA-153, 8 x 8 mm, 0.5 mm | FPGA |
+| U1 | 1 | Intel MAX 10 10M16SAU169C8G | UBGA-169, 11 x 11 mm, 0.8 mm | FPGA |
 | U2–U6 | 5 | TI SN74LVC245ARGYR | VQFN-20, 4.5 x 3.5 mm | Bus translators (VXL); PW (TSSOP-20) if space allows |
 | U7 | 1 | TI SN74LVC1T45DCKR | SC-70-6 | CLK translator (3.3 V / target 5 V) |
 | U8 | 1 | TI TLV75733PDBVR | SOT-23-5 | Pod 3.3 V, 1 A, from the cable |
@@ -155,10 +158,10 @@ About 90 parts, 10 ICs.
    sensing, but the pod never runs from the target's +5 V, so it is dead without the handheld's cable power. A
    real either-source design adds an ideal-diode OR (or power mux) between the cable +5 V and pin 11. It must
    block reverse current both ways, or the cable would power the target through it. Proposal: cable only for v1.
-2. **PCB technology:** the M153's 0.5 mm pitch needs about 3 mil traces to escape the second ring between
-   outer-ring pads, and vias in the depopulated ball sites for the inner balls (`/IORQ`, `/RD`, translator
-   controls, configuration pins). That probably means a 4-layer board at an HDI-capable fab (§9 item 14). Check
-   with the fab before layout.
+2. **PCB technology:** with the U169's 0.8 mm pitch, all target signals and translator controls are on the outer
+   two ball rings and escape on the top layer (one trace between balls, about 4–5 mil). Inner balls (LED,
+   configuration, power) take ordinary through vias between balls. A standard 4-layer board should do; check the
+   fab's BGA rules before layout.
 3. **Power budget:** not estimated yet. Run the Quartus Power Analyzer on the full design (with T80) once the
    board top level exists. U8 drops 1.7 V; at 300 mA that is 0.5 W in a SOT-23-5, too hot. Below about 150 mA it
    is fine; otherwise use a small buck converter. U10 carries only the translators' switching current, tens of
