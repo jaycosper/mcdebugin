@@ -46,6 +46,9 @@ translators to the target, and a cable to the handheld. FPGA ball assignment: `p
      outputs are valid TTL highs, and that is all a board built for an NMOS Z80 (VOH ≥ 2.4 V) can rely on.
    - Every group can be turned around, so the pod can read or drive any pin (pin-state capture, pin short test).
    - Group OE_n gives Hi-Z per group: data bus between cycles (§5), and address/control on `/BUSACK`.
+   - Direction changes are break-before-make (`modules/tgt_xlat`): OE_n high, then DIR (and the FPGA's own
+     output enable), then OE_n low, one `sys_clk` apart, so no translator side is ever driven from both ends.
+     The data group (U2) idles in the read direction (target side Hi-Z) and turns around for each write.
    - U6's three spare channels have both A and B pins tied to GND. That is safe in either direction: an output
      driving low into GND is no conflict.
 3. **CLK: its own 74LVC1T45** (U7), A side 3.3 V from the pod, B side from the target's +5 V, DIR from the FPGA

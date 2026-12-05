@@ -13,7 +13,8 @@ function(add_quartus_custom_flow)
     )
     # SOURCES: HDL files and DEPENDS: other inputs (SDC, .qip) -- a change to any of them
     # triggers a recompile of the .sof
-    set(multiValueArgs SOURCES DEPENDS)
+    # TCL_ARGS: extra arguments for TCL_SCRIPT (e.g. --board pod)
+    set(multiValueArgs SOURCES DEPENDS TCL_ARGS)
 
     cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
@@ -28,6 +29,11 @@ function(add_quartus_custom_flow)
     # Quartus rewrites the .qsf/.qpf at the end of every compile, so later steps depend on a stamp
     # written here rather than on those files' timestamps (else every build would recompile)
     set(PROJ_STAMP ${BUILD_DIR}/${PROJ}-project.stamp)
+    # the Tcl arguments are written to a file that changes only with them, so a new BOARD
+    # regenerates the project
+    set(TCL_ARGS_FILE ${BUILD_DIR}/${PROJ}-tcl-args.txt)
+    file(WRITE ${TCL_ARGS_FILE}.tmp "${ARG_TCL_ARGS}\n")
+    configure_file(${TCL_ARGS_FILE}.tmp ${TCL_ARGS_FILE} COPYONLY)
     add_custom_command(
         OUTPUT ${PROJ_STAMP}
         BYPRODUCTS ${BUILD_DIR}/${PROJ}.qsf ${BUILD_DIR}/${PROJ}.qpf
@@ -36,12 +42,14 @@ function(add_quartus_custom_flow)
                 --project ${PROJ}
                 --src_files ${BUILD_DIR}/${PROJ}-src-generated.f
                 --ip_files ${BUILD_DIR}/${PROJ}-ip-generated.f
+                ${ARG_TCL_ARGS}
                 # these are handled in TCL
                 # -family "${ARG_FAMILY}"
                 # -device "${ARG_DEVICE}"
         COMMAND ${CMAKE_COMMAND} -E touch ${PROJ_STAMP}
         # the .f lists are only rewritten when their contents change (see CMakeLists.txt)
         DEPENDS ${ARG_TCL_SCRIPT} ${BUILD_DIR}/${PROJ}-src-generated.f ${BUILD_DIR}/${PROJ}-ip-generated.f
+                ${TCL_ARGS_FILE}
         WORKING_DIRECTORY ${BUILD_DIR}
         COMMENT "Generating Quartus project files via TCL"
         VERBATIM

@@ -1,7 +1,8 @@
 # Pin assignments for the pod board: MAX 10 10M08SAM153C8G (8 x 8 mm M153 MBGA, 0.5 mm pitch).
 # The 10M08SCM153C8G (no ADC) has the same user I/O balls.
 #
-# Ball map and rationale: docs/pod-pinout.md; parts and board decisions: docs/pod-hardware.md. Source this from the project Tcl after project_new.
+# Ball map and rationale: docs/pod-pinout.md; parts and board decisions: docs/pod-hardware.md.
+# Sourced by prj/top.tcl for BOARD=pod (top level top_pod.sv).
 #
 # Orientation: not rotated. Ball A1 (package pin-1 corner) points toward Z80 DIP pin 1, so the FPGA's
 # left edge (banks 1A/1B/2) faces DIP pins 1-20, its right edge (banks 6/5) faces pins 40-21, its top
@@ -54,6 +55,18 @@ set_location_assignment PIN_A11  -to {io_tgt_a[9]}       ;# DIP 39 A9      bank 
 set_location_assignment PIN_A9   -to {io_tgt_a[10]}      ;# DIP 40 A10     bank 8
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to io_tgt_*
 
+# I/O-cell registers (top_pod.sv): the first flop after each sampled input and every target-bound
+# output and output enable sit in the I/O cell, for a fixed, small pin-to-pin skew
+# (docs/clocking.md §7-§8). The Fitter report lists any register it could not pack.
+foreach pin {io_tgt_d[*] io_tgt_wait_n io_tgt_clk} {
+    set_instance_assignment -name FAST_INPUT_REGISTER ON -to $pin
+}
+foreach pin {io_tgt_a[*] io_tgt_d[*] io_tgt_m1_n io_tgt_mreq_n io_tgt_iorq_n io_tgt_rd_n io_tgt_wr_n
+             io_tgt_rfsh_n io_tgt_halt_n io_tgt_busack_n} {
+    set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to $pin
+    set_instance_assignment -name FAST_OUTPUT_ENABLE_REGISTER ON -to $pin
+}
+
 # ---- Level translators: five SN74LVC245A (3.3 V, 5 V-tolerant TTL inputs) + one 74LVC1T45 for CLK ----
 # 245A index: 0 = D0-D7, 1 = A0-A7, 2 = A8-A15, 3 = CPU outputs (/M1 /MREQ /IORQ /RD /WR /RFSH /HALT /BUSACK),
 # 4 = CPU inputs (/WAIT /INT /NMI /BUSREQ /RESET). DIR = 1: A -> B (pod drives the target).
@@ -72,6 +85,7 @@ set_location_assignment PIN_J5   -to {o_xlat_oe_n[4]}
 set_location_assignment PIN_F5   -to o_clk_dir            ;# 74LVC1T45 DIR, next to CLK (C2)
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to o_xlat_*
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to o_clk_dir
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to o_xlat_*
 
 # ---- Status LED (active low) ----
 set_location_assignment PIN_B11  -to o_led_n
