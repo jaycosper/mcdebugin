@@ -2,7 +2,7 @@
 // demo fake pod (src/demo_pod.h) instead of the LVDS link. "make sim" builds and runs it.
 //
 // On a terminal, input is read a key at a time without echo (the command line echoes, like on
-// the board); Ctrl-C discards the line, Ctrl-D or "quit" exits, and any key stops a waiting
+// the board); Ctrl-C discards the line, Ctrl-D or "quit" exits, and Esc or Ctrl-C stops a waiting
 // test. With input from a pipe or file the lines are run in order, e.g.
 //   printf 'rd 0 40\nromcrc 0 1fff 1\n' | _build/host/pod_sim
 #define _POSIX_C_SOURCE 200809L  // clock_gettime, poll
@@ -51,16 +51,31 @@ static void write_out(void *ctx, const char *s, size_t n) {
     fflush(stdout);
 }
 
-// Any key stops a waiting test, but only on a terminal: from a pipe, the next line is input.
+// Keys typed while a test waits: kept for the command line, except an Esc / Ctrl-C that stops it.
+static unsigned char typeahead[256];
+static size_t typeahead_n;
+
+// Esc or Ctrl-C stops a waiting test, but only on a terminal (from a pipe, everything is input).
+// Only that key is removed; other keys stay for the command line.
 static bool key_pressed(void *ctx) {
     (void)ctx;
     if (!tty_raw) {
         return false;
     }
     struct pollfd fd = {.fd = STDIN_FILENO, .events = POLLIN};
-    if (poll(&fd, 1, 0) > 0) {
-        char c;
-        return read(STDIN_FILENO, &c, 1) == 1;
+    while (typeahead_n < sizeof typeahead && poll(&fd, 1, 0) > 0) {
+        unsigned char c;
+        if (read(STDIN_FILENO, &c, 1) != 1) {
+            break;
+        }
+        typeahead[typeahead_n++] = c;
+    }
+    for (size_t i = 0; i < typeahead_n; i++) {
+        if (typeahead[i] == 0x1Bu || typeahead[i] == 0x03u) {
+            typeahead_n--;
+            memmove(typeahead + i, typeahead + i + 1u, typeahead_n - i);
+            return true;
+        }
     }
     return false;
 }
@@ -92,6 +107,12 @@ static uint32_t real_us(void) {
 // Wait for a key on the terminal while the fake pod's time follows real time (background tests,
 // watchdog kicks). From a pipe, input is read at once and no extra time passes.
 static int next_char(void) {
+    if (typeahead_n > 0) {
+        int c = typeahead[0];
+        typeahead_n--;
+        memmove(typeahead, typeahead + 1, typeahead_n);
+        return c;
+    }
     if (tty_raw) {
         uint32_t last = real_us();
         struct pollfd fd = {.fd = STDIN_FILENO, .events = POLLIN};

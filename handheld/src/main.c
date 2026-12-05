@@ -183,17 +183,18 @@ static void print_totals(const pod_bringup_stats_t *s) {
 
 // ---- Command line ----
 
-static bool key_pressed(void *ctx) {
+// Esc or Ctrl-C stops a waiting test or soak; other type-ahead stays for the command line.
+static bool abort_key(void *ctx) {
     (void)ctx;
-    return console_getc() >= 0;
+    return console_abort_requested();
 }
 
-// Test 3: random ECHOs until a key is pressed (or the given number of batches).
+// Test 3: random ECHOs until Esc / Ctrl-C (or the given number of batches).
 static void soak(uint32_t batches) {
     static uint32_t seed = 0x13579BDFu;
     pod_bringup_stats_t totals = {0};
     uint32_t last_print = bsp_now_us();
-    console_printf("soak: random ECHOs, any key stops\r\n");
+    console_printf("soak: random ECHOs, Esc or Ctrl-C stops\r\n");
     for (uint32_t b = 0; batches == 0 || b < batches; b++) {
         uint32_t bad_before = totals.mismatches + totals.timeouts + totals.other_errors;
         pod_bringup_random(&cmd, RANDOM_BATCH, &seed, &totals);
@@ -206,7 +207,7 @@ static void soak(uint32_t batches) {
             last_print = bsp_now_us();
             print_totals(&totals);
         }
-        if (key_pressed(NULL)) {
+        if (abort_key(NULL)) {
             break;
         }
     }
@@ -315,11 +316,11 @@ int main(void) {
     static cli_t cli;
     const cli_io_t io = {
         .write = console_out,
-        .abort_requested = key_pressed,
+        .abort_requested = abort_key,
         .extra = app_commands,
         .extra_help =
             "  bringup                        rerun the link bring-up tests\r\n"
-            "  soak [batches]                 random ECHOs until a key is pressed\r\n"
+            "  soak [batches]                 random ECHOs until Esc / Ctrl-C\r\n"
             "  stats                          link and UART counters\r\n"
             "  link [on|off] | link tx|rx on|off   LVDS transceiver enables\r\n"
             "  pod [real|fake]                talk to the real pod (link) or a fake "
