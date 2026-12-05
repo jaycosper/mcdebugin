@@ -23,6 +23,10 @@ module pod_cmd
     input wire [23:0] i_fw_version,  // {major, minor, patch}
     input wire [31:0] i_git_hash,    // [31:4] short hash, [3:0] 0 clean / F dirty
 
+    // target supply (tgt_power; 0 = not measured)
+    input wire        i_tgt_pwr_ok,  // target powered
+    input wire [15:0] i_tgt_mv,      // target supply, mV
+
     // command (pod_protocol)
     input  wire                                 i_cmd_valid,
     input  header_t                             i_cmd_hdr,
@@ -107,6 +111,41 @@ module pod_cmd
     output logic       [ 4:0] o_test_log_rd_addr,
     input  wire        [31:0] i_test_log_rd_data,
 
+    // GET_PINS words (pod_core pin sampler)
+    input wire [31:0] i_pins_w0,
+    input wire [31:0] i_pins_w1,
+    input wire [31:0] i_pins_w2,
+
+    // SET_IDLE / SIG_CONFIG: payload words 0-2, applied on the set pulses
+    output msg_data_t o_cfg_w0,
+    output msg_data_t o_cfg_w1,
+    output msg_data_t o_cfg_w2,
+
+    // idle behaviours (pod_idle)
+    output logic        o_idle_set,
+    input  wire  [31:0] i_idle_w0,
+    input  wire  [31:0] i_idle_w1,
+    input  wire  [31:0] i_idle_w2,
+    input  wire  [31:0] i_idle_w3,
+
+    // signature analysis (pod_sig)
+    output logic        o_sig_set,
+    input  wire  [31:0] i_sig_w0,
+    input  wire  [31:0] i_sig_w1,
+    input  wire  [31:0] i_sig_w2,
+    input  wire  [31:0] i_sig_w3,
+
+    // pin short test (pin_test)
+    output logic        o_pt_start,
+    input  wire         i_pt_done,
+    input  wire         i_pt_aborted,
+    input  wire  [31:0] i_pt_w0,
+    input  wire  [31:0] i_pt_w1,
+    input  wire  [31:0] i_pt_w2,
+    input  wire  [31:0] i_pt_w3,
+    input  wire         i_bus_busy,    // z80_bus has a cycle in flight
+
+    output logic      o_active,  // a command is in progress (holds off the idle behaviours)
     output pod_mode_t o_mode
 );
 
@@ -125,7 +164,8 @@ module pod_cmd
         S_RSP,
         S_STOPWAIT,
         S_SEND,
-        S_WAIT
+        S_WAIT,
+        S_PT
     } state_t;
     state_t               state;
 
@@ -147,6 +187,10 @@ module pod_cmd
     assign len                = hdr.payload_length;
     assign o_cmd_rd_addr      = rd_addr;
     assign o_test_log_rd_addr = rd_addr[4:0];
+    assign o_cfg_w0           = p0;
+    assign o_cfg_w1           = p1;
+    assign o_cfg_w2           = p2;
+    assign o_active           = (state != S_IDLE);
 
     // ────────────────────────────────────────────────
     // Decode (combinational, valid in S_DECODE)
@@ -155,7 +199,6 @@ module pod_cmd
     logic      [16:0] n_req;  // byte count: 16 bits (READ/WRITE) or 17 (FILL, loops)
     logic             cnt17;
     logic             known;  // implemented in this firmware
-    logic             later;  // assigned, not implemented yet
     logic             is_bus;  // runs bus cycles in the foreground
     logic             is_test;  // starts a background test / loop
     logic             uses_ba;  // word 0 is a bus address word, word 1 a count
@@ -169,7 +212,9 @@ module pod_cmd
     logic      [ 7:0] d_err_detail;
     logic      [ 7:0] wr_len;  // WRITE: 2 + ceil(n/4)
 
-    assign space  = p0[17:16];
+    assign space = p0[17:16];
+    logic is_pt;  // pin short test
+    assign is_pt  = (code == CMD_PIN_SHORT_TEST);
     assign cnt17  = (code == CMD_FILL) || (code == CMD_READ_LOOP) || (code == CMD_WRITE_LOOP);
     assign n_req  = cnt17 ? p1[16:0] : {1'b0, p1[15:0]};
     assign wr_len = 8'(32'd2 + ((32'(p1[15:0]) + 32'd3) >> 2));
@@ -179,9 +224,19 @@ module pod_cmd
     assign count_bad = (n_req == '0) ||
         (cnt17 ? (p1[31:17] != '0 || n_req > 17'h1_0000) : (n_req > 17'(pMAX_RW_BYTES)));
 
+    // Checks on p1 registered ahead of S_DECODE (timing): p1 is loaded at fetch count 2, three
+    // clocks before S_DECODE reads these, and the header (code, len) is stable since S_IDLE.
+    // p2 (fetch count 3) likewise, two clocks ahead.
+    logic count_bad_q, end_lt_base_q, wr_len_bad_q, p2_hi_q;
+    always_ff @(posedge i_clk) begin
+        count_bad_q   <= count_bad;
+        end_lt_base_q <= p1[15:0] < p0[15:0];
+        wr_len_bad_q  <= len != wr_len;
+        p2_hi_q       <= p2[31:4] != '0;
+    end
+
     always_comb begin
         known        = 1'b1;
-        later        = 1'b0;
         is_bus       = 1'b0;
         is_test      = 1'b0;
         uses_ba      = 1'b0;
@@ -207,6 +262,9 @@ module pod_cmd
                 exp_len = 8'd3;
                 is_set  = 1'b1;
             end
+            CMD_GET_IDLE:        d_rsp_len = 8'd4;
+            CMD_SET_IDLE:        exp_len = 8'd3;
+            CMD_GET_PINS:        d_rsp_len = 8'd3;
             CMD_GET_BUS:         d_rsp_len = 8'd1;
             CMD_SET_BUS:         exp_len = 8'd1;
             CMD_READ: begin
@@ -251,6 +309,9 @@ module pod_cmd
             CMD_GET_TEST_STATUS: d_rsp_len = 8'd8;
             CMD_STOP_TEST:       d_rsp_len = 8'd8;
             CMD_GET_TEST_ERRORS: d_rsp_len = 8'(i_test_log_count);
+            CMD_PIN_SHORT_TEST:  d_rsp_len = 8'd4;
+            CMD_SIG_CONFIG:      exp_len = 8'd3;
+            CMD_GET_SIGNATURE:   d_rsp_len = 8'd4;
             CMD_ECHO: begin
                 any_len   = 1'b1;
                 d_rsp_len = len;
@@ -258,39 +319,38 @@ module pod_cmd
             default:             known = 1'b0;
         endcase
 
-        // assigned codes not implemented yet
-        case (code)
-            CMD_GET_IDLE:       later = 1'b1;
-            CMD_SET_IDLE:       later = 1'b1;
-            CMD_GET_PINS:       later = 1'b1;
-            CMD_PIN_SHORT_TEST: later = 1'b1;
-            CMD_SIG_CONFIG:     later = 1'b1;
-            CMD_GET_SIGNATURE:  later = 1'b1;
-            default: begin
-            end
-        endcase
-
         if (!known) begin
             d_err      = 1'b1;
-            d_err_code = later ? ERR_NOT_IMPL : ERR_UNKNOWN_CMD;
+            d_err_code = ERR_UNKNOWN_CMD;
         end else if (!any_len && (code == CMD_WRITE ? (len < exp_len) : (len != exp_len))) begin
             d_err      = 1'b1;
             d_err_code = ERR_BAD_LENGTH;
-        end else if ((is_bus || is_test) && (o_mode != MODE_TEST)) begin
+        end else if ((is_bus || is_test || is_pt) && (o_mode != MODE_TEST)) begin
             d_err      = 1'b1;
             d_err_code = ERR_WRONG_MODE;
-        end else if ((is_bus || is_test || code == CMD_SET_MODE) && i_test_busy) begin
+        end else if ((is_bus || is_test || is_pt || code == CMD_SET_MODE) && i_test_busy) begin
             d_err      = 1'b1;
             d_err_code = ERR_BUSY;
+        end else if (is_pt && !i_tgt_pwr_ok) begin
+            d_err      = 1'b1;
+            d_err_code = ERR_NO_POWER;
+        end else if (code == CMD_SET_IDLE && p0[9]) begin
+            d_err        = 1'b1;  // watchdog space: memory or I/O only
+            d_err_code   = ERR_BAD_PARAM;
+            d_err_detail = 8'd0;
+        end else if (code == CMD_SIG_CONFIG && p2_hi_q) begin
+            d_err        = 1'b1;  // sample delay 0..15
+            d_err_code   = ERR_BAD_PARAM;
+            d_err_detail = 8'd2;
         end else if (uses_ba && ((space == 2'd3) || (ba_write && space == SPACE_M1))) begin
             d_err        = 1'b1;
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd0;
-        end else if (uses_ba && count_bad) begin
+        end else if (uses_ba && count_bad_q) begin
             d_err        = 1'b1;
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd1;
-        end else if ((code == CMD_RAM_TEST || code == CMD_ROM_CRC) && (p1[15:0] < p0[15:0])) begin
+        end else if ((code == CMD_RAM_TEST || code == CMD_ROM_CRC) && end_lt_base_q) begin
             d_err        = 1'b1;
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd1;
@@ -298,7 +358,7 @@ module pod_cmd
             d_err        = 1'b1;
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd2;
-        end else if (code == CMD_WRITE && len != wr_len) begin
+        end else if (code == CMD_WRITE && wr_len_bad_q) begin
             d_err      = 1'b1;
             d_err_code = ERR_BAD_LENGTH;
         end else if (code == CMD_SET_MODE && p0[3:0] == MODE_RUN) begin
@@ -365,7 +425,7 @@ module pod_cmd
     msg_data_t       rsp_word;
 
     // response layout, decoded once in S_DECODE (keeps the word mux shallow)
-    typedef enum logic [2:0] {
+    typedef enum logic [3:0] {
         R_BS,         // bus status word (READ / WRITE / FILL)
         R_ERR,
         R_STATUS,
@@ -373,7 +433,11 @@ module pod_cmd
         R_CLOCK,
         R_CLOCK_CFG,
         R_BUS,
-        R_TEST
+        R_TEST,
+        R_IDLE,
+        R_PINS,
+        R_PT,
+        R_SIG
     } rsel_t;
     rsel_t           rsel;
     rsel_t           d_rsel;
@@ -384,6 +448,40 @@ module pod_cmd
 
     assign wi = widx[2:0];
 
+    // GET_IDLE / GET_PINS / PIN_SHORT_TEST / GET_SIGNATURE words, loaded every clock until S_RSP
+    // starts and then held (keeps the per-word mux in S_RSP narrow)
+    msg_data_t ext_w[4];
+    always_ff @(posedge i_clk) begin
+        if (state != S_RSP) begin
+            case (rsel)
+                R_IDLE: begin
+                    ext_w[0] <= i_idle_w0;
+                    ext_w[1] <= i_idle_w1;
+                    ext_w[2] <= i_idle_w2;
+                    ext_w[3] <= i_idle_w3;
+                end
+                R_PINS: begin
+                    ext_w[0] <= i_pins_w0;
+                    ext_w[1] <= i_pins_w1;
+                    ext_w[2] <= i_pins_w2;
+                    ext_w[3] <= '0;
+                end
+                R_PT: begin
+                    ext_w[0] <= i_pt_w0;
+                    ext_w[1] <= i_pt_w1;
+                    ext_w[2] <= i_pt_w2;
+                    ext_w[3] <= i_pt_w3;
+                end
+                default: begin
+                    ext_w[0] <= i_sig_w0;
+                    ext_w[1] <= i_sig_w1;
+                    ext_w[2] <= i_sig_w2;
+                    ext_w[3] <= i_sig_w3;
+                end
+            endcase
+        end
+    end
+
     always_comb begin
         case (code)
             CMD_GET_STATUS:                     d_rsel = R_STATUS;
@@ -392,6 +490,10 @@ module pod_cmd
             CMD_GET_CLOCK_CFG:                  d_rsel = R_CLOCK_CFG;
             CMD_GET_BUS:                        d_rsel = R_BUS;
             CMD_GET_TEST_STATUS, CMD_STOP_TEST: d_rsel = R_TEST;
+            CMD_GET_IDLE:                       d_rsel = R_IDLE;
+            CMD_GET_PINS:                       d_rsel = R_PINS;
+            CMD_PIN_SHORT_TEST:                 d_rsel = R_PT;
+            CMD_GET_SIGNATURE:                  d_rsel = R_SIG;
             default:                            d_rsel = R_BS;
         endcase
         if (d_err) begin
@@ -402,7 +504,7 @@ module pod_cmd
     always_comb begin
         rsp_word = '0;
         case (rsel)
-            R_ERR:   rsp_word = {16'd0, err_detail, 8'(err_code)};
+            R_ERR: rsp_word = {16'd0, err_detail, 8'(err_code)};
             R_STATUS: begin
                 case (wi)
                     3'd0:
@@ -412,9 +514,9 @@ module pod_cmd
                     3'd1: rsp_word = i_git_hash;
                     3'd2:
                     rsp_word = {
-                        16'd0,
+                        i_tgt_mv,
                         4'd0,
-                        1'b0,
+                        i_tgt_pwr_ok,
                         i_test_busy,
                         i_src_internal,
                         i_tgt_present,
@@ -425,7 +527,7 @@ module pod_cmd
                     rsp_word = {8'd0, i_rsp_error_count, i_cmd_error_count, i_rx_error_count};
                 endcase
             end
-            R_MODE:  rsp_word = {28'd0, 4'(o_mode)};
+            R_MODE: rsp_word = {28'd0, 4'(o_mode)};
             R_CLOCK: begin
                 case (wi)
                     3'd0:
@@ -452,7 +554,7 @@ module pod_cmd
                     default: rsp_word = {8'd0, o_loss_timeout};
                 endcase
             end
-            R_BUS:   rsp_word = {8'd0, o_ireg, o_max_waits};
+            R_BUS: rsp_word = {8'd0, o_ireg, o_max_waits};
             R_TEST: begin
                 case (wi)
                     3'd0:
@@ -473,6 +575,7 @@ module pod_cmd
                     default: rsp_word = i_test_bs;
                 endcase
             end
+            R_IDLE, R_PINS, R_PT, R_SIG: rsp_word = ext_w[wi[1:0]];
             default: rsp_word = {bs_waits, 13'd0, bs_int, bs_lost, bs_wto};  // R_BS
         endcase
     end
@@ -488,7 +591,10 @@ module pod_cmd
 
     // commands whose success response has no payload
     logic no_payload;
-    assign no_payload = (code == CMD_SET_CLOCK_CFG) || (code == CMD_SET_BUS) || is_test_cmd;
+    assign no_payload = (code == CMD_SET_CLOCK_CFG) || (code == CMD_SET_BUS) ||
+        (code == CMD_SET_IDLE) || (code == CMD_SIG_CONFIG) || is_test_cmd;
+
+    logic pt_go;  // pin test started
 
     always_ff @(posedge i_clk) begin
         if (!i_rst_n) begin
@@ -529,6 +635,10 @@ module pod_cmd
             err_code           <= ERR_UNKNOWN_CMD;
             err_detail         <= '0;
             cidx               <= '0;
+            pt_go              <= 1'b0;
+            o_idle_set         <= 1'b0;
+            o_sig_set          <= 1'b0;
+            o_pt_start         <= 1'b0;
             o_cmd_complete     <= 1'b0;
             o_rsp_wr_en        <= 1'b0;
             o_rsp_wr_addr      <= '0;
@@ -562,6 +672,9 @@ module pod_cmd
             o_clk_clear    <= 1'b0;
             o_test_start   <= 1'b0;
             o_test_stop    <= 1'b0;
+            o_idle_set     <= 1'b0;
+            o_sig_set      <= 1'b0;
+            o_pt_start     <= 1'b0;
             if (wq_v) begin
                 o_rsp_wr_en   <= 1'b1;
                 o_rsp_wr_addr <= lpAW'(wq_addr);
@@ -617,7 +730,7 @@ module pod_cmd
                         state <= S_RSP;
                     end else begin
                         case (code)
-                            CMD_SET_MODE:  o_mode <= pod_mode_t'(p0[3:0]);
+                            CMD_SET_MODE:   o_mode <= pod_mode_t'(p0[3:0]);
                             CMD_SET_CLOCK_CFG: begin
                                 o_clk_src      <= clk_src_t'(p0[1:0]);
                                 o_clk_clear    <= p0[8];
@@ -652,7 +765,9 @@ module pod_cmd
                                         TEST_WRITE_LOOP;
                                 end
                             end
-                            CMD_STOP_TEST: o_test_stop <= 1'b1;
+                            CMD_STOP_TEST:  o_test_stop <= 1'b1;
+                            CMD_SET_IDLE:   o_idle_set <= 1'b1;
+                            CMD_SIG_CONFIG: o_sig_set <= 1'b1;
                             default: begin
                             end
                         endcase
@@ -678,6 +793,9 @@ module pod_cmd
                             state   <= S_COPY;
                         end else if (code == CMD_STOP_TEST) begin
                             state <= S_STOPWAIT;
+                        end else if (code == CMD_PIN_SHORT_TEST) begin
+                            pt_go <= 1'b0;
+                            state <= S_PT;
                         end else if (no_payload) begin
                             state <= S_SEND;  // no response payload
                         end else begin
@@ -734,6 +852,25 @@ module pod_cmd
                 S_STOPWAIT: begin
                     // the stop pulse went out on entry; report once the test has wound down
                     if (!i_test_busy && !o_test_stop) begin
+                        state <= S_RSP;
+                    end
+                end
+
+                S_PT: begin
+                    // start once the bus is idle (an idle-behaviour cycle may still be running)
+                    if (!pt_go && !i_bus_busy) begin
+                        o_pt_start <= 1'b1;
+                        pt_go      <= 1'b1;
+                    end
+                    if (i_pt_done) begin
+                        if (i_pt_aborted) begin
+                            rsp_err    <= 1'b1;  // target power lost during the test
+                            rsel       <= R_ERR;
+                            err_code   <= ERR_NO_POWER;
+                            err_detail <= 8'd0;
+                            rsp_len    <= 8'd1;
+                            wr_n       <= 8'd1;
+                        end
                         state <= S_RSP;
                     end
                 end

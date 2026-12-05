@@ -85,13 +85,16 @@ module tgt_clock
     logic tclk_s;  // synchronized level
     logic tclk_s_d;  // previous synchronized level
 
+    // no reset on tclk_ioe: an I/O-cell input register takes the pin directly
+    always_ff @(posedge i_clk) begin
+        tclk_ioe <= i_tgt_clk;
+    end
+
     always_ff @(posedge i_clk) begin
         if (!i_rst_n) begin
-            tclk_ioe <= 1'b0;
             tclk_s   <= 1'b0;
             tclk_s_d <= 1'b0;
         end else begin
-            tclk_ioe <= i_tgt_clk;
             tclk_s   <= tclk_ioe;
             tclk_s_d <= tclk_s;
         end

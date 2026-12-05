@@ -8,6 +8,12 @@
 //                              v          | ce_rise / ce_fall
 //                          tgt_clock <- target CLK
 //
+// Bus masters, in priority order: pod_test (background tests, while busy), pod_cmd (bus
+// commands), pod_idle (watchdog kick / DRAM refresh, only with nothing else going on). An owner
+// FIFO records the master of every accepted request, so each z80_bus o_done goes to the master
+// whose cycle it was, and the cycle in flight is known (pod_sig samples only test cycles).
+// pin_test takes over the target pins (through the top level) while the bus is idle.
+//
 // All in the i_clk (sys_clk) domain. Target pins are as seen by the FPGA core: the top level adds
 // the I/O cell registers, tri-state and level translation.
 module pod_core
@@ -22,6 +28,10 @@ module pod_core
 
     input wire [23:0] i_fw_version,  // {major, minor, patch}
     input wire [31:0] i_git_hash,
+
+    // target supply (tgt_power at the top level; tie to 0 when not measured)
+    input wire        i_tgt_pwr_ok,
+    input wire [15:0] i_tgt_mv,
 
     // handheld link
     input  wire  i_link_rx,
@@ -40,6 +50,21 @@ module pod_core
     output logic        o_rfsh_n,
     input  wire  [ 7:0] i_data,
     input  wire         i_wait_n,
+
+    // pin levels at the FPGA pads (GET_PINS, pin test); i_data and i_wait_n above are the others
+    input wire [15:0] i_pad_addr,
+    input wire [ 7:0] i_pad_ctrl,  // {/BUSACK, /HALT, /RFSH, /WR, /RD, /IORQ, /MREQ, /M1}
+    input wire        i_int_n,
+    input wire        i_nmi_n,
+    input wire        i_reset_n,
+    input wire        i_busreq_n,
+    input wire        i_probe,     // probe level from the handheld (asynchronous)
+
+    // pin test override of the target pins and translators (top level)
+    output logic        o_pt_active,
+    output logic        o_pt_drive,   // groups D, A lo, A hi, CPU out: 1 = drive, 0 = read
+    output logic [31:0] o_pt_value,   // {ctrl, D, A}
+    input  wire  [ 3:0] i_xlat_ready, // those four groups on in the requested direction
 
     // status
     output logic      o_link_active,
@@ -108,7 +133,7 @@ module pod_core
         .o_ce_rise     (ce_rise),
         .o_ce_fall     (ce_fall),
         .o_src_internal(o_src_internal),
-        .o_tgt_level   (),
+        .o_tgt_level   (tgt_level),
         .o_tgt_present (o_tgt_present),
         .o_tgt_lost    (tgt_lost),
         .o_glitch      (),
@@ -149,6 +174,35 @@ module pod_core
     logic [31:0] ts_bs, ts_log_rd_data;
     logic [5:0] ts_log_count;
     logic [4:0] ts_log_rd_addr;
+    // bus arbitration (owner of each request)
+    typedef enum logic [1:0] {
+        OWN_CMD,
+        OWN_TEST,
+        OWN_IDLE
+    } owner_t;
+    owner_t sel;
+    logic w_req_valid, w_req_ready;  // pod_idle
+    bus_op_t        w_req_op;
+    logic    [15:0] w_req_addr;
+    logic    [ 7:0] w_req_wdata;
+    logic cmd_active, pt_busy, idle_allow;
+    owner_t own_q[4];
+    logic [1:0] own_wp, own_rp;
+    owner_t own_head;
+    logic done_c, done_t, done_i;
+    msg_data_t cfg_w0, cfg_w1, cfg_w2;
+    logic idle_set, sig_set;
+    logic [31:0] idle_w0, idle_w1, idle_w2, idle_w3;
+    logic bus_sample, pass_end;
+    logic [15:0] cyc_addr;
+    logic [31:0] sig_w0, sig_w1, sig_w2, sig_w3;
+    logic [31:0] pins_s1, pins_s;  // {ctrl, D, A}
+    logic [5:0] in_s1, in_s;  // {probe, /BUSREQ, /RESET, /NMI, /INT, /WAIT}
+    logic tgt_level;
+    logic pt_done, pt_aborted;
+    logic [31:0] pt_low, pt_high, pt_first_read;
+    logic [7:0] pt_nfail, pt_first_k;
+    logic pt_start;
 
     z80_bus u_z80_bus (
         .i_clk         (i_clk),
@@ -171,6 +225,8 @@ module pod_core
         .o_busy        (bus_busy),
         .o_tstate      (),
         .o_rreg        (),
+        .o_sample      (bus_sample),
+        .o_cyc_addr    (cyc_addr),
         .o_addr        (o_addr),
         .o_data        (o_data),
         .o_data_oe     (o_data_oe),
@@ -194,6 +250,8 @@ module pod_core
         .i_rst_n           (i_rst_n),
         .i_fw_version      (i_fw_version),
         .i_git_hash        (i_git_hash),
+        .i_tgt_pwr_ok      (i_tgt_pwr_ok),
+        .i_tgt_mv          (i_tgt_mv),
         .i_cmd_valid       (cmd_valid),
         .i_cmd_hdr         (cmd_hdr),
         .o_cmd_complete    (cmd_complete),
@@ -225,11 +283,11 @@ module pod_core
         .o_max_waits       (max_waits),
         .o_ireg            (ireg),
         .o_bus_req_valid   (c_req_valid),
-        .i_bus_req_ready   (req_ready),
+        .i_bus_req_ready   (req_ready && (sel == OWN_CMD)),
         .o_bus_req_op      (c_req_op),
         .o_bus_req_addr    (c_req_addr),
         .o_bus_req_wdata   (c_req_wdata),
-        .i_bus_done        (done),
+        .i_bus_done        (done_c),
         .i_bus_rdata       (rdata),
         .i_bus_waits       (waits),
         .i_bus_wait_timeout(wait_timeout),
@@ -262,6 +320,31 @@ module pod_core
         .i_test_log_count  (ts_log_count),
         .o_test_log_rd_addr(ts_log_rd_addr),
         .i_test_log_rd_data(ts_log_rd_data),
+        .i_pins_w0         ({8'd0, pins_s[23:0]}),
+        .i_pins_w1         ({24'd0, pins_s[31:24]}),
+        .i_pins_w2         ({25'd0, in_s[5], tgt_level, in_s[4:0]}),
+        .o_cfg_w0          (cfg_w0),
+        .o_cfg_w1          (cfg_w1),
+        .o_cfg_w2          (cfg_w2),
+        .o_idle_set        (idle_set),
+        .i_idle_w0         (idle_w0),
+        .i_idle_w1         (idle_w1),
+        .i_idle_w2         (idle_w2),
+        .i_idle_w3         (idle_w3),
+        .o_sig_set         (sig_set),
+        .i_sig_w0          (sig_w0),
+        .i_sig_w1          (sig_w1),
+        .i_sig_w2          (sig_w2),
+        .i_sig_w3          (sig_w3),
+        .o_pt_start        (pt_start),
+        .i_pt_done         (pt_done),
+        .i_pt_aborted      (pt_aborted),
+        .i_pt_w0           (pt_low),
+        .i_pt_w1           (pt_high),
+        .i_pt_w2           ({16'd0, pt_first_k, pt_nfail}),
+        .i_pt_w3           (pt_first_read),
+        .i_bus_busy        (bus_busy),
+        .o_active          (cmd_active),
         .o_mode            (o_mode)
     );
 
@@ -291,6 +374,7 @@ module pod_core
         .o_err_stopped (ts_err_stopped),
         .o_crc_changed (ts_crc_changed),
         .o_passes      (ts_passes),
+        .o_pass_end    (pass_end),
         .o_err_count   (ts_err_count),
         .o_first_err   (ts_first_err),
         .o_last_err    (ts_last_err),
@@ -301,22 +385,154 @@ module pod_core
         .i_log_rd_addr (ts_log_rd_addr),
         .o_log_rd_data (ts_log_rd_data),
         .o_req_valid   (t_req_valid),
-        .i_req_ready   (req_ready),
+        .i_req_ready   (req_ready && (sel == OWN_TEST)),
         .o_req_op      (t_req_op),
         .o_req_addr    (t_req_addr),
         .o_req_wdata   (t_req_wdata),
-        .i_done        (done),
+        .i_done        (done_t),
         .i_rdata       (rdata),
         .i_waits       (waits),
         .i_wait_timeout(wait_timeout),
         .i_clk_lost    (clk_lost)
     );
 
-    // pod_cmd rejects bus commands (ERR_BUSY) while a test runs, so ownership is simply test_busy
-    assign req_valid = test_busy ? t_req_valid : c_req_valid;
-    assign req_op    = test_busy ? t_req_op : c_req_op;
-    assign req_addr  = test_busy ? t_req_addr : c_req_addr;
-    assign req_wdata = test_busy ? t_req_wdata : c_req_wdata;
+    // ────────────────────────────────────────────────
+    // Bus arbitration
+    // ────────────────────────────────────────────────
+    // pod_cmd rejects bus commands (ERR_BUSY) while a test runs, and pod_idle only runs with no
+    // command and no test, so the master is fixed while it issues requests.
+
+    assign sel = test_busy ? OWN_TEST : cmd_active ? OWN_CMD : OWN_IDLE;
+
+    always_comb begin
+        case (sel)
+            OWN_TEST: begin
+                req_valid = t_req_valid;
+                req_op    = t_req_op;
+                req_addr  = t_req_addr;
+                req_wdata = t_req_wdata;
+            end
+            OWN_CMD: begin
+                req_valid = c_req_valid;
+                req_op    = c_req_op;
+                req_addr  = c_req_addr;
+                req_wdata = c_req_wdata;
+            end
+            default: begin
+                req_valid = w_req_valid;
+                req_op    = w_req_op;
+                req_addr  = w_req_addr;
+                req_wdata = w_req_wdata;
+            end
+        endcase
+    end
+    assign w_req_ready = req_ready && (sel == OWN_IDLE);
+
+    // owner of each request in flight (z80_bus holds at most two: the active and a pending one)
+
+    assign own_head    = own_q[own_rp];
+    assign done_c      = done && (own_head == OWN_CMD);
+    assign done_t      = done && (own_head == OWN_TEST);
+    assign done_i      = done && (own_head == OWN_IDLE);
+
+    always_ff @(posedge i_clk) begin
+        if (!i_rst_n) begin
+            own_wp <= '0;
+            own_rp <= '0;
+        end else begin
+            if (req_valid && req_ready) begin
+                own_q[own_wp] <= sel;
+                own_wp        <= own_wp + 1'b1;
+            end
+            if (done) begin
+                own_rp <= own_rp + 1'b1;
+            end
+        end
+    end
+
+    // ────────────────────────────────────────────────
+    // Idle behaviours
+    // ────────────────────────────────────────────────
+
+    assign idle_allow = (o_mode == MODE_TEST) && !cmd_active && !test_busy && !pt_busy;
+
+    pod_idle #(
+        .pCLK_HZ(pCLK_HZ)
+    ) u_pod_idle (
+        .i_clk      (i_clk),
+        .i_rst_n    (i_rst_n),
+        .i_set      (idle_set),
+        .i_w0       (cfg_w0),
+        .i_w1       (cfg_w1),
+        .i_w2       (cfg_w2),
+        .o_w0       (idle_w0),
+        .o_w1       (idle_w1),
+        .o_w2       (idle_w2),
+        .o_w3       (idle_w3),
+        .i_allow    (idle_allow),
+        .o_req_valid(w_req_valid),
+        .i_req_ready(w_req_ready),
+        .o_req_op   (w_req_op),
+        .o_req_addr (w_req_addr),
+        .o_req_wdata(w_req_wdata),
+        .i_done     (done_i)
+    );
+
+    // ────────────────────────────────────────────────
+    // Signature analysis
+    // ────────────────────────────────────────────────
+
+    pod_sig u_pod_sig (
+        .i_clk       (i_clk),
+        .i_rst_n     (i_rst_n),
+        .i_set       (sig_set),
+        .i_w0        (cfg_w0),
+        .i_w1        (cfg_w1),
+        .i_w2        (cfg_w2),
+        .i_probe     (i_probe),
+        .i_strobe    (bus_sample),
+        .i_qual      (own_head == OWN_TEST),
+        .i_addr      (cyc_addr),
+        .i_test_start(t_start),
+        .i_pass_end  (pass_end),
+        .i_test_busy (test_busy),
+        .o_w0        (sig_w0),
+        .o_w1        (sig_w1),
+        .o_w2        (sig_w2),
+        .o_w3        (sig_w3)
+    );
+
+    // ────────────────────────────────────────────────
+    // Pin levels (GET_PINS) and pin test
+    // ────────────────────────────────────────────────
+    // 2-flop synchronizers; the pads are asynchronous to sys_clk whatever drives them
+
+    always_ff @(posedge i_clk) begin
+        pins_s1 <= {i_pad_ctrl, i_data, i_pad_addr};
+        pins_s  <= pins_s1;
+        in_s1   <= {i_probe, i_busreq_n, i_reset_n, i_nmi_n, i_int_n, i_wait_n};
+        in_s    <= in_s1;
+    end
+
+    pin_test u_pin_test (
+        .i_clk       (i_clk),
+        .i_rst_n     (i_rst_n),
+        .i_start     (pt_start),
+        .i_enable    (i_tgt_pwr_ok),
+        .o_busy      (pt_busy),
+        .o_done      (pt_done),
+        .o_aborted   (pt_aborted),
+        .o_active    (o_pt_active),
+        .o_drive     (o_pt_drive),
+        .o_value     (o_pt_value),
+        .i_ready     (i_xlat_ready),
+        .i_pins      (pins_s),
+        .o_low       (pt_low),
+        .o_high      (pt_high),
+        .o_nfail     (pt_nfail),
+        .o_first_k   (pt_first_k),
+        .o_first_read(pt_first_read)
+    );
 
 endmodule
 

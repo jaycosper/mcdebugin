@@ -111,6 +111,68 @@ module tb_pod_core;
         if (!wr_n && !iorq_n) io[addr[7:0]] = din;
     end
 
+    // watchdog kicks (memory writes to 0x4000) and M1 cycles seen by the board
+    logic kick_wr;
+    int n_kick = 0, n_m1 = 0;
+    assign kick_wr = !wr_n && !mreq_n && (addr == 16'h4000);
+    always @(posedge kick_wr) n_kick++;
+    always @(negedge m1_n) n_m1++;
+
+    // CPU inputs and the probe (probe_mode 0: A3, the stimulus address bit; 1: unrelated noise)
+    logic int_n = 1'b1, nmi_n = 1'b1, reset_n = 1'b1, busreq_n = 1'b1;
+    logic noise = 1'b0, probe;
+    bit probe_mode = 1'b0;
+    always #137.3 noise = ~noise;
+    assign probe = probe_mode ? noise : addr[3];
+
+    // ────────────────────────────────────────────────
+    // Translators and target-side lines for the pin test
+    // ────────────────────────────────────────────────
+    // tgt_xlat as on the board; a line holds its level while nobody drives it (bus capacitance).
+    // Faults: stuck-at masks, and one short (wired AND) between lines sh_a and sh_b.
+    logic pwr_ok = 1'b1;
+    logic pt_active, pt_drive;
+    logic [31:0] pt_value;
+    logic [4:0] tx_drive, tx_dir, tx_oe_n, tx_ready;
+    logic [31:0] line = '0, stuck0 = '0, stuck1 = '0;
+    bit sh_en = 1'b0;
+    int sh_a = 0, sh_b = 0;
+
+    assign tx_drive = {1'b0, pt_active ? {4{pt_drive}} : {3'b111, data_oe}};
+    tgt_xlat #(
+        .pGROUPS(5),
+        .pGAP   (1)
+    ) u_xlat (
+        .i_clk   (clk),
+        .i_rst_n (rst_n),
+        .i_enable(pwr_ok),
+        .i_drive (tx_drive),
+        .o_dir   (tx_dir),
+        .o_oe_n  (tx_oe_n),
+        .o_pad_oe(),
+        .o_ready (tx_ready)
+    );
+
+    function automatic int grp(int b);
+        if (b < 8) return 1;  // A lo
+        if (b < 16) return 2;  // A hi
+        if (b < 24) return 0;  // data
+        return 3;  // CPU outputs
+    endfunction
+
+    always @(posedge clk) begin
+        automatic logic [31:0] l = line;
+        for (int b = 0; b < 32; b++) begin
+            if (!tx_oe_n[grp(b)] && tx_dir[grp(b)]) l[b] = pt_value[b];
+        end
+        l = (l & ~stuck0) | stuck1;
+        if (sh_en) begin
+            l[sh_a] = l[sh_a] & l[sh_b];
+            l[sh_b] = l[sh_a];
+        end
+        line <= l;
+    end
+
     // ────────────────────────────────────────────────
     // DUT
     // ────────────────────────────────────────────────
@@ -126,6 +188,8 @@ module tb_pod_core;
         .i_rst_n       (rst_n),
         .i_fw_version  (24'h01_02_03),
         .i_git_hash    (32'hABCD_EF10),
+        .i_tgt_pwr_ok  (pwr_ok),
+        .i_tgt_mv      (16'd4987),
         .i_link_rx     (host_tx),
         .o_link_tx     (dut_tx),
         .i_tgt_clk     (tgt_clk),
@@ -138,8 +202,20 @@ module tb_pod_core;
         .o_rd_n        (rd_n),
         .o_wr_n        (wr_n),
         .o_rfsh_n      (rfsh_n),
-        .i_data        (din),
+        .i_data        (pt_active ? line[23:16] : din),
         .i_wait_n      (wait_n),
+        .i_pad_addr    (pt_active ? line[15:0] : addr),
+        .i_pad_ctrl    (pt_active ? line[31:24] :
+                        {2'b11, rfsh_n, wr_n, rd_n, iorq_n, mreq_n, m1_n}),
+        .i_int_n       (int_n),
+        .i_nmi_n       (nmi_n),
+        .i_reset_n     (reset_n),
+        .i_busreq_n    (busreq_n),
+        .i_probe       (probe),
+        .o_pt_active   (pt_active),
+        .o_pt_drive    (pt_drive),
+        .o_pt_value    (pt_value),
+        .i_xlat_ready  (tx_ready[3:0]),
         .o_link_active (link_active),
         .o_tgt_present (tgt_present),
         .o_src_internal(src_internal),
@@ -335,6 +411,16 @@ module tb_pod_core;
         return c;
     endfunction
 
+    // HP 5004A signature of the probe = A3 over n cycles at a0, a0+1, ...
+    function automatic logic [15:0] ref_sig(logic [15:0] a0, int n);
+        logic [15:0] q = '0;
+        for (int i = 0; i < n; i++) begin
+            automatic logic [15:0] a = a0 + 16'(i);
+            q = {q[14:0], a[3] ^ q[6] ^ q[8] ^ q[11] ^ q[15]};
+        end
+        return q;
+    endfunction
+
     // expected GET_TEST_STATUS word 0
     function automatic logic [31:0] st0(test_kind_t k, bit running, bit done, bit err_stop,
                                         bit crc_chg);
@@ -374,8 +460,8 @@ module tb_pod_core;
         if (rpl.size() == 4) begin
             check(rpl[0] == 32'h03_02_01_01, $sformatf("status w0 %h", rpl[0]));
             check(rpl[1] == 32'hABCD_EF10, "status w1 (git hash)");
-            check(rpl[2] == 32'h0000_0100, $sformatf("status w2 %h (mode TEST, clock present)",
-                                                     rpl[2]));
+            check(rpl[2] == 32'h137B_0900, $sformatf(
+                  "status w2 %h (4987 mV, power, mode TEST, clock present)", rpl[2]));
             check(rpl[3] == 32'h0, $sformatf("status w3 %h (link counters)", rpl[3]));
         end
         cmd(CMD_GET_MODE, pl);
@@ -467,8 +553,6 @@ module tb_pod_core;
         pl.delete();
         cmd(8'h55, pl);
         expect_err(8'h55, ERR_UNKNOWN_CMD, 0, "unassigned code");
-        cmd(CMD_GET_PINS, pl);
-        expect_err(CMD_GET_PINS, ERR_NOT_IMPL, 0, "GET_PINS");
         set_pl(1, 32'h0);
         cmd(CMD_GET_STATUS, pl);
         expect_err(CMD_GET_STATUS, ERR_BAD_LENGTH, 0, "GET_STATUS with a payload");
@@ -693,6 +777,187 @@ module tb_pod_core;
         expect_err(CMD_ROM_CRC, ERR_WRONG_MODE, 0, "ROM_CRC in STOP");
         set_pl(1, 32'(MODE_TEST));
         cmd(CMD_SET_MODE, pl);
+
+        // ─────────────────────────────────────────────
+        $display("Test 17: GET_PINS");
+        int_n    = 1'b0;
+        reset_n  = 1'b0;
+        busreq_n = 1'b1;
+        nmi_n    = 1'b1;
+        read_check(16'h1238, SPACE_MEM, 1);  // leaves A = 0x1238 (A3 = 1: probe high)
+        pl.delete();
+        cmd(CMD_GET_PINS, pl);
+        expect_ok(CMD_GET_PINS, 3, "GET_PINS");
+        if (rpl.size() == 3) begin
+            check(rpl[0][15:0] == 16'h1238, $sformatf("GET_PINS address %h", rpl[0][15:0]));
+            check(rpl[0][31:24] == 8'h00, "GET_PINS w0 reserved bits");
+            check(rpl[1] == 32'h0000_00FF, $sformatf("GET_PINS controls %h (all inactive)", rpl[1]));
+            check(rpl[2][4:0] == 5'b10101 && rpl[2][6] && rpl[2][31:7] == '0, $sformatf(
+                  "GET_PINS inputs %b (/WAIT 1 /INT 0 /NMI 1 /RESET 0 /BUSREQ 1, probe 1)",
+                  rpl[2][6:0]));
+        end
+        int_n   = 1'b1;
+        reset_n = 1'b1;
+
+        // ─────────────────────────────────────────────
+        $display("Test 18: idle behaviours: watchdog kick, DRAM refresh");
+        pl.delete();
+        cmd(CMD_GET_IDLE, pl);
+        expect_ok(CMD_GET_IDLE, 4, "GET_IDLE");
+        check(rpl.size() == 4 && rpl[0] == 0 && rpl[1] == 0 && rpl[2] == 0 && rpl[3] == 0,
+              $sformatf("GET_IDLE defaults %p", rpl));
+        // memory write 0xA5 to 0x4000 every 50 us
+        set_pl(3, 32'h00A5_0001, 32'h0000_4000, 32'd50);
+        n_kick = 0;
+        cmd(CMD_SET_IDLE, pl);
+        expect_ok(CMD_SET_IDLE, 0, "SET_IDLE");
+        #500_000;
+        pl.delete();
+        cmd(CMD_GET_IDLE, pl);
+        check(rpl.size() == 4 && rpl[0] == 32'h00A5_0001 && rpl[1] == 32'h4000 && rpl[2] == 50,
+              $sformatf("GET_IDLE read back %p", rpl));
+        $display("    500 us: %0d kicks seen, %0d counted by the pod", n_kick, rpl[3]);
+        check(n_kick >= 9 && n_kick <= 11, $sformatf("%0d kicks in 500 us at 50 us", n_kick));
+        check(rpl.size() == 4 && int'(rpl[3]) == n_kick, "kick count");
+        check(mem[16'h4000] == 8'hA5, "kick value");
+        // add refresh (M1 at 0x0100); bus commands and a test still see only their own cycles
+        set_pl(3, 32'h00A5_0003, 32'h0100_4000, 32'd50);
+        cmd(CMD_SET_IDLE, pl);
+        n_m1 = 0;
+        #100_000;
+        $display("    refresh: %0d M1 cycles in 100 us", n_m1);
+        check(n_m1 >= 60, $sformatf("only %0d refresh cycles in 100 us", n_m1));
+        for (int k = 0; k < 6; k++) read_check(16'($urandom_range(0, 16'hE000)), SPACE_MEM, 37);
+        write_check(16'h2300, SPACE_MEM, 64);
+        set_pl(3, 32'h7000, 32'h70FF, 32'd3);
+        cmd(CMD_ROM_CRC, pl);
+        expect_ok(CMD_ROM_CRC, 0, "ROM_CRC with refresh on");
+        wait_test();
+        check(rpl.size() == 8 && rpl[0] == st0(TEST_ROM_CRC, 0, 1, 0, 0) && rpl[1] == 3 &&
+              rpl[5] == ref_crc(16'h7000, 256), $sformatf("ROM_CRC with refresh: %p", rpl));
+        // STOP mode: no idle cycles
+        set_pl(1, 32'(MODE_STOP));
+        cmd(CMD_SET_MODE, pl);
+        #5_000;
+        n_m1 = 0;
+        #50_000;
+        check(n_m1 == 0, $sformatf("%0d M1 cycles in STOP mode", n_m1));
+        set_pl(1, 32'(MODE_TEST));
+        cmd(CMD_SET_MODE, pl);
+        set_pl(3, 32'h0000_0201, 32'h0, 32'd10);
+        cmd(CMD_SET_IDLE, pl);
+        expect_err(CMD_SET_IDLE, ERR_BAD_PARAM, 0, "SET_IDLE watchdog space M1");
+        set_pl(3, 32'h0, 32'h0, 32'h0);
+        cmd(CMD_SET_IDLE, pl);
+        #5_000;
+        n_m1   = 0;
+        n_kick = 0;
+        #100_000;
+        check(n_m1 == 0 && n_kick == 0, "idle cycles after SET_IDLE off");
+
+        // ─────────────────────────────────────────────
+        $display("Test 19: signature analysis");
+        pl.delete();
+        cmd(CMD_GET_SIGNATURE, pl);
+        expect_ok(CMD_GET_SIGNATURE, 4, "GET_SIGNATURE");
+        check(rpl.size() == 4 && rpl[0] == 0 && rpl[2] == 0, "signature before SIG_CONFIG");
+        // one window per pass, delay 2
+        set_pl(3, 32'h1, 32'h0, 32'd2);
+        cmd(CMD_SIG_CONFIG, pl);
+        expect_ok(CMD_SIG_CONFIG, 0, "SIG_CONFIG");
+        set_pl(3, ba(16'h1000, SPACE_MEM), 32'd64, 32'd4);
+        cmd(CMD_READ_LOOP, pl);
+        wait_test();
+        pl.delete();
+        cmd(CMD_GET_SIGNATURE, pl);
+        expect_ok(CMD_GET_SIGNATURE, 4, "GET_SIGNATURE");
+        if (rpl.size() == 4) begin
+            $display("    64-byte sweep: signature %h (expected %h), %0d samples, %0d windows",
+                     rpl[0][15:0], ref_sig(16'h1000, 64), rpl[1], rpl[2]);
+            check(rpl[0][15:0] == ref_sig(16'h1000, 64), "signature value");
+            check(rpl[0][21:16] == 6'b010011, $sformatf("signature flags %b (valid, stable, en)",
+                                                        rpl[0][21:16]));
+            check(rpl[1] == 64 && rpl[2] == 4 && rpl[3] == {16'd0, ref_sig(16'h1000, 64)},
+                  "signature samples / windows / first");
+        end
+        // address-qualified: 0x1008..0x1017 within each sweep
+        set_pl(3, 32'h3, 32'h1017_1008, 32'd0);
+        cmd(CMD_SIG_CONFIG, pl);
+        set_pl(3, ba(16'h1000, SPACE_MEM), 32'd64, 32'd2);
+        cmd(CMD_READ_LOOP, pl);
+        wait_test();
+        pl.delete();
+        cmd(CMD_GET_SIGNATURE, pl);
+        check(rpl.size() == 4 && rpl[0][15:0] == ref_sig(16'h1008, 16) && rpl[1] == 16 &&
+              rpl[2] == 2 && rpl[0][17:16] == 2'b11, $sformatf(
+              "address-qualified signature %p, expected %h x16, 2 windows", rpl,
+              ref_sig(16'h1008, 16)));
+        // unrelated probe signal: unstable
+        probe_mode = 1'b1;
+        set_pl(3, 32'h1, 32'h0, 32'd0);
+        cmd(CMD_SIG_CONFIG, pl);
+        set_pl(3, ba(16'h1000, SPACE_MEM), 32'd64, 32'd4);
+        cmd(CMD_READ_LOOP, pl);
+        wait_test();
+        pl.delete();
+        cmd(CMD_GET_SIGNATURE, pl);
+        check(rpl.size() == 4 && rpl[0][16] && rpl[0][18] && rpl[2] == 4, $sformatf(
+              "noise probe: not flagged as changed %p", rpl));
+        probe_mode = 1'b0;
+        set_pl(3, 32'h1, 32'h0, 32'd16);
+        cmd(CMD_SIG_CONFIG, pl);
+        expect_err(CMD_SIG_CONFIG, ERR_BAD_PARAM, 2, "SIG_CONFIG delay 16");
+
+        // ─────────────────────────────────────────────
+        $display("Test 20: pin short test");
+        pl.delete();
+        cmd(CMD_PIN_SHORT_TEST, pl);
+        expect_ok(CMD_PIN_SHORT_TEST, 4, "PIN_SHORT_TEST");
+        check(rpl.size() == 4 && rpl[0] == 0 && rpl[1] == 0 && rpl[2] == 0, $sformatf(
+              "clean board: %p", rpl));
+        read_check(16'h0200, SPACE_MEM, 16);  // bus still works afterwards
+        stuck0[5] = 1'b1;  // A5 stuck low
+        pl.delete();
+        cmd(CMD_PIN_SHORT_TEST, pl);
+        check(rpl.size() == 4 && rpl[0] == 32'h20 && rpl[1] == 0 && rpl[2] == {16'd0, 8'd5, 8'd24} &&
+              rpl[3] == 32'hFF00_0000, $sformatf("A5 stuck low: %p", rpl));
+        stuck0 = '0;
+        stuck1[26] = 1'b1;  // /IORQ stuck high
+        cmd(CMD_PIN_SHORT_TEST, pl);
+        check(rpl.size() == 4 && rpl[0] == 0 && rpl[1] == 32'h0400_0000 &&
+              rpl[2] == {16'd0, 8'd50, 8'd1}, $sformatf("/IORQ stuck high: %p", rpl));
+        stuck1 = '0;
+        sh_en  = 1'b1;  // D2-D3 shorted
+        sh_a   = 18;
+        sh_b   = 19;
+        cmd(CMD_PIN_SHORT_TEST, pl);
+        check(rpl.size() == 4 && rpl[0] == 32'h000C_0000 && rpl[1] == 0 &&
+              rpl[2] == {16'd0, 8'd18, 8'd4}, $sformatf("D2-D3 short: %p", rpl));
+        sh_en  = 1'b0;
+        pwr_ok = 1'b0;
+        cmd(CMD_PIN_SHORT_TEST, pl);
+        expect_err(CMD_PIN_SHORT_TEST, ERR_NO_POWER, 0, "PIN_SHORT_TEST without power");
+        pwr_ok = 1'b1;
+        #1_000;
+        // power lost during the test
+        fork
+            begin
+                #15_000;
+                pwr_ok = 1'b0;
+            end
+        join_none
+        cmd(CMD_PIN_SHORT_TEST, pl);
+        expect_err(CMD_PIN_SHORT_TEST, ERR_NO_POWER, 0, "PIN_SHORT_TEST power lost");
+        pwr_ok = 1'b1;
+        #1_000;
+        set_pl(1, 32'(MODE_STOP));
+        cmd(CMD_SET_MODE, pl);
+        pl.delete();
+        cmd(CMD_PIN_SHORT_TEST, pl);
+        expect_err(CMD_PIN_SHORT_TEST, ERR_WRONG_MODE, 0, "PIN_SHORT_TEST in STOP");
+        set_pl(1, 32'(MODE_TEST));
+        cmd(CMD_SET_MODE, pl);
+        read_check(16'h0300, SPACE_MEM, 8);
 
         // Final report
         $display("");

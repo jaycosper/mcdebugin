@@ -96,8 +96,10 @@ The core and test engine update their outputs on the `sys_clk` cycle after `ce_*
 | Edge detect → `ce_*` registered | 1 | 8 ns |
 | Core / test engine output register | 1 | 8 ns |
 | IOE output register | 1 | 8 ns |
-| Level translator (part TBD) | - | ~5–10 ns |
+| Level translator (SN74LVC245A, 33 Ω series) | - | ~5–10 ns |
 | **Target CLK edge → pod output pin** | | **~45–60 ns, ±4 ns jitter** |
+
+Data written by the pod starts 3 clocks (24 ns) later than this, because the data translator first turns around break-before-make (`tgt_xlat`: OE_n off, DIR, OE_n on).
 
 This is expected to beat a real Z80 at every grade up to the 10 MHz spec. It must still be checked against the datasheet per signal: address, `/MREQ`, `/IORQ`, `/RD`, `/WR`, `/M1`, `/RFSH` and data out each have their own delay and edge in the datasheet (`requirements.md` §9 item 13).
 

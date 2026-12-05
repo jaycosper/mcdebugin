@@ -2,6 +2,7 @@
 `default_nettype none
 
 import protocol_pkg::*;
+import version_pkg::*;
 
 module top (
     input logic i_clk,    // Clock input
@@ -18,8 +19,8 @@ module top (
     main_pll u_clk (
         .areset(!i_resetn),
         .inclk0(i_clk),
-        .c0    (sys_clk),    // 125MHz
-        .c1    (),           // 25MHz, unused since the UART link
+        .c0    (),           // 10 MHz, ADC clock (unused on the dev kit)
+        .c1    (sys_clk),    // 125 MHz
         .locked(sys_rst_n)
     );
 
@@ -58,8 +59,6 @@ module top (
     // Pod core: link, command dispatcher, target clock front end, Z80 bus engine.
     // The dev kit has no target connector yet: the target CLK is tied low (the pod runs on its
     // internal clock), reads return 0xFF, /WAIT is inactive and the bus outputs are unused.
-    localparam logic [23:0] lpFW_VERSION = 24'h00_01_00;  // 0.1.0
-    localparam logic [31:0] lpGIT_HASH = 32'h0;  // TODO: from the generated version package
 
     logic      link_active;
     logic      tgt_present;
@@ -70,7 +69,9 @@ module top (
         .i_clk         (sys_clk),
         .i_rst_n       (sys_rst_n),
         .i_fw_version  (lpFW_VERSION),
-        .i_git_hash    (lpGIT_HASH),
+        .i_git_hash    (lpGIT_ID),
+        .i_tgt_pwr_ok  (1'b0),          // no target power sense on the dev kit
+        .i_tgt_mv      (16'd0),
         .i_link_rx     (i_lvds_rx),
         .o_link_tx     (o_lvds_tx),
         .i_tgt_clk     (1'b0),
@@ -85,6 +86,17 @@ module top (
         .o_rfsh_n      (),
         .i_data        (8'hFF),
         .i_wait_n      (1'b1),
+        .i_pad_addr    (16'hFFFF),      // no target socket on the dev kit
+        .i_pad_ctrl    (8'hFF),
+        .i_int_n       (1'b1),
+        .i_nmi_n       (1'b1),
+        .i_reset_n     (1'b1),
+        .i_busreq_n    (1'b1),
+        .i_probe       (1'b0),
+        .o_pt_active   (),
+        .o_pt_drive    (),
+        .o_pt_value    (),
+        .i_xlat_ready  (4'hF),
         .o_link_active (link_active),
         .o_tgt_present (tgt_present),
         .o_src_internal(src_internal),
