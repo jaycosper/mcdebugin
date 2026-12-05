@@ -11,7 +11,8 @@
 //   6. round-trip latency of an 8-byte command (ECHO, empty)
 // Tests 1, 2, 4-6 run at boot; then a command line takes over (modules/cli, "help"), with these
 // extra commands: bringup (rerun the tests), soak (test 3), stats (link counters), link (LVDS
-// transceiver enables; on at boot).
+// transceiver enables; on at boot), pod (switch between the real pod on the link and an
+// on-chip fake pod with demo data, src/demo_pod.h, so every command can be tried without a pod).
 // LEDs: green toggles while soak round trips succeed and on each successful command, red latches
 // on any error (cleared by B1 or "bringup"), blue = clock from HSI (the ST-LINK 8 MHz MCO was not
 // found). B1 reruns the bring-up tests.
@@ -23,6 +24,7 @@
 #include "console.h"
 #include "crc32_mpeg2.h"
 #include "crc_hw.h"
+#include "demo_pod.h"
 #include "mcd_version.h"
 #include "pod_bringup.h"
 #include "pod_uart.h"
@@ -34,6 +36,8 @@
 
 static pod_client_t client;
 static pod_cmd_t cmd;
+static fake_pod_t fake;  // 128 KB of memory and I/O space
+static bool using_fake;
 
 static const char *pass_fail(bool ok) { return ok ? "PASS" : "FAIL"; }
 
@@ -236,6 +240,36 @@ static void link_command(cli_t *c, int argc, char **argv) {
                pod_uart_driver_on() ? "on" : "off", pod_uart_receiver_on() ? "on" : "off");
 }
 
+// Point the client at the real pod (USART6 link) or the on-chip fake pod. Client counters restart.
+static void select_pod(bool use_fake) {
+    if (use_fake && !using_fake) {
+        demo_pod_init(&fake);
+    }
+    using_fake = use_fake;
+    pod_client_init(&client, use_fake ? &fake.transport : pod_uart_transport(), crc_hw_words, NULL);
+    pod_cmd_init(&cmd, &client);
+}
+
+// pod [real|fake|reset|fault ...]
+static void pod_command(cli_t *c, int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "real") == 0) {
+        select_pod(false);
+    } else if (argc == 2 && strcmp(argv[1], "fake") == 0) {
+        select_pod(true);
+    } else if (argc > 1) {
+        if (!using_fake) {
+            cli_printf(c, "pod %s: only for the fake pod (pod fake)\r\n", argv[1]);
+            c->errors++;
+        } else if (!demo_pod_command(c, &fake, argc - 1, argv + 1)) {
+            cli_printf(c, "usage: pod [real | fake | reset | fault ...]\r\n");
+            c->errors++;
+        }
+        return;
+    }
+    cli_printf(c, "pod: %s\r\n",
+               using_fake ? "fake (on-chip, demo data; simulated time)" : "real (USART6 link)");
+}
+
 static bool app_commands(cli_t *c, int argc, char **argv) {
     if (strcmp(argv[0], "bringup") == 0) {
         run_suite();
@@ -250,6 +284,8 @@ static bool app_commands(cli_t *c, int argc, char **argv) {
         print_totals(NULL);
     } else if (strcmp(argv[0], "link") == 0) {
         link_command(c, argc, argv);
+    } else if (strcmp(argv[0], "pod") == 0) {
+        pod_command(c, argc, argv);
     } else {
         return false;
     }
@@ -273,8 +309,7 @@ int main(void) {
         bsp_clock_from_hse() ? "HSE" : "HSI (no ST-LINK MCO)");
 
     pod_uart_link_enable(true);
-    pod_client_init(&client, pod_uart_transport(), crc_hw_words, NULL);
-    pod_cmd_init(&cmd, &client);
+    select_pod(false);
     run_suite();
 
     static cli_t cli;
@@ -285,7 +320,10 @@ int main(void) {
         .extra_help =
             "  bringup                        rerun the link bring-up tests\r\n"
             "  soak [batches]                 random ECHOs until a key is pressed\r\n"
-            "  stats                          link and UART counters\r\n",
+            "  stats                          link and UART counters\r\n"
+            "  link [on|off] | link tx|rx on|off   LVDS transceiver enables\r\n"
+            "  pod [real|fake]                talk to the real pod (link) or a fake "
+            "one\r\n" DEMO_POD_HELP,
     };
     cli_init(&cli, &io, &cmd);
     console_printf("type help for commands\r\n");

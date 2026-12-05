@@ -9,3 +9,8 @@ target_link_libraries(mcd_test PRIVATE mcd_warnings)
 add_library(fake_pod STATIC ${TEST_DIR}/support/fake_pod.c)
 target_include_directories(fake_pod PUBLIC ${TEST_DIR}/support)
 target_link_libraries(fake_pod PUBLIC pod_client crc32_mpeg2 PRIVATE mcd_warnings)
+
+# Host simulator: the command line against the demo fake pod ("make sim", src/pod_sim.c)
+add_executable(pod_sim ${PROJECT_TOP_DIR}/src/pod_sim.c ${PROJECT_TOP_DIR}/src/demo_pod.c)
+target_include_directories(pod_sim PRIVATE ${PROJECT_TOP_DIR}/src)
+target_link_libraries(pod_sim PRIVATE cli fake_pod crc32_mpeg2 mcd_warnings)

@@ -49,6 +49,7 @@ make test                 # build + run all unit tests (CTest)
 make test-pod_client      # one module's tests
 make build                # firmware -> _build/target/{handheld,blinky}.elf / .bin / .hex
 make flash                # program the link bring-up image through the on-board probe (J-Link)
+make sim                  # command line against a fake pod in this terminal, no board needed
 make flash-blinky         # program the LED/console hello world
 make format | format-check | lint | precheck
 make clean                # rm _build;  make distclean also removes .deps (fetched CMSIS)
@@ -116,7 +117,18 @@ for decimal); a bus address is `[io:|m1:]addr[!]` (`!` = same address every cycl
 > rdloop io:40! 1       read port 40 until tstop (scope loop)
 > tstat / tstop / terrs
 > bringup | soak | stats | link [on|off]
+> pod fake              switch to the on-chip fake pod (demo data); pod real switches back
+> pod fault stuck0 08   fake pod only: inject a target fault (stuck0/stuck1 m, addrmask m,
+                        flaky a, clear); pod reset reloads the demo data
 ```
+
+The fake pod is `test/support/fake_pod.c` with demo contents (`src/demo_pod.h`): a "ROM" at
+0000-1FFF (reset stub, ASCII banner at 0010), zeroed "RAM" at 8000-87FF, I/O ports 10-13 =
+12 34 56 78, FF elsewhere. Its time is simulated, so timings it reports are not real.
+
+Without a board, `make sim` runs the same command line in your terminal against the same fake
+pod (`src/pod_sim.c`; Ctrl-D or `quit` exits). It also takes commands from a pipe:
+`printf 'rd 0 40\nromcrc 0 1fff 1\n' | _build/host/pod_sim`.
 
 LEDs: green toggles on soak round trips and successful commands, red latches on any error, blue
 means the clock fell back to HSI (no 8 MHz MCO from the probe; J-Link OB firmware does not provide
