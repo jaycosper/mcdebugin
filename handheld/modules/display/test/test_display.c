@@ -73,8 +73,49 @@ static void test_text_stops_at_edge(void) {
     TEST_ASSERT_EQ_INT(14, display_text(&mono.display, 0, 0, "0123456789ABCDEFG", DISPLAY_BLACK,
                                         DISPLAY_WHITE, 1));
     TEST_ASSERT_EQ_INT(0, display_text(&mono.display, 0, 41, "x", DISPLAY_BLACK, DISPLAY_WHITE, 1));
-    TEST_ASSERT_EQ_INT(1, display_text(&mono.display, 0, 40, "\x7f", DISPLAY_BLACK, DISPLAY_WHITE,
+    TEST_ASSERT_EQ_INT(1, display_text(&mono.display, 0, 40, "\x80", DISPLAY_BLACK, DISPLAY_WHITE,
                                        1));  // shown as '?'
+}
+
+// Up-down arrow glyph: centre column full height, ends of the arrow heads at rows 2 and 4.
+static void test_updown_glyph(void) {
+    setup();
+    display_text(&mono.display, 0, 0, DISPLAY_STR_UPDOWN, DISPLAY_BLACK, DISPLAY_WHITE, 1);
+    for (int y = 0; y < 7; y++) {
+        TEST_ASSERT(display_mono_pixel(&mono, 2, y));
+    }
+    TEST_ASSERT(display_mono_pixel(&mono, 0, 2));
+    TEST_ASSERT(!display_mono_pixel(&mono, 0, 3));
+    TEST_ASSERT(display_mono_pixel(&mono, 1, 1));
+}
+
+// Vertical text reads bottom to top: 'L' = 7F 40 40 40 40 (stem at column 0, foot at row 6).
+// Rotated counter-clockwise the stem becomes the bottom row of the cell, the foot the right
+// column; the cell is 8 wide and 6 high, its bottom left at (x, y).
+static void test_text_up(void) {
+    setup();
+    TEST_ASSERT_EQ_INT(
+        2, display_text_up(&mono.display, 10, 20, "LL", DISPLAY_BLACK, DISPLAY_WHITE, 1));
+    for (int x = 10; x < 17; x++) {
+        TEST_ASSERT(display_mono_pixel(&mono, x, 19));  // stem: bottom row of the first cell
+    }
+    TEST_ASSERT(!display_mono_pixel(&mono, 17, 19));  // row 7 of the glyph is blank
+    for (int y = 14; y < 20; y++) {
+        TEST_ASSERT(display_mono_pixel(&mono, 16, y) == (y >= 15));  // foot: glyph row 6
+    }
+    TEST_ASSERT(display_mono_pixel(&mono, 10, 13));  // second cell's stem, 6 rows up
+    TEST_ASSERT_EQ_INT(1, display_text_up(&mono.display, 0, 6, "LL", DISPLAY_BLACK, DISPLAY_WHITE,
+                                          1));  // stops at the top edge
+}
+
+static void test_rect_outline(void) {
+    setup();
+    display_rect(&mono.display, 10, 10, 10, 8, 2, DISPLAY_BLACK);
+    TEST_ASSERT(display_mono_pixel(&mono, 10, 10));
+    TEST_ASSERT(display_mono_pixel(&mono, 19, 17));
+    TEST_ASSERT(display_mono_pixel(&mono, 11, 13));
+    TEST_ASSERT(!display_mono_pixel(&mono, 12, 12));
+    TEST_ASSERT(!display_mono_pixel(&mono, 20, 10));
 }
 
 static void test_flush_only_when_dirty(void) {
@@ -88,6 +129,18 @@ static void test_flush_only_when_dirty(void) {
     TEST_ASSERT_EQ_INT(2, flushes);
 }
 
+static void test_fb16(void) {
+    static uint16_t px[20 * 10];
+    display_fb16_t f;
+    display_fb16_init(&f, px, 20, 10);
+    display_fill_rect(&f.display, 18, 8, 5, 5, DISPLAY_RED);  // clipped
+    TEST_ASSERT_EQ_U32(DISPLAY_RED, display_fb16_pixel(&f, 19, 9));
+    TEST_ASSERT_EQ_U32(0, display_fb16_pixel(&f, 17, 9));
+    display_text(&f.display, 0, 0, "H", DISPLAY_GREEN, DISPLAY_BLUE, 1);
+    TEST_ASSERT_EQ_U32(DISPLAY_GREEN, display_fb16_pixel(&f, 0, 0));
+    TEST_ASSERT_EQ_U32(DISPLAY_BLUE, display_fb16_pixel(&f, 1, 0));
+}
+
 int main(void) {
     RUN_TEST(test_mono_layout);
     RUN_TEST(test_any_colour_is_ink);
@@ -96,5 +149,9 @@ int main(void) {
     RUN_TEST(test_text_scale_and_colours);
     RUN_TEST(test_text_stops_at_edge);
     RUN_TEST(test_flush_only_when_dirty);
+    RUN_TEST(test_updown_glyph);
+    RUN_TEST(test_text_up);
+    RUN_TEST(test_rect_outline);
+    RUN_TEST(test_fb16);
     return TEST_REPORT();
 }

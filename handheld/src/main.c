@@ -16,9 +16,10 @@
 // LEDs: green toggles while soak round trips succeed and on each successful command, red latches
 // on any error (cleared by B1 or "bringup"), blue = clock from HSI (the ST-LINK 8 MHz MCO was not
 // found). B1 reruns the bring-up tests.
-// Display (src/screen.h, docs/display.md): the connection state and pod status
-// (modules/ui_status), polled with GET_STATUS every 0.5 s while the command line is idle. The
-// panel is chosen at build time (MCD_DISPLAY); "lcd" shows and sets its options.
+// Display (src/screen.h, docs/display.md): the screens of modules/ui_screens (home: status,
+// z80: pin monitor; "screen" switches), drawn from modules/ui_status, which polls the pod every
+// 0.5 s while the command line is idle. The panel is chosen at build time (MCD_DISPLAY); "lcd"
+// shows and sets its options.
 #include <stdio.h>
 #include <string.h>
 
@@ -32,6 +33,7 @@
 #include "pod_bringup.h"
 #include "pod_uart.h"
 #include "screen.h"
+#include "ui_screens.h"
 #include "ui_status.h"
 
 #define CYCLES_PER_US  (BSP_SYSCLK_HZ / 1000000u)
@@ -45,6 +47,8 @@ static pod_cmd_t cmd;
 static fake_pod_t fake;  // 128 KB of memory and I/O space
 static bool using_fake;
 static ui_status_t ui;
+static ui_screens_t screens;
+static uint32_t uptime_s;
 
 static const char *pass_fail(bool ok) { return ok ? "PASS" : "FAIL"; }
 
@@ -337,10 +341,25 @@ static void lcd_command(cli_t *c, int argc, char **argv) {
         c->errors++;
         return;
     }
-    ui_status_invalidate(&ui);  // settings or a test pattern may have changed the whole screen
-    ui_status_draw(&ui, screen);
+    ui_screens_invalidate(&screens);  // settings or a test pattern may have changed the screen
+    ui_screens_draw(&screens, &ui, screen);
     cli_printf(c, "status: %s, %lu polls, %lu failed\r\n", ui_conn_str(ui.conn),
                (unsigned long)ui.polls, (unsigned long)ui.fails);
+}
+
+// screen [home|z80]
+static void screen_select_command(cli_t *c, int argc, char **argv) {
+    ui_screen_t sc;
+    if (argc == 2 && ui_screen_parse(argv[1], &sc)) {
+        ui_screens_select(&screens, sc);
+        ui_screens_draw(&screens, &ui, screen);
+    } else if (argc != 1) {
+        cli_printf(c, "usage: screen [home|z80]\r\n");
+        c->errors++;
+        return;
+    }
+    cli_printf(c, "screen %s (%d x %d)\r\n", ui_screen_name(screens.screen), screen->width,
+               screen->height);
 }
 
 static bool app_commands(cli_t *c, int argc, char **argv) {
@@ -363,6 +382,8 @@ static bool app_commands(cli_t *c, int argc, char **argv) {
         rate_command(c, argc, argv);
     } else if (strcmp(argv[0], "lcd") == 0) {
         lcd_command(c, argc, argv);
+    } else if (strcmp(argv[0], "screen") == 0) {
+        screen_select_command(c, argc, argv);
     } else {
         return false;
     }
@@ -386,9 +407,10 @@ int main(void) {
         bsp_clock_from_hse() ? "HSE" : "HSI (no ST-LINK MCO)");
 
     screen = screen_init();
+    ui_screens_init(&screens, MCD_GIT_DIRTY ? MCD_GIT_SHA "+" : MCD_GIT_SHA);
     pod_uart_link_enable(true);
     select_pod(false);
-    ui_status_draw(&ui, screen);
+    ui_screens_draw(&screens, &ui, screen);
     run_suite();
 
     static cli_t cli;
@@ -401,7 +423,8 @@ int main(void) {
             "  soak [batches]                 random ECHOs until Esc / Ctrl-C\r\n"
             "  stats                          link and UART counters\r\n"
             "  rate [pins|status|echo] [n]    back-to-back command rate (default pins, #10000)\r\n"
-            "  lcd [help | panel options]     status display: panel, settings, poll counts\r\n"
+            "  screen [home|z80]              display screen: home (status), z80 (pin monitor)\r\n"
+            "  lcd [help | panel options]     display panel: settings, poll counts\r\n"
             "  link [on|off] | link tx|rx on|off   LVDS transceiver enables\r\n"
             "  pod [real|fake]                talk to the real pod (link) or a fake "
             "one\r\n" DEMO_POD_HELP,
@@ -413,6 +436,7 @@ int main(void) {
     bool button_was_down = false;
     unsigned errors_seen = 0;
     uint32_t last_us = bsp_now_us();
+    uint32_t uptime_mark_us = 0;  // TIM2 counts from boot
     for (;;) {
         // the fake pod's time follows real time while idle (background tests, watchdog kicks)
         uint32_t now_us = bsp_now_us();
@@ -422,9 +446,14 @@ int main(void) {
         if (now_us - last_us >= 1000u) {
             last_us = now_us;
         }
-        // status display: GET_STATUS every 0.5 s between commands (prints nothing)
+        // display: poll the pod every 0.5 s between commands (prints nothing), redraw what changed
+        if (now_us - uptime_mark_us >= 1000000u) {
+            uptime_mark_us += 1000000u;
+            uptime_s++;
+        }
         if (ui_status_poll(&ui, now_us, pod_uart_driver_on() && pod_uart_receiver_on())) {
-            ui_status_draw(&ui, screen);
+            screens.uptime_s = uptime_s;
+            ui_screens_draw(&screens, &ui, screen);
         }
         int ch = console_getc();
         if (ch >= 0) {

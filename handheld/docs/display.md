@@ -8,10 +8,11 @@ panel: `hw-spec.md` §2.2.
 
 ```
  src/main.c                    application: polls, decides when to redraw
-   │  uses screen.h + ui_status.h only
+   │  uses screen.h, ui_status.h, ui_screens.h only
    ▼
- modules/ui_status             status screen (connection state, pod status) ─┐
-   │  draws through display_t                                                │ portable C,
+ modules/ui_screens            screens: home, z80 monitor                    ─┐
+   │  reads the model, draws through display_t                               │
+ modules/ui_status             model: polls the pod; compact status screen   │ portable C,
    ▼                                                                         │ host unit tests
  modules/display               display_t interface, text (5x7 font),        │
    ▲                           1-bit framebuffer, display_bus_t type        ─┘
@@ -29,7 +30,8 @@ panel: `hw-spec.md` §2.2.
 |-------|---------|-------------|
 | Application | `src/main.c` | `screen.h`, `ui_status.h`; nothing about the panel |
 | Screen glue | `src/screen.h`, `src/screen_pcd8544.c`, `src/screen_st7796.c`, `src/screen_none.c` | one panel driver and the board bus |
-| Screens | `modules/ui_status` | `display_t`, pod status types |
+| Model | `modules/ui_status` | `pod_cmd` (GET_STATUS, GET_CLOCK, GET_PINS, GET_TEST_STATUS, GET_IDLE) |
+| Screens | `modules/ui_screens` (and the compact screen in `ui_status`) | `display_t`, the model |
 | Display interface | `modules/display` | nothing (no hardware, no allocation) |
 | Panel drivers | `modules/pcd8544`, `modules/st7796` | `display_t`, `display_bus_t`, the controller's command set |
 | Bus | `bsp/nucleo_f429zi/src/lcd_spi.c` | SPI1 and GPIO registers, `display_bus_t` |
@@ -95,6 +97,32 @@ What `main.c` calls:
 After every successful `lcd` command `main.c` calls `ui_status_invalidate()` and redraws, since a
 setting (rotation) or a test pattern may have changed the whole screen.
 
+## Screens
+
+`ui_status_poll()` refreshes the model every 0.5 s: GET_STATUS decides the connection state;
+while the pod answers, GET_CLOCK, 8 × GET_PINS (a line seen both high and low is *toggling*),
+GET_TEST_STATUS and GET_IDLE follow (~0.6 ms in all). `screen home|z80` selects what
+`ui_screens_draw()` shows:
+
+| Screen | TFT (≥ 240 px wide) | Small display (5110) |
+|--------|---------------------|----------------------|
+| `home` | title bar with link badge; POD (type, firmware, mode, pod link errors), TARGET (power, clock source and frequency, losses/glitches, bus A/D and probe, CPU inputs), TEST (kind, state, passes, errors, CRC or first error), IDLE (kick, refresh), LINK (handheld counters, polls), HANDHELD (firmware, uptime) | the compact `ui_status` screen |
+| `z80` | the sketch of 2026-12-06: CLK frequency top left, link badge top right (LINKED OK / FAKE POD / NO POD / LINK ERR / LINK OFF), a 40-pin DIP (notch left, pin 1 bottom left, pin numbers between the state boxes and the 76 px body, names inside with overbars for active-low pins) with a state box per pin, VCC / MODE / bus / test bottom left, connected board (name, HW, FW) bottom right | title, clock, A/D, M1 MREQ IORQ RD WR states, VCC and mode |
+
+Pin states: **H** red (high in all samples), **L** green (low in all samples), **↕** yellow
+(toggling), **?** light grey (no data, or the pod is not answering: stale data is not shown);
++5V and GND are grey (+5V is H when the pod reports target power good). The pod reports no
+hardware version yet, so HW shows n/a.
+
+Drawing is incremental: static parts (labels, chip outline) on the first draw after
+`ui_screens_select()` / `ui_screens_invalidate()` / a size change; afterwards a text field is sent
+only if its text or colours changed, a pin box only if its state changed. Text fields are padded
+to a fixed width, so the old text is always covered.
+
+Preview without hardware: `make sim`, then `screen z80` and `lcd ppm /tmp/z80.ppm` (480 × 320);
+`lcd` alone draws the 5110 version in the terminal. The screens are laid out for landscape
+480 × 320 only (`lcd rotate 1` or 3 on the ST7796); portrait is not supported.
+
 ## Adding a panel
 
 Worked example, now in the tree: the ST7796S 3.5" 480 × 320 TFT on the same SPI bus
@@ -143,7 +171,10 @@ The product display is still open (`hw-spec.md` §2.3); 8-bit colour is enough f
 - `make test`: `test_display` (framebuffer layout, clipping, glyphs, scaling, flush),
   `test_pcd8544` (init sequence, frame transfer, contrast), `test_ui_status` (screen text for each
   connection state against `fake_pod`, inverted title bar, scaling, margins).
-- `make sim`, then `lcd`: the status screen drawn in the terminal as the 5110 would show it.
+- `make test`: `test_ui_screens` (Z80 pin-out and states, both screens on 480 × 320, the 84 × 48
+  fallbacks, nothing sent when nothing changed).
+- `make sim`, then `lcd`: the selected screen drawn in the terminal as the 5110 would show it;
+  `lcd ppm <file>` writes the TFT version as an image.
 - On the board: `lcd` prints the panel, its settings and the poll counts; `lcd help` its options.
   The ST7796 build was run on the Nucleo without a panel (commands, timing); the 5110 build with
   its panel.
