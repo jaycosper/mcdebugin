@@ -87,9 +87,11 @@ the PLL against TIM2. First run on this board (2026-12-01): 180000000 cycles/s, 
 | Pod link RX (USART6_RX, pull-up) | PG9 | CN10 D0 |
 | Console (USART3, 115200 8N1) | PD8/PD9 | ST-LINK virtual COM port |
 
-USART6 runs at exactly 10 Mbit/s (`OVER8 = 1`, PCLK2 = 90 MHz). Connecting to the pod needs
-an SN65LVDS180 LVDS transceiver on the handheld side (decision and wiring: `docs/hw-spec.md`). To check the STM32 side alone, wire
-PG14 to PG9: each command comes back as itself, so the ECHO tests (1–3, 6) pass. Tests 4 and 5
+USART6 runs at exactly 10 Mbit/s (`OVER8 = 1`, PCLK2 = 90 MHz). The pod dev kit (EK-10M08E144)
+takes the link as a 3.3 V UART on its Arduino header: Nucleo D1 (PG14) → kit D0, kit D1 → Nucleo
+D0 (PG9), GND to GND, short wires; then all bring-up tests should pass. The LVDS step (an
+SN65LVDS180 on each side, Cat5e between them) and the real pod's wiring are in
+`docs/hw-spec.md` §1.5–1.6. To check the STM32 side alone, wire PG14 to PG9: each command comes back as itself, so the ECHO tests (1–3, 6) pass. Tests 4 and 5
 then report FAIL, because the loopback echoes the bad messages and has no command dispatcher.
 First loopback run on this board (2026-12-05, b472cd7): tests 1, 2 and 6 pass (8-byte ECHO
 round trip 14.56 µs average), 4 and 5 fail as expected, and `soak` ran 26,000 random ECHOs with no

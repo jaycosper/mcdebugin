@@ -19,7 +19,7 @@ Status of each item: **Decided**, **Proposed** (needs review or hardware check),
 | Pod power | Handheld supplies +5 V on the cable through an MCU-controlled load switch; link driver on whenever the pod is powered (§1.8) | Proposed 2026-12-05 |
 | Cable | 10-pin JST GH, pinout from the pod design (§1.8) | Proposed (pod design) |
 | Probe-level pair | Second LVDS driver, handheld → pod (§1.7) | Open |
-| Bench bring-up | Direct 3.3 V LVTTL wiring, short wires, no transceivers (§1.6) | Proposed |
+| Bench bring-up | EK-10M08E144 dev kit: 3.3 V UART on the Arduino header, then an SN65LVDS180 pair over Cat5e (§1.6) | Decided 2026-12-05 (pod side) |
 
 ### 1.2 The rate the handheld can actually use
 
@@ -123,24 +123,36 @@ SN65LVDS180 pins (D/PW package):
   catch moves to the handheld, which must drive the "handheld → pod" pair whenever the pod is
   powered (§1.8).
 
-### 1.6 Bench bring-up without transceivers
+### 1.6 Bench bring-up with the dev kit
 
-To test the protocol before the transceivers are fitted, wire the STM32 straight to the FPGA dev
-kit with 3.3 V single-ended signals:
+The EK-10M08E144 cannot do LVDS: one 3.3 V rail feeds all its I/O banks, and MAX 10 LVDS needs
+2.5 V (kit user guide 812857, Power Solution 1). So the kit's link is a **3.3 V LVTTL UART on its
+Arduino header** (`docs/pod-link-protocol.md` §7 "Dev-kit wiring", pod commit 3c1ad20). Parts:
+`fw/generic-pod/docs/bench-bom.md`.
 
-- PG14 (TX) → pod RX pin, pod TX pin → PG9 (RX), plus GND. Keep each signal next to its own ground
-  wire (twisted pair or adjacent ribbon conductors), under ~20–30 cm.
-- Optional 22–33 Ω series resistor at each driving end, to damp ringing.
-- The pod's two link pins must be assigned 3.3-V LVTTL in the Quartus project, in a 3.3 V bank.
-  That change is the pod side's to make (`fw/generic-pod/prj/top.tcl`).
-- Loopback test of the STM32 alone: jumper PG14 → PG9 (README "Running on the board").
+| Signal | Nucleo-F429ZI | EK-10M08E144 |
+|---|---|---|
+| Handheld → pod | D1 = PG14, USART6_TX (CN10) | D0 = J5.8, FPGA pin 74 (pod RX, weak pull-up) |
+| Pod → handheld | D0 = PG9, USART6_RX (CN10, pull-up) | D1 = J5.7, FPGA pin 75 (pod TX) |
+| Ground | GND (Arduino GND pins) | GND (Arduino GND pins) |
+
+**Step 1, direct wiring.** Male-to-male jumpers, short (≤ 20–30 cm), each next to a ground wire
+(twisted pair or adjacent ribbon conductors). Optional 22–33 Ω series resistor at each TX to damp
+ringing. This tests the protocol and the whole command set end to end. The handheld image needs
+no change: it drives PG14/PG9 directly, and the transceiver enables on PF15/PF14 then go nowhere.
+Expect all bring-up tests to pass, including 4 and 5, which fail on the PG14 → PG9 loopback.
+
+**Step 2, LVDS.** An SN65LVDS180 on each side, wired as §1.5 on the handheld, and on the kit side
+with DE tied high and RE tied low (D = kit D1, R = kit D0). 100 Ω across each receiver's A–B at the
+receiver; a 1 m Cat5e cable on RJ45 breakouts, one twisted pair per direction, + to + throughout.
+Also connect the two boards' grounds (a spare Cat5e pair, or the shared USB host). This tests the
+handheld transceiver, its enables, the termination and the cable. The pod's native LVDS receivers
+(and the fail-safe question of §1.8) can only be tested on the real pod board.
+
+Loopback test of the STM32 alone, no kit: jumper PG14 → PG9 (README "Nucleo-F429ZI bring-up").
 
 ### 1.7 Open items
 
-- **Dev-kit LVDS:** MAX 10 true LVDS needs its bank's VCCIO at 2.5 V (Intel MAX 10 LVDS user
-  guide; 3.3 V is unsupported and can damage the device). Confirm on the EK-10M08E144 schematic
-  which banks are 2.5 V before using the current LVDS pin locations (PIN_58/60). Intel's kit page
-  mentions an adjustable VCCIO only for bank 8. (Pod side.)
 - **Probe level pair** (handheld → pod, `requirements.md` §8.1): the pod has the receiver
   (`i_probe`, bank 3, 100 Ω at the FPGA; cable pins 9/10), so the handheld needs a second LVDS
   driver. Options: an SN65LVDS1 (single driver, SOT-23-5, simplest), a second SN65LVDS180 with
