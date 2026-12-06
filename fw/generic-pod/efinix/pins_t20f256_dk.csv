@@ -1,0 +1,57 @@
+signal,ball,type,kit connector
+osc_clk (50 MHz),L13,PLL_CLKIN,on board
+i_link_rx,P14/N13,"LVDS RX, 100 ohm on-chip termination",CON3.9/7
+i_probe,P12/N12,"LVDS RX, 100 ohm on-chip termination",CON3.19/17
+o_link_tx,N7/P7,LVDS TX,CON4.23/21
+tgt_a[0],F4,"inout, I/O regs",H4.3
+tgt_a[1],J5,"inout, I/O regs",H4.4
+tgt_a[2],G4,"inout, I/O regs",H4.5
+tgt_a[3],K4,"inout, I/O regs",H4.6
+tgt_a[4],C2,"inout, I/O regs",H4.7
+tgt_a[5],L2,"inout, I/O regs",H4.8
+tgt_a[6],F5,"inout, I/O regs",H4.9
+tgt_a[7],J4,"inout, I/O regs",H4.10
+tgt_a[8],E3,"inout, I/O regs",H4.11
+tgt_a[9],K3,"inout, I/O regs",H4.12
+tgt_a[10],E1,"inout, I/O regs",H4.13
+tgt_a[11],J3,"inout, I/O regs",H4.14
+tgt_a[12],D1,"inout, I/O regs",H4.15
+tgt_a[13],K1,"inout, I/O regs",H4.16
+tgt_a[14],F3,"inout, I/O regs",H4.17
+tgt_a[15],K2,"inout, I/O regs",H4.18
+tgt_d[0],E2,"inout, I/O regs",H4.19
+tgt_d[1],J2,"inout, I/O regs",H4.20
+tgt_d[2],C1,"inout, I/O regs",H4.21
+tgt_d[3],H5,"inout, I/O regs",H4.22
+tgt_d[4],F2,"inout, I/O regs",H4.23
+tgt_d[5],H1,"inout, I/O regs",H4.24
+tgt_d[6],G1,"inout, I/O regs",H4.25
+tgt_d[7],L1,"inout, I/O regs",H4.26
+tgt_c[0],F1,"inout, I/O regs",H4.27
+tgt_c[1],H3,"inout, I/O regs",H4.28
+tgt_c[2],G2,"inout, I/O regs",H4.29
+tgt_c[3],H2,"inout, I/O regs",H4.30
+tgt_c[4],G5,"inout, I/O regs",H4.31
+tgt_c[5],H4,"inout, I/O regs",H4.32
+tgt_c[6],G3,"inout, I/O regs",H4.33
+tgt_c[7],D8,"inout, I/O regs",H2.4
+i_tgt_clk_in,C8,"input, I/O reg",H2.5
+i_tgt_nmi_n_in,E7,"input, I/O reg",H2.9
+i_tgt_busreq_n_in,C5,"input, I/O reg",H2.10
+i_tgt_wait_n_in,C7,"input, I/O reg",H2.7
+i_tgt_int_n_in,D7,"input, I/O reg",H2.8
+i_tgt_reset_n_in,A8,"input, I/O reg",H2.11
+o_xlat_dir[0],B7,output,H2.14
+o_xlat_dir[1],A7,output,H2.15
+o_xlat_dir[2],E5,output,H2.17
+o_xlat_dir[3],B5,output,H2.18
+o_xlat_dir[4],C6,output,H2.19
+o_xlat_oe_n[0],A4,output,H2.20
+o_xlat_oe_n[1],E6,output,H2.21
+o_xlat_oe_n[2],A3,output,H2.22
+o_xlat_oe_n[3],D6,output,H2.23
+o_xlat_oe_n[4],E4,output,H2.24
+i_tgt_pwr_comp,A6,input,H2.12
+o_clk_dir,B6,output,H2.13
+o_led_n,D14,output,LED D3
+o_t80_obs,E13,output,LED D4

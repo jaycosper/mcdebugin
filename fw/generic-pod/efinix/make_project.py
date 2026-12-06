@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Write the Efinity project file pod_t13.xml for the trial (efinix/README.md).
 
-Usage: make_project.py [--device T13F169] [--grade I4] [--name pod_t13]
+Usage: make_project.py [--board t13|t20dk] [--device T13F169] [--grade I4] [--name pod_t13]
+
+--board picks the defaults: t13 = the pod (T13F169, I4, pod_t13); t20dk = the Trion T20 BGA256
+Development Kit (T20F256, C4, pod_t20dk).
 
 The project format is Efinity's XML (efx:project); checked against the schema shipped with
 Efinity 2026.2 (bin/enf_proj.xsd).
@@ -14,11 +17,17 @@ here = pathlib.Path(__file__).resolve().parent
 root = here.parent  # fw/generic-pod
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--device", default="T13F169")
-ap.add_argument("--grade", default="I4")
-ap.add_argument("--name", default="pod_t13")
+BOARDS = {"t13": ("T13F169", "I4", "pod_t13"), "t20dk": ("T20F256", "C4", "pod_t20dk")}
+ap.add_argument("--board", choices=BOARDS, default="t13")
+ap.add_argument("--device")
+ap.add_argument("--grade")
+ap.add_argument("--name")
 ap.add_argument("--sw-version", default="2026.2.305", help="Efinity release that writes the project")
 args = ap.parse_args()
+dev, grade, name = BOARDS[args.board]
+args.device = args.device or dev
+args.grade = args.grade or grade
+args.name = args.name or name
 
 files = []
 for line in (here / "files.f").read_text().splitlines():

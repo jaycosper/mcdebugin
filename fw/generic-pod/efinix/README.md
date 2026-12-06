@@ -9,11 +9,12 @@ with Efinity. It is not part of the CMake build.
 | `src/top_efx.sv` | Trial top level: `top_pod.sv` adapted to Trion, plus a T80pa core |
 | `files.f` | Source list (paths relative to `fw/generic-pod/`) |
 | `fetch_t80.sh` | Downloads T80pa (MiSTer, VHDL) at a pinned commit into `_ext/T80` (git-ignored) |
-| `make_project.py` | Writes the Efinity project `pod_t13.xml` (git-ignored, absolute paths); default grade I4 |
-| `make_peri.py` | Writes the Interface Designer file `pod_t13.peri.xml` (pins, PLL, LVDS, I/O registers) through Efinity's Python API, runs its design check, and generates `interface/pod_t13.pt.sdc` (git-ignored) |
+| `make_project.py` | Writes the Efinity project `pod_t13.xml` (git-ignored, absolute paths); default grade I4; `--board t20dk` writes `pod_t20dk.xml` (T20F256, C4) |
+| `make_peri.py` | Writes the Interface Designer file `pod_t13.peri.xml` (pins, PLL, LVDS, I/O registers) through Efinity's Python API, runs its design check, and generates `interface/pod_t13.pt.sdc` (git-ignored); `--board t20dk` does the same for the development kit |
 | `pins_t13f169.csv` | Generated pin plan (signal, ball, type) |
+| `pins_t20f256_dk.csv` | Generated kit pin plan (signal, ball, type, kit connector: header pin, CON3/CON4 pin or LED); the wiring list for the bench prototype |
 | `pod_t13.sdc` | T80 multicycle, false paths on the unregistered pins; clock and I/O-register timing come from `interface/pod_t13.pt.sdc` |
-| `run.sh` | All of the above, then `efx_run pod_t13.xml --flow compile` |
+| `run.sh` | All of the above, then `efx_run pod_t13.xml --flow compile` (`run.sh --board t20dk`: the kit, `pod_t20dk.xml`) |
 | `lint/T80pa_stub.sv` | T80pa port stub, only for Verilator lint of `top_efx.sv` |
 
 ## Running it
@@ -84,15 +85,16 @@ After pipelining the shared RTL (below), **125 MHz is met**:
 
 | | Count | Of the T13 |
 |---|---|---|
-| Logic elements (XLR) | 9,030 | 70 % |
+| Logic elements (XLR) | 9,072 | 71 % |
 | RAM blocks | 6 | 4 % |
 | I/O | 43 inputs, 148 outputs (core side) | |
-| Fmax `i_sys_clk` | **129.9 MHz** | slack at 125 MHz: setup +0.303 ns, hold +0.306 ns |
-| I/O-register paths at 125 MHz | setup ≥ +2.06 ns, hold ≥ +0.75 ns | met |
+| Fmax `i_sys_clk` | **140.2 MHz** | slack at 125 MHz: setup +0.866 ns, hold +0.214 ns |
+| I/O-register paths at 125 MHz | setup ≥ +1.47 ns, hold ≥ +0.73 ns | met |
 
 With firmware 0.3.0 (GET_PINS activity). Right after the pipelining it was 136.0 MHz at 8,579
-XLR; the activity logic shifted placement, and two more `pod_cmd`/`pod_test` paths were
-registered to stay above 125 MHz. Before pipelining: Fmax 106.2 MHz (−1.413 ns at 125 MHz, 188 failing endpoints). Real pins, PLL
+XLR; the activity logic shifted placement (down to 120 MHz), and more `pod_cmd`/`pod_test`/
+`pod_sig` paths were registered. Fmax moves by ±10 MHz with placement alone, so treat about
+130 MHz as the expected figure. Before pipelining: Fmax 106.2 MHz (−1.413 ns at 125 MHz, 188 failing endpoints). Real pins, PLL
 and I/O registers changed almost nothing compared with the pinless trial (107.4 MHz).
 
 ### Pipelining for Trion
@@ -115,7 +117,8 @@ much further):
 - `pod_test`: passes are counted down instead of comparing `iss_pass + 1 == passes`; the sweep end
   is a down-counter; read compares are made when the result is captured.
 - `pod_sig`: the start/stop address matches are computed when the cycle is captured, the sample
-  strobe `take` is a register, and window results are recorded one clock after the close.
+  strobe `take` is a register, and window results are recorded one clock after the close. The
+  32-bit sample count is two 16-bit halves with a registered carry (low half all ones).
 
 All module testbenches pass. The MAX 10 builds gain margin too: pod (10M16) setup slack +0.189 →
 +0.479 ns, dev kit +0.169 → +0.381 ns. The Interface Designer design check passes with no
@@ -151,6 +154,29 @@ Efinix's **Trion T20 BGA256 Development Kit** (T20F256C-DK, DigiKey/Future Elect
 $150–190; Efinix lists it for T20 and T13 development) is the closest board. It carries a T20F256
 (same logic family, bigger package), so it runs this RTL with its own pin plan, but not the
 F169 pinout or the bank-4 rules above.
+
+`run.sh --board t20dk` builds it (`pod_t20dk.xml`, T20F256C4). The pins (`pins_t20f256_dk.csv`)
+follow `docs/bench-bom.md` and the kit user guide (T20F256-DK-UG v1.9, tables 2–7 and 10–11):
+
+- 50 MHz oscillator (J3 at its default, pins 1–2) on `GPIOR_157_PLLIN` → `PLL_BR0` → 125 MHz.
+- Link RX on CON3 pins 9/7 (RX12 P/N), probe on CON3 19/17 (RX10), link TX on CON4 23/21 (TX09);
+  100 Ω terminations on chip.
+- H4: A0–A15 (pins 3–18), D0–D7 (19–26), /M1 /MREQ /IORQ /RD /WR /RFSH /HALT (27–33).
+- H2: /BUSACK (4), CLK (5), /WAIT /INT (7, 8: the CBSEL straps, translator inputs only), /NMI
+  /BUSREQ /RESET (9–11), power comparator (12), CLK DIR (13), translator DIR 0–4 (14, 15, 17–19),
+  OE_n 0–4 (20–24). Translator groups: 0 = D0–D7, 1 = A0–A7, 2 = A8–A15, 3 = control outputs
+  (/M1 … /HALT, /BUSACK), 4 = CPU inputs (/WAIT, /INT, /NMI, /BUSREQ, /RESET); CLK goes through
+  its own 74LVC1T45, DIR = CLK DIR. H2.3 (`GPIOL_74`, PLL input) and H2.6 (NSTATUS) are left free; H2.25–34 spare.
+- LEDs: D3 = link active (`o_led_n`), D4 = `o_t80_obs` (flickers while the T80 runs).
+- H2 and H4 need VCCIO 3.3 V (H7/H8 shunts on pins 5–6, the default).
+
+| T20F256C4 kit (2026-12-05) | |
+|---|---|
+| Logic elements (XLR) | 9,072 of 19,728 (46 %) |
+| Fmax `i_sys_clk` | **133.0 MHz**: setup +0.481 ns, hold +0.307 ns at 125 MHz |
+| I/O-register paths at 125 MHz | setup ≥ +1.08 ns, hold ≥ +0.56 ns |
+
+Interface Designer's design check passes.
 
 ## T13F169 package and I/O (from Efinity's package/die files and the Trion packaging guide)
 

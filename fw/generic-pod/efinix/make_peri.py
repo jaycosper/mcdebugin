@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
-"""Write the Interface Designer file <name>.peri.xml for top_efx on a Trion T13F169 (efinix/README.md).
+"""Write the Interface Designer file <name>.peri.xml for top_efx (efinix/README.md).
 
 Run with Efinity's Python (source <efinity>/bin/setup.sh; run.sh does this):
-    make_peri.py [--device T13F169] [--name pod_t13] [--pins pins.csv]
+    make_peri.py [--board t13|t20dk] [--device ...] [--name ...] [--pins pins.csv]
 
-What it sets up:
+Boards:
+  t13    the pod: T13F169 (pod_t13, pins_t13f169.csv). Pin plan below, from pools of balls.
+  t20dk  the Trion T20 BGA256 Development Kit: T20F256 (pod_t20dk, pins_t20f256_dk.csv), wired
+         as in docs/bench-bom.md: Z80 bus on header H4, translator controls and CPU inputs on
+         H2, LVDS on CON3/CON4, status on user LEDs. Header pins from the kit user guide
+         (T20F256-DK-UG v1.9, tables 2-7).
+
+What it sets up (both boards):
   - 50 MHz board oscillator on a PLL_CLKIN ball -> PLL -> 125 MHz i_sys_clk (+ i_pll_locked).
-  - True LVDS: link RX, probe RX (on-chip 100 ohm termination), link TX; no (de)serializer, so the
-    core sees one bit each, as on MAX 10.
+  - True LVDS: link RX (RX12), probe RX (RX10), both with on-chip 100 ohm termination, link TX
+    (TX09); no (de)serializer, so the core sees one bit each, as on MAX 10.
   - Every target pin bidirectional (Trion has no core tri-states): <bus>_in / _out / _oe core ports
     with the I/O-cell input, output and OE registers on sys_clk (top_pod's FAST_*_REGISTER).
-  - Translator DIR/OE_n (unregistered pads, fabric registers) and the status pins on the side banks.
+  - Translator DIR/OE_n (unregistered pads, fabric registers) and the status pins.
 
-Pin plan: the Z80 bus goes on bank 4 (the LVDS bank, 3.3 V only) as LVTTL, the rest on the side
-banks, avoiding the configuration pins. Interface Designer's design check must pass (it enforces the
-LVTTL-to-LVDS-receiver spacing rule). The ball list is written to --pins.
+Interface Designer's design check must pass (for the T13 it enforces the LVTTL-to-LVDS spacing
+rule in bank 4). The ball list is written to --pins.
 """
 import argparse
 import csv
@@ -24,18 +30,32 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
-sys.path.append(os.path.join(os.environ["EFINITY_HOME"], "pt", "bin"))
+EFX = pathlib.Path(os.environ["EFINITY_HOME"])
+sys.path.append(str(EFX / "pt" / "bin"))
 from api_service.design import DesignAPI  # noqa: E402
 
 here = pathlib.Path(__file__).resolve().parent
+BOARDS = {
+    "t13": ("T13F169", "pod_t13", "pins_t13f169.csv"),
+    "t20dk": ("T20F256", "pod_t20dk", "pins_t20f256_dk.csv"),
+}
 ap = argparse.ArgumentParser()
-ap.add_argument("--device", default="T13F169")
-ap.add_argument("--name", default="pod_t13")
-ap.add_argument("--pins", default=str(here / "pins_t13f169.csv"))
+ap.add_argument("--board", choices=BOARDS, default="t13")
+ap.add_argument("--device")
+ap.add_argument("--name")
+ap.add_argument("--pins")
 args, _ = ap.parse_known_args()
+dev, nm, pins_csv = BOARDS[args.board]
+args.device = args.device or dev
+args.name = args.name or nm
+args.pins = args.pins or str(here / pins_csv)
+kit = args.board == "t20dk"
 
-# ── Ball map from Efinity's package file ────────────────────────────────────────────────
-pkg = pathlib.Path(os.environ["EFINITY_HOME"]) / "pt/db/package/oph_159x242_b17_d3_b169.xml"
+# ── Ball map from Efinity's package file (devicemap.csv: device -> package) ─────────────
+pkg_name = next(
+    row[1] for row in csv.reader((EFX / "pt/db/devicemap.csv").open()) if row and row[0] == args.device
+)
+pkg = EFX / "pt/db/package" / f"{pkg_name}.xml"
 pad2ball = {}
 for e in ET.parse(pkg).getroot():
     if e.get("pad_name"):
@@ -50,14 +70,17 @@ def ball(prefix):
 
 
 SYS_CLK = "i_sys_clk"
-OSC_PIN = "GPIOL_74"  # GPIOL_74_PLLIN0 -> PLL_TL0 EXT_CLK0
-PLL_RES = "PLL_TL0"
+if kit:
+    # 50 MHz oscillator (jumper J3 at its default, 1-2) -> GPIOR_157_PLLIN -> PLL_BR0 CLKIN 3
+    OSC_PIN, PLL_RES, EXT_CLK = "GPIOR_157", "PLL_BR0", "EXT_CLK1"
+else:
+    OSC_PIN, PLL_RES, EXT_CLK = "GPIOL_74", "PLL_TL0", "EXT_CLK0"  # GPIOL_74_PLLIN0
 
-# LVDS pairs at the row ends, so the spacing rule below costs as few balls as possible:
+# LVDS pairs at the row ends, so the T13's spacing rule costs as few balls as possible:
 # link RX on RX12, probe on RX10 (the CLK0 pair can only be an LVDS PLL reference),
-# link TX on TX09.
-LVDS_RX = {"link_rx": ("GPIOB_RX12", "i_link_rx"), "probe": ("GPIOB_RX10", "i_probe")}
-LVDS_TX = {"link_tx": ("GPIOB_TX09", "o_link_tx")}
+# link TX on TX09. Kit: CON3 pins 9/7 (RX12 P/N), 19/17 (RX10), CON4 pins 23/21 (TX09).
+LVDS_RX = {"link_rx": ("GPIOB_RX12", "i_link_rx", "CON3.9/7"), "probe": ("GPIOB_RX10", "i_probe", "CON3.19/17")}
+LVDS_TX = {"link_tx": ("GPIOB_TX09", "o_link_tx", "CON4.23/21")}
 
 
 def lvds_balls(res):
@@ -68,67 +91,113 @@ def lvds_balls(res):
     return "/".join(next(b for p, b in pad2ball.items() if p == q or p.startswith(q + "_")) for q in pads)
 
 
-# Bank 4 (3.3 V only) as LVTTL. Interface Designer rules:
-#  - lvds_rule_rx/tx_distance: no LVTTL within 2 pair numbers of an LVDS pair in the same row;
-#  - gpio_rule_transmit_toggling: at most 16 LVTTL outputs/inouts per sub-bank (4A = RX row,
-#    4B = TX row), for simultaneous switching noise. Extra 4A balls take input-only signals.
-used = {}
-for res, _ in list(LVDS_RX.values()) + list(LVDS_TX.values()):
-    m = re.match(r"GPIOB_(RX|TX|CLK)(\d+)", res)
-    used.setdefault("TX" if m.group(1) == "TX" else "RX", []).append((m.group(1), int(m.group(2))))
-b4_rows = {"4A": [], "4B": []}
-for pad, b in sorted(pad2ball.items()):
-    m = re.match(r"GPIOB_(RX|TX|CLK)[PN](\d+)", pad)
-    if not m:
-        continue
-    kind, idx = m.group(1), int(m.group(2))
-    row = "TX" if kind == "TX" else "RX"
-    if (kind, idx) in used.get(row, []):
-        continue  # the LVDS pair itself
-    if kind != "CLK" and any(k != "CLK" and abs(idx - u) <= 2 for k, u in used.get(row, [])):
-        continue
-    b4_rows["4B" if row == "TX" else "4A"].append((idx, pad, b))
-MAX_OUT = 16
-b4_out = [b for *_, b in sorted(b4_rows["4B"])][:MAX_OUT] + [b for *_, b in sorted(b4_rows["4A"])][:MAX_OUT]
-b4_in = [b for *_, b in sorted(b4_rows["4A"])][MAX_OUT:]
+# ── Pin plan ────────────────────────────────────────────────────────────────────────────
+# place(category, signal) -> (ball, connector)
+if kit:
+    # Kit header pin -> FPGA pad (user guide tables 5 and 7)
+    H4 = dict(zip(range(3, 34), [43, 11, 42, 12, 41, 13, 40, 14, 39, 15, 37, 16, 36, 18, 35, 19,
+                                 34, 20, 33, 21, 32, 22, 31, 23, 30, 24, 29, 25, 28, 26, 27]))
+    H2 = dict(zip([4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 23, 24],
+                  [73, 72, 70, 69, 68, 67, 66, 65, 64, 63, 62, 60, 61, 58, 59, 56, 57, 54, 55]))
+    # H2.3 GPIOL_74 (PLL input) and H2.6 GPIOL_71 (NSTATUS) are left free; H2.25-34 are spare.
+    # GPIOL_70/69 (H2.7/8) are the CBSEL straps: inputs through a translator only.
+    kit_map = {}
+    for i in range(16):
+        kit_map[f"tgt_a[{i}]"] = ("H4", 3 + i)
+    for i in range(8):
+        kit_map[f"tgt_d[{i}]"] = ("H4", 19 + i)
+    for i in range(7):  # /M1 /MREQ /IORQ /RD /WR /RFSH /HALT
+        kit_map[f"tgt_c[{i}]"] = ("H4", 27 + i)
+    kit_map["tgt_c[7]"] = ("H2", 4)  # /BUSACK
+    for sig, pin in (("i_tgt_clk_in", 5), ("i_tgt_wait_n_in", 7), ("i_tgt_int_n_in", 8),
+                     ("i_tgt_nmi_n_in", 9), ("i_tgt_busreq_n_in", 10), ("i_tgt_reset_n_in", 11),
+                     ("i_tgt_pwr_comp", 12), ("o_clk_dir", 13)):
+        kit_map[sig] = ("H2", pin)
+    for i, pin in enumerate((14, 15, 17, 18, 19)):
+        kit_map[f"o_xlat_dir[{i}]"] = ("H2", pin)
+    for i, pin in enumerate((20, 21, 22, 23, 24)):
+        kit_map[f"o_xlat_oe_n[{i}]"] = ("H2", pin)
+    LEDS = {"o_led_n": ("GPIOR_104", "LED D3"), "o_t80_obs": ("GPIOR_105", "LED D4")}
 
-# Side banks. SS_N/CCK/CDI0 (SPI flash), NSTATUS and TEST_N stay configuration-only. CBSEL0/1
-# and CBUS0/1 are sampled as straps during configuration: use them only for target inputs that
-# come through a translator (Hi-Z while OE_n is pulled up), with a strap resistor on the board.
-def side_key(t):
-    return int(t[0].split("_")[1])
+    def place(_category, sig):
+        if sig in LEDS:
+            pad, conn = LEDS[sig]
+            return ball(pad), conn
+        hdr, pin = kit_map[sig]
+        pad = (H4 if hdr == "H4" else H2)[pin]
+        return ball(f"GPIOL_{pad:02d}"), f"{hdr}.{pin}"
 
+else:
+    # Bank 4 (3.3 V only) as LVTTL. Interface Designer rules:
+    #  - lvds_rule_rx/tx_distance: no LVTTL within 2 pair numbers of an LVDS pair in the same row;
+    #  - gpio_rule_transmit_toggling: at most 16 LVTTL outputs/inouts per sub-bank (4A = RX row,
+    #    4B = TX row), for simultaneous switching noise. Extra 4A balls take input-only signals.
+    used = {}
+    for res, *_ in list(LVDS_RX.values()) + list(LVDS_TX.values()):
+        m = re.match(r"GPIOB_(RX|TX|CLK)(\d+)", res)
+        used.setdefault("TX" if m.group(1) == "TX" else "RX", []).append((m.group(1), int(m.group(2))))
+    b4_rows = {"4A": [], "4B": []}
+    for pad, b in sorted(pad2ball.items()):
+        m = re.match(r"GPIOB_(RX|TX|CLK)[PN](\d+)", pad)
+        if not m:
+            continue
+        kind, idx = m.group(1), int(m.group(2))
+        row = "TX" if kind == "TX" else "RX"
+        if (kind, idx) in used.get(row, []):
+            continue  # the LVDS pair itself
+        if kind != "CLK" and any(k != "CLK" and abs(idx - u) <= 2 for k, u in used.get(row, [])):
+            continue
+        b4_rows["4B" if row == "TX" else "4A"].append((idx, pad, b))
+    MAX_OUT = 16
+    b4_out = [b for *_, b in sorted(b4_rows["4B"])][:MAX_OUT] + [b for *_, b in sorted(b4_rows["4A"])][:MAX_OUT]
+    b4_in = [b for *_, b in sorted(b4_rows["4A"])][MAX_OUT:]
 
-side_pads = sorted(((p, b) for p, b in pad2ball.items() if re.match(r"GPIO[LR]_\d+", p)), key=side_key)
-config_only = ("SS_N", "CCK", "CDI0", "NSTATUS", "TEST_N")
-straps = ("CBSEL", "CBUS")
+    # Side banks. SS_N/CCK/CDI0 (SPI flash), NSTATUS and TEST_N stay configuration-only. CBSEL0/1
+    # and CBUS0/1 are sampled as straps during configuration: use them only for target inputs that
+    # come through a translator (Hi-Z while OE_n is pulled up), with a strap resistor on the board.
+    def side_key(t):
+        return int(t[0].split("_")[1])
 
+    side_pads = sorted(((p, b) for p, b in pad2ball.items() if re.match(r"GPIO[LR]_\d+", p)), key=side_key)
+    config_only = ("SS_N", "CCK", "CDI0", "NSTATUS", "TEST_N")
+    straps = ("CBSEL", "CBUS")
 
-def has(p, names):
-    return any(re.search(rf"_{n}(\d|_|$)", p) for n in names)
+    def has(p, names):
+        return any(re.search(rf"_{n}(\d|_|$)", p) for n in names)
 
+    strap_balls = [b for p, b in side_pads if has(p, straps)]
+    side_balls = [b for p, b in side_pads if not has(p, config_only + straps) and not p.startswith(OSC_PIN)]
+    pools = {"b4_out": list(b4_out), "b4_in": list(b4_in), "strap": list(strap_balls), "side": list(side_balls)}
+    ORDER = {
+        "bus": ("b4_out", "side"),
+        "tgt_in": ("b4_in", "strap", "side"),
+        "out": ("side",),
+        "in": ("b4_in", "side"),
+    }
 
-strap_balls = [b for p, b in side_pads if has(p, straps)]
-side_balls = [
-    b for p, b in side_pads if not has(p, config_only + straps) and not p.startswith(OSC_PIN)
-]
+    def place(category, _sig):
+        for name in ORDER[category]:
+            if pools[name]:
+                return pools[name].pop(0), ""
+        raise SystemExit(f"out of balls ({ORDER[category]})")
+
 
 # ── Design ──────────────────────────────────────────────────────────────────────────────
 d = DesignAPI(False)
 d.create(args.name, args.device, str(here), overwrite=True)
-pins = []  # (signal, ball, kind)
+pins = []  # (signal, ball, kind, connector)
 
 # Oscillator -> PLL
 osc = d.create_pll_input_clock_gpio("osc_clk")
 d.assign_pkg_pin(osc, ball(OSC_PIN))
-pins.append(("osc_clk (50 MHz)", ball(OSC_PIN), "PLL_CLKIN"))
+pins.append(("osc_clk (50 MHz)", ball(OSC_PIN), "PLL_CLKIN", "on board" if kit else ""))
 pll = d.create_block("pll_sys", "PLL")
 d.assign_resource(pll, PLL_RES, "PLL")
 d.set_property(
     pll,
     {
         "REFCLK_SOURCE": "EXTERNAL",
-        "EXT_CLK": "EXT_CLK0",
+        "EXT_CLK": EXT_CLK,
         "REFCLK_FREQ": "50.0",
         "N": "1",
         "M": "20",  # VCO 1000 MHz
@@ -142,33 +211,24 @@ d.set_property(
 )
 
 # LVDS
-for name, (res, port) in LVDS_RX.items():
+for name, (res, port, conn) in LVDS_RX.items():
     i = d.create_block(name, "LVDS_RX")
     d.assign_resource(i, res, "LVDS_RX")
     d.set_property(i, {"RX_EN_DESER": "0", "RX_IN_PIN": port, "RX_TERM": "ON"}, block_type="LVDS_RX")
-    pins.append((port, lvds_balls(res), "LVDS RX, 100 ohm on-chip termination"))
-for name, (res, port) in LVDS_TX.items():
+    pins.append((port, lvds_balls(res), "LVDS RX, 100 ohm on-chip termination", conn if kit else ""))
+for name, (res, port, conn) in LVDS_TX.items():
     i = d.create_block(name, "LVDS_TX")
     d.assign_resource(i, res, "LVDS_TX")
     d.set_property(i, {"TX_EN_SER": "0", "TX_OUT_PIN": port}, block_type="LVDS_TX")
-    pins.append((port, lvds_balls(res), "LVDS TX"))
-
-pools = {"b4_out": list(b4_out), "b4_in": list(b4_in), "strap": list(strap_balls), "side": list(side_balls)}
+    pins.append((port, lvds_balls(res), "LVDS TX", conn if kit else ""))
 
 
-def take(*order):
-    for name in order:
-        if pools[name]:
-            return pools[name].pop(0)
-    raise SystemExit(f"out of balls ({order})")
-
-
-def regs(inst, out_reg="REG"):
+def regs(inst):
     d.set_property(
         inst,
         {
             "IN_REG": "REG",
-            "OUT_REG": out_reg,
+            "OUT_REG": "REG",
             "OE_REG": "REG",
             "IN_CLK_PIN": SYS_CLK,
             "OUT_CLK_PIN": SYS_CLK,
@@ -182,17 +242,18 @@ for bus, width in (("tgt_a", 16), ("tgt_d", 8), ("tgt_c", 8)):
     d.set_property(g, {"IN_PIN": f"i_{bus}_in", "OUT_PIN": f"o_{bus}_out", "OE_PIN": f"o_{bus}_oe"})
     regs(g)
     for bit, m in enumerate(d.get_bus_gpio(g)):
-        bl = take("b4_out", "side")
+        bl, conn = place("bus", f"{bus}[{bit}]")
         d.assign_pkg_pin(m, bl)
-        pins.append((f"{bus}[{bit}]", bl, "inout, I/O regs"))
+        pins.append((f"{bus}[{bit}]", bl, "inout, I/O regs", conn))
 
 # Target inputs (CLK and the Z80 inputs): input register only. CLK first, so it gets a bank-4 ball.
 for sig in ("clk", "nmi_n", "busreq_n", "wait_n", "int_n", "reset_n"):
+    port = f"i_tgt_{sig}_in"
     g = d.create_input_gpio(f"tgt_{sig}")
-    d.set_property(g, {"IN_PIN": f"i_tgt_{sig}_in", "IN_REG": "REG", "IN_CLK_PIN": SYS_CLK})
-    bl = take("b4_in", "strap", "side")
+    d.set_property(g, {"IN_PIN": port, "IN_REG": "REG", "IN_CLK_PIN": SYS_CLK})
+    bl, conn = place("tgt_in", port)
     d.assign_pkg_pin(g, bl)
-    pins.append((f"i_tgt_{sig}_in", bl, "input, I/O reg"))
+    pins.append((port, bl, "input, I/O reg", conn))
 
 # Translator control: unregistered pads, driven by top_efx's fabric registers, whose power-up
 # value is "translators off" (OE_n high). The GPIO output registers power up at 0, which would
@@ -201,9 +262,9 @@ for bus, port in (("xlat_dir", "o_xlat_dir"), ("xlat_oe_n", "o_xlat_oe_n")):
     g = d.create_output_gpio(bus, 4, 0)
     d.set_property(g, {"OUT_PIN": port})
     for bit, m in enumerate(d.get_bus_gpio(g)):
-        bl = take("side")
+        bl, conn = place("out", f"{port}[{bit}]")
         d.assign_pkg_pin(m, bl)
-        pins.append((f"{port}[{bit}]", bl, "output"))
+        pins.append((f"{port}[{bit}]", bl, "output", conn))
 
 # Unregistered single pins
 for name, mode in (
@@ -214,9 +275,9 @@ for name, mode in (
 ):
     g = d.create_output_gpio(name) if mode == "out" else d.create_input_gpio(name)
     d.set_property(g, {"OUT_PIN": name} if mode == "out" else {"IN_PIN": name})
-    bl = take("side") if mode == "out" else take("b4_in", "side")
+    bl, conn = place(mode, name)
     d.assign_pkg_pin(g, bl)
-    pins.append((name, bl, "output" if mode == "out" else "input"))
+    pins.append((name, bl, "output" if mode == "out" else "input", conn))
 
 ok = d.check_design()
 d.save()
@@ -226,9 +287,13 @@ if ok:
     d.generate(False, outdir=str(here / "interface"))
 with open(args.pins, "w", newline="") as f:
     w = csv.writer(f)
-    w.writerow(["signal", "ball", "type"])
-    w.writerows(pins)
-spare = {k: len(v) for k, v in pools.items()}
-print(f"wrote {here / (args.name + '.peri.xml')}, {args.pins}: {len(pins)} signals; spare balls {spare}")
+    if kit:
+        w.writerow(["signal", "ball", "type", "kit connector"])
+        w.writerows(pins)
+    else:
+        w.writerow(["signal", "ball", "type"])
+        w.writerows(p[:3] for p in pins)
+spare = "" if kit else f"; spare balls { {k: len(v) for k, v in pools.items()} }"
+print(f"wrote {here / (args.name + '.peri.xml')}, {args.pins}: {len(pins)} signals{spare}")
 if not ok:
     raise SystemExit("Interface Designer design check failed")
