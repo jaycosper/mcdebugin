@@ -20,7 +20,7 @@ static void test_get_status(void) {
     TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_status(&cmd, &st));
     TEST_ASSERT_EQ_U32(1u, st.pod_type);
     TEST_ASSERT_EQ_U32(0u, st.fw_major);
-    TEST_ASSERT_EQ_U32(2u, st.fw_minor);
+    TEST_ASSERT_EQ_U32(3u, st.fw_minor);
     TEST_ASSERT_EQ_U32(0u, st.fw_patch);
     TEST_ASSERT_EQ_U32(POD_MODE_TEST, st.mode);
     TEST_ASSERT(st.clk_internal);
@@ -478,10 +478,14 @@ static void test_get_pins(void) {
     TEST_ASSERT_EQ_U32(0xFFu, POD_PINS_DATA(pins.lines));
     TEST_ASSERT_EQ_U32(0xFFu, pins.lines >> 24);  // controls inactive
     TEST_ASSERT_EQ_U32(0x1Fu, pins.inputs);       // inputs high, CLK and probe low
+    // activity: address bits that changed from 0000, the data bus, /MREQ and /RD
+    TEST_ASSERT_EQ_U32(0x1234u | 0x00FF0000u | POD_PIN_MREQ | POD_PIN_RD, pins.lines_act);
+    TEST_ASSERT_EQ_U32(0u, pins.inputs_act);
     pod.probe_src = FAKE_PROBE_HIGH;
     pod.stuck0 = 0x01;
     TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_pins(&cmd, &pins));
     TEST_ASSERT(pins.inputs & POD_PINS_PROBE);
+    TEST_ASSERT_EQ_U32(0u, pins.lines_act);  // cleared by the previous GET_PINS
     TEST_ASSERT_EQ_U32(0xFEu, POD_PINS_DATA(pins.lines));
 }
 

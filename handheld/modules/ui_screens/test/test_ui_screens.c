@@ -55,11 +55,11 @@ static void test_pin_states(void) {
     ui_status_poll(&m, 0, true);
     TEST_ASSERT_EQ_INT(UI_PIN_POWER, ui_z80_pin_state(&m, 11));
     TEST_ASSERT_EQ_INT(UI_PIN_GROUND, ui_z80_pin_state(&m, 29));
-    // force sampled levels: A0 high only, A1 low only, A2 both, /INT input toggling
-    m.lines_high = POD_PIN_A(0) | POD_PIN_A(2);
-    m.lines_low = POD_PIN_A(1) | POD_PIN_A(2);
-    m.inputs_high = POD_PINS_INT;
-    m.inputs_low = POD_PINS_INT;
+    // force levels and activity: A0 high, A1 low, A2 active (now high), /INT active (now low)
+    m.pins.lines = POD_PIN_A(0) | POD_PIN_A(2);
+    m.pins.lines_act = POD_PIN_A(2);
+    m.pins.inputs = 0;
+    m.pins.inputs_act = POD_PINS_INT;
     TEST_ASSERT_EQ_INT(UI_PIN_HIGH, ui_z80_pin_state(&m, 30));
     TEST_ASSERT_EQ_INT(UI_PIN_LOW, ui_z80_pin_state(&m, 31));
     TEST_ASSERT_EQ_INT(UI_PIN_TOGGLING, ui_z80_pin_state(&m, 32));
@@ -79,7 +79,16 @@ static void test_model_polls_details(void) {
     TEST_ASSERT(m.have_pins);
     TEST_ASSERT(m.have_test);
     TEST_ASSERT(m.have_idle);
-    TEST_ASSERT(m.lines_high != 0 || m.lines_low != 0);
+    // the poll's own GET_STATUS etc. drive no bus cycles; a read in between shows as activity
+    uint8_t b;
+    TEST_ASSERT_EQ_INT(POD_RES_OK,
+                       pod_cmd_read(&m.cmd, POD_BA(0x0001, POD_SPACE_MEM, 0), &b, 1, NULL));
+    ui_status_poll(&m, UI_STATUS_POLL_US, true);
+    TEST_ASSERT_EQ_INT(UI_PIN_TOGGLING, ui_z80_pin_state(&m, 30));  // A0 changed
+    TEST_ASSERT_EQ_INT(UI_PIN_TOGGLING, ui_z80_pin_state(&m, 21));  // /RD pulsed
+    TEST_ASSERT_EQ_INT(UI_PIN_HIGH, ui_z80_pin_state(&m, 22));      // /WR idle high
+    ui_status_poll(&m, 2 * UI_STATUS_POLL_US, true);
+    TEST_ASSERT_EQ_INT(UI_PIN_HIGH, ui_z80_pin_state(&m, 30));  // read cleared it; A0 now 1
 }
 
 static void test_screen_names(void) {
@@ -150,7 +159,7 @@ static void test_home_tft(void) {
     ui_screens_draw(&scr, &m, &d);
     TEST_ASSERT_EQ_U32(DISPLAY_GREEN, display_fb16_pixel(&fb, 479, 0));  // title bar
     TEST_ASSERT(strstr(scr.field[16].text, "abc1234, up 1:02:05") != NULL);
-    TEST_ASSERT(strstr(scr.field[2].text, "firmware 0.2.0") != NULL);
+    TEST_ASSERT(strstr(scr.field[2].text, "firmware 0.3.0") != NULL);
     TEST_ASSERT(strstr(scr.field[5].text, "power 4.95 V (good)") != NULL);
     TEST_ASSERT(strstr(scr.field[10].text, "none") != NULL);
     ops = 0;

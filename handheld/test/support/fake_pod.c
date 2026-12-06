@@ -32,8 +32,17 @@ static uint8_t *space_mem(fake_pod_t *p, uint8_t space) {
     return space == POD_SPACE_IO ? p->io : p->mem;
 }
 
-static uint8_t bus_read(fake_pod_t *p, uint8_t space, uint16_t addr) {
+// GET_PINS activity of a bus cycle: the address lines that changed, the data bus (driven or
+// read during the cycle) and the strobes the cycle pulses. The pod's 1 s window is not modelled.
+static void bus_activity(fake_pod_t *p, uint8_t space, uint16_t addr, bool wr) {
+    p->pin_act |= (uint32_t)(uint16_t)(p->last_addr ^ addr) | (0xFFu << 16) |
+                  (space == POD_SPACE_IO ? POD_PIN_IORQ : POD_PIN_MREQ) |
+                  (wr ? POD_PIN_WR : POD_PIN_RD);
     p->last_addr = addr;
+}
+
+static uint8_t bus_read(fake_pod_t *p, uint8_t space, uint16_t addr) {
+    bus_activity(p, space, addr, false);
     addr &= p->addr_mask;
     uint8_t v = space_mem(p, space)[addr];
     if (p->flaky && addr == p->flaky_addr) {
@@ -43,7 +52,7 @@ static uint8_t bus_read(fake_pod_t *p, uint8_t space, uint16_t addr) {
 }
 
 static void bus_write(fake_pod_t *p, uint8_t space, uint16_t addr, uint8_t v) {
-    p->last_addr = addr;
+    bus_activity(p, space, addr, true);
     space_mem(p, space)[addr & p->addr_mask] = v;
 }
 
@@ -149,13 +158,18 @@ static uint32_t pin_faults(const fake_pod_t *p, uint32_t v) {
     return (v & ~s0) | s1;
 }
 
-static void pins_words(const fake_pod_t *p, uint32_t *w) {
+static void pins_words(fake_pod_t *p, uint32_t *w) {
     // the pod drives the last address with the controls inactive; the data bus floats high
     uint32_t v = pin_faults(p, p->last_addr | 0xFFFF0000u);
     w[0] = v & 0x00FFFFFFu;
     w[1] = v >> 24;
     // /WAIT /INT /NMI /RESET /BUSREQ high, CLK low (no target clock), probe
     w[2] = 0x1Fu | (probe_level(p, p->last_addr, (uint8_t)(v >> 16)) ? POD_PINS_PROBE : 0u);
+    // activity (v0.3), same layouts; reading clears it
+    w[3] = p->pin_act & 0x00FFFFFFu;
+    w[4] = p->pin_act >> 24;
+    w[5] = 0;
+    p->pin_act = 0;
 }
 
 static void pin_short_test(const fake_pod_t *p, uint32_t *w) {
@@ -510,7 +524,7 @@ static size_t execute(fake_pod_t *p, const pod_hdr_t *h, const uint32_t *cw, uin
     }
     switch (code) {
         case POD_CMD_GET_STATUS:
-            w[0] = 1u | (0u << 8) | (2u << 16) | (0u << 24);  // Z80, firmware 0.2.0
+            w[0] = 1u | (0u << 8) | (3u << 16) | (0u << 24);  // Z80, firmware 0.3.0
             w[1] = 0;
             w[2] = p->mode | POD_ST_CLK_INTERNAL | (p->test.busy ? POD_ST_TEST_RUNNING : 0u) |
                    (p->tgt_power ? POD_ST_TGT_POWER : 0u) | ((uint32_t)p->tgt_mv << 16);
@@ -566,7 +580,7 @@ static size_t execute(fake_pod_t *p, const pod_hdr_t *h, const uint32_t *cw, uin
             p->kick_pend = false;
             p->kicks = 0;
             return ok_rsp(rsp, h, w, 0);
-        case POD_CMD_GET_PINS: pins_words(p, w); return ok_rsp(rsp, h, w, 3);
+        case POD_CMD_GET_PINS: pins_words(p, w); return ok_rsp(rsp, h, w, 6);
         case POD_CMD_PIN_SHORT_TEST: pin_short_test(p, w); return ok_rsp(rsp, h, w, 4);
         case POD_CMD_SIG_CONFIG:
             memset(&p->sig, 0, sizeof p->sig);

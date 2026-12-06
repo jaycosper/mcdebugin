@@ -22,9 +22,9 @@ typedef enum { UI_SCREEN_HOME, UI_SCREEN_Z80, UI_SCREEN_COUNT } ui_screen_t;
 
 typedef enum {
     UI_PIN_UNKNOWN,   // no GET_PINS data
-    UI_PIN_LOW,       // low in every sample
-    UI_PIN_HIGH,      // high in every sample
-    UI_PIN_TOGGLING,  // seen both
+    UI_PIN_LOW,       // low, no activity since the last poll
+    UI_PIN_HIGH,      // high, no activity
+    UI_PIN_TOGGLING,  // the pod saw it change since the last poll (GET_PINS activity)
     UI_PIN_POWER,     // +5 V: high if the pod reports target power good
     UI_PIN_GROUND,
 } ui_pin_kind_t;

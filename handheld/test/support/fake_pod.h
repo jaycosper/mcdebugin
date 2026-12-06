@@ -113,6 +113,7 @@ typedef struct {
     bool pin_short;
     uint8_t short_a, short_b;
     uint16_t last_addr;  // address of the last bus cycle (GET_PINS: the pod drives it)
+    uint32_t pin_act;    // GET_PINS activity since the last GET_PINS (lines; inputs never change)
 
     // probe level from the handheld (signature analysis, GET_PINS w2 bit 6)
     uint8_t probe_src;  // enum fake_probe_src

@@ -14,16 +14,8 @@ void ui_status_init(ui_status_t *u, pod_client_t *client, bool fake) {
 // The rest of the model, after a good GET_STATUS.
 static void poll_details(ui_status_t *u) {
     u->have_clock = pod_cmd_get_clock(&u->cmd, &u->clk) == POD_RES_OK;
-    u->have_pins = true;
-    u->lines_high = u->lines_low = 0;
-    u->inputs_high = u->inputs_low = 0;
-    for (unsigned i = 0; i < UI_PIN_SAMPLES && u->have_pins; i++) {
-        u->have_pins = pod_cmd_get_pins(&u->cmd, &u->pins) == POD_RES_OK;
-        u->lines_high |= u->pins.lines;
-        u->lines_low |= ~u->pins.lines;
-        u->inputs_high |= u->pins.inputs;
-        u->inputs_low |= (uint8_t)~u->pins.inputs;
-    }
+    // one read per poll (every 0.5 s): the pod reports every change exactly once
+    u->have_pins = pod_cmd_get_pins(&u->cmd, &u->pins) == POD_RES_OK;
     u->have_test = pod_cmd_get_test_status(&u->cmd, &u->test) == POD_RES_OK;
     u->have_idle = pod_cmd_get_idle(&u->cmd, &u->idle) == POD_RES_OK;
 }

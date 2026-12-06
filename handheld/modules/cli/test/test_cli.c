@@ -148,7 +148,7 @@ static void test_help_and_unknown(void) {
 static void test_status_mode_clock_bus(void) {
     setup();
     const char *o = type("status");
-    TEST_ASSERT_HAS(o, "pod type 1, firmware 0.2.0");
+    TEST_ASSERT_HAS(o, "pod type 1, firmware 0.3.0");
     TEST_ASSERT_HAS(o, "mode test");
     o = type("mode stop");
     TEST_ASSERT_HAS(o, "mode stop");

@@ -73,9 +73,14 @@ pod_result_t pod_cmd_set_idle(pod_cmd_t *cmd, const pod_idle_cfg_t *cfg);
 // ---- Pins -----------------------------------------------------------------------------------
 
 typedef struct {
-    uint32_t lines;  // pin word (POD_PIN_*): A0-A15, D0-D7, CPU outputs; 1 = high
-    uint8_t inputs;  // POD_PINS_WAIT ... POD_PINS_PROBE (GET_PINS w2)
+    uint32_t lines;      // pin word (POD_PIN_*): A0-A15, D0-D7, CPU outputs; 1 = high
+    uint8_t inputs;      // POD_PINS_WAIT ... POD_PINS_PROBE (GET_PINS w2)
+    uint32_t lines_act;  // activity (w3/w4), same layout: 1 = changed since the last GET_PINS
+    uint8_t inputs_act;  // activity of the inputs (w5)
 } pod_pins_t;
+
+// Command set v0.3: 6 response words (levels w0-w2, activity w3-w5). State of a line for
+// display: pod_pin_state(level, activity, mask) from pod_link.h.
 
 pod_result_t pod_cmd_get_pins(pod_cmd_t *cmd, pod_pins_t *out);
 
