@@ -113,6 +113,23 @@ void ui_screens_select(ui_screens_t *s, ui_screen_t screen) {
     }
 }
 
+void ui_screens_next(ui_screens_t *s) {
+    ui_screens_select(s, (ui_screen_t)((s->screen + 1) % UI_SCREEN_COUNT));
+}
+
+bool ui_button_update(ui_button_t *b, bool down, uint32_t now_us) {
+    if (down != b->raw) {
+        b->raw = down;
+        b->since_us = now_us;
+        return false;
+    }
+    if (down != b->stable && now_us - b->since_us >= UI_BUTTON_DEBOUNCE_US) {
+        b->stable = down;
+        return down;
+    }
+    return false;
+}
+
 // A text field: drawn only if its text or colours changed (or on a full redraw). Padded or cut
 // to cols characters, so the previous text is always covered.
 static void field(ui_screens_t *s, display_t *d, int id, int x, int y, int cols, int scale,
