@@ -40,6 +40,7 @@
 #define RANDOM_BATCH   200u
 
 static pod_client_t client;
+static display_t *screen;
 static pod_cmd_t cmd;
 static fake_pod_t fake;  // 128 KB of memory and I/O space
 static bool using_fake;
@@ -327,13 +328,17 @@ static void rate_command(cli_t *c, int argc, char **argv) {
 // lcd [panel options]: the panel's own settings, then the status poll counts
 static void lcd_command(cli_t *c, int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "help") == 0) {
-        cli_printf(c, "%s", screen_help);
+        for (const char *const *h = screen_help; *h != NULL; h++) {
+            cli_printf(c, "%s\r\n", *h);
+        }
         return;
     }
     if (!screen_command(c, argc, argv)) {
         c->errors++;
         return;
     }
+    ui_status_invalidate(&ui);  // settings or a test pattern may have changed the whole screen
+    ui_status_draw(&ui, screen);
     cli_printf(c, "status: %s, %lu polls, %lu failed\r\n", ui_conn_str(ui.conn),
                (unsigned long)ui.polls, (unsigned long)ui.fails);
 }
@@ -380,7 +385,7 @@ int main(void) {
         MCD_GIT_SHA, MCD_GIT_DIRTY ? "-dirty" : "", (unsigned long)POD_UART_BAUD,
         bsp_clock_from_hse() ? "HSE" : "HSI (no ST-LINK MCO)");
 
-    display_t *screen = screen_init();
+    screen = screen_init();
     pod_uart_link_enable(true);
     select_pod(false);
     ui_status_draw(&ui, screen);

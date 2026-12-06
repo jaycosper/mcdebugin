@@ -8,7 +8,11 @@
 
 static pcd8544_t lcd;
 
-const char screen_help[] = "  lcd [contrast n | invert on|off]   Nokia 5110 contrast (0-7f)\r\n";
+const char *const screen_help[] = {
+    "  lcd contrast 0-7f              Nokia 5110 contrast (Vop; default 38, not saved)",
+    "  lcd invert on|off              swap ink and paper",
+    NULL,
+};
 
 display_t *screen_init(void) {
     lcd_spi_init(PCD8544_MAX_HZ);
@@ -18,8 +22,7 @@ display_t *screen_init(void) {
 
 bool screen_command(cli_t *c, int argc, char **argv) {
     uint32_t v = 0;
-    if (argc == 3 && strcmp(argv[1], "contrast") == 0 && cli_parse_num(argv[2], &v) &&
-        v <= 0x7Fu) {
+    if (argc == 3 && strcmp(argv[1], "contrast") == 0 && cli_parse_num(argv[2], &v) && v <= 0x7Fu) {
         pcd8544_set_contrast(&lcd, (uint8_t)v);
     } else if (argc == 3 && strcmp(argv[1], "invert") == 0 &&
                (strcmp(argv[2], "on") == 0 || strcmp(argv[2], "off") == 0)) {

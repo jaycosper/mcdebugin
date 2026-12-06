@@ -28,10 +28,10 @@ panel: `hw-spec.md` §2.2.
 | Piece | File(s) | Knows about |
 |-------|---------|-------------|
 | Application | `src/main.c` | `screen.h`, `ui_status.h`; nothing about the panel |
-| Screen glue | `src/screen.h`, `src/screen_pcd8544.c`, `src/screen_none.c` | one panel driver and the board bus |
+| Screen glue | `src/screen.h`, `src/screen_pcd8544.c`, `src/screen_st7796.c`, `src/screen_none.c` | one panel driver and the board bus |
 | Screens | `modules/ui_status` | `display_t`, pod status types |
 | Display interface | `modules/display` | nothing (no hardware, no allocation) |
-| Panel driver | `modules/pcd8544` | `display_t`, `display_bus_t`, the controller's command set |
+| Panel drivers | `modules/pcd8544`, `modules/st7796` | `display_t`, `display_bus_t`, the controller's command set |
 | Bus | `bsp/nucleo_f429zi/src/lcd_spi.c` | SPI1 and GPIO registers, `display_bus_t` |
 
 The panel is chosen at build time with `MCD_DISPLAY` (`make build DISPLAY_PANEL=none`, cached
@@ -41,6 +41,7 @@ driver module listed in `MCD_DISPLAY_LIBS_<name>`.
 | `MCD_DISPLAY` | Panel |
 |---------------|-------|
 | `pcd8544` (default) | Nokia 5110, 84 × 48 mono, SPI1 on CN7 |
+| `st7796` | 3.5" 480 × 320 ST7796S TFT, same SPI bus (`hw-spec.md` §2.4) |
 | `none` | no panel; draws into an 84 × 48 framebuffer in RAM |
 
 ## The interfaces
@@ -64,9 +65,12 @@ A driver gives its size and three operations:
   page-layout mono controller via `display_mono_t`) and direct (each operation goes straight to
   the panel's RAM; `flush` does nothing; the usual way for a TFT, whose full frame would not fit
   in RAM at 16 bits).
-- **Screens redraw without clearing first.** `ui_status_draw()` writes every pixel once (text
-  cells with their background, then the margins), so a direct-drawing panel does not flicker.
-  New screens should do the same.
+- **Screens redraw without clearing first, and only what changed.** `ui_status_draw()` writes
+  every pixel once on a full redraw (text cells with their background, then the margins), so a
+  direct-drawing panel does not flicker. It remembers the rows on the screen and later sends
+  only rows whose text or colour changed: on the 480 × 320 TFT a full redraw takes 228 ms, a row
+  ~15 ms. `ui_status_invalidate()` forces a full redraw (new display, rotation, something else
+  drew on the screen). New screens should do the same.
 - Text uses the built-in 5x7 font in 6 × 8 cells, scaled 1-4×. `ui_status` is laid out as
   14 × 6 characters and picks the largest scale that fits, so 84 × 48 gets scale 1 and
   480 × 320 gets scale 4 (336 × 192, top left).
@@ -86,23 +90,27 @@ What `main.c` calls:
 |----------|------|
 | `display_t *screen_init(void)` | bring up bus and panel, return the display |
 | `bool screen_command(cli, argc, argv)` | the panel's own `lcd` options (contrast, invert, ...) and its info line |
-| `screen_help[]` | usage text, printed by `lcd help` |
+| `screen_help[]` | the panel's option lines, printed by `lcd help` |
+
+After every successful `lcd` command `main.c` calls `ui_status_invalidate()` and redraws, since a
+setting (rotation) or a test pattern may have changed the whole screen.
 
 ## Adding a panel
 
-Example: an ST7796S 3.5" 480 × 320 TFT on the same SPI bus (the cheap bench option of
-`hw-spec.md` §2.3; an LTDC panel works differently, see below).
+Worked example, now in the tree: the ST7796S 3.5" 480 × 320 TFT on the same SPI bus
+(`modules/st7796`, `src/screen_st7796.c`; an LTDC panel works differently, see below).
 
-1. **Driver module** `modules/st7796/` (copy `modules/pcd8544`): `st7796_init(dev, bus)` sends
-   the controller's init sequence over the `display_bus_t`; `st7796_display(dev)` returns a
-   `display_t` whose `fill_rect` sets the column/row window and streams the colour,
-   `blit_mono` sets the window and streams fg/bg pixels, `flush` does nothing. Unit-test it
-   with a fake bus that records bytes, like `test_pcd8544.c`. Add it to `prj/sources.cmake`.
-2. **Glue** `src/screen_st7796.c` (copy `src/screen_pcd8544.c`): `screen_init()` calls
-   `lcd_spi_init(<controller max SPI clock>)` and the driver's init; `screen_command()` handles
-   any panel options (e.g. backlight, rotation).
-3. **Build option**: in `src/app.cmake`, add `set(MCD_DISPLAY_LIBS_st7796 st7796)` and `st7796`
-   to the `STRINGS` list. Build with `make build DISPLAY_PANEL=st7796`.
+1. **Driver module** `modules/st7796/`: `st7796_init(dev, bus, cfg)` sends the controller's
+   init sequence over the `display_bus_t`; `st7796_display(dev)` returns a `display_t` whose
+   `fill_rect` sets the column/row window and streams the colour in 64-pixel chunks,
+   `blit_mono` sets the window and streams fg/bg pixels, `flush` does nothing. Panel-dependent
+   settings (rotation, BGR, inversion) are in `st7796_config_t` and can change at run time.
+   `test_st7796.c` checks it against a model of the controller that decodes CASET/RASET/RAMWR
+   into a frame RAM. Listed in `prj/sources.cmake`.
+2. **Glue** `src/screen_st7796.c`: `screen_init()` calls `lcd_spi_init(ST7796_MAX_HZ)` and the
+   driver's init; `screen_command()` handles `lcd rotate|bgr|invert|test`.
+3. **Build option**: `src/app.cmake` has `set(MCD_DISPLAY_LIBS_st7796 st7796)` and `st7796` in
+   the `STRINGS` list. Build with `make build DISPLAY_PANEL=st7796`.
 4. **Wiring**: if the panel needs pins the bus does not have (backlight PWM, touch controller),
    add them to the board (`bsp/<board>/`), not to the driver.
 
@@ -114,7 +122,7 @@ The product display is still open (`hw-spec.md` §2.3); 8-bit colour is enough f
 
 - **SPI controller panels (ST7796S, ILI9488):** a full 480 × 320 RGB565 redraw is 307 KB. The
   ST7796S serial write cycle is about 66 ns (~15 MHz), so a full redraw takes ~165 ms at the rated
-  speed. A text screen like `ui_status` sends only its text cells and margins, which is fine.
+  speed; SPI1 can only do 11.25 MHz below that, measured 228 ms. A text screen like `ui_status` sends only its text cells and margins, which is fine.
   Redraw only what changed; DMA in `lcd_spi.c` behind the same `write()` frees the CPU but does
   not make the bus faster. 8-bit colour does not help here: the ST7796S takes 16 or 18 bits per
   pixel over SPI, the ILI9488 18 bits only (its driver converts RGB565 to 3 bytes per pixel).
@@ -136,4 +144,6 @@ The product display is still open (`hw-spec.md` §2.3); 8-bit colour is enough f
   `test_pcd8544` (init sequence, frame transfer, contrast), `test_ui_status` (screen text for each
   connection state against `fake_pod`, inverted title bar, scaling, margins).
 - `make sim`, then `lcd`: the status screen drawn in the terminal as the 5110 would show it.
-- On the board: `lcd` prints the panel, its settings and the poll counts.
+- On the board: `lcd` prints the panel, its settings and the poll counts; `lcd help` its options.
+  The ST7796 build was run on the Nucleo without a panel (commands, timing); the 5110 build with
+  its panel.

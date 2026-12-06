@@ -150,9 +150,11 @@ static display_color_t title_color(ui_conn_t c) {
     return DISPLAY_GREY;
 }
 
-// Every pixel is written once per redraw (text cells with their background, then the margins),
-// with no clear first, so panels that draw straight to the glass do not flicker.
-void ui_status_draw(const ui_status_t *u, display_t *d) {
+// Every pixel is written once per full redraw (text cells with their background, then the
+// margins), with no clear first, so panels that draw straight to the glass do not flicker. Later
+// redraws send only the rows whose text or colour changed: on a 480 x 320 SPI TFT a full redraw
+// takes ~0.2 s, a changed row ~15 ms.
+void ui_status_draw(ui_status_t *u, display_t *d) {
     char lines[UI_STATUS_ROWS][UI_STATUS_COLS + 1];
     ui_status_lines(u, lines);
     int sx = d->width / (UI_STATUS_COLS * DISPLAY_FONT_W);
@@ -161,14 +163,27 @@ void ui_status_draw(const ui_status_t *u, display_t *d) {
     scale = scale < 1 ? 1 : (scale > DISPLAY_MAX_SCALE ? DISPLAY_MAX_SCALE : scale);
     const int row_h = DISPLAY_FONT_H * scale;
     const int text_w = UI_STATUS_COLS * DISPLAY_FONT_W * scale;
+    const display_color_t bar = title_color(u->conn);
+    const bool full = !u->shown_valid || u->shown_width != d->width || u->shown_height != d->height;
 
     for (int r = 0; r < UI_STATUS_ROWS; r++) {
-        display_color_t bg = r == 0 ? title_color(u->conn) : DISPLAY_WHITE;
+        display_color_t bg = r == 0 ? bar : DISPLAY_WHITE;
         display_color_t fg = r == 0 ? DISPLAY_WHITE : DISPLAY_BLACK;
-        display_text(d, 0, r * row_h, lines[r], fg, bg, scale);
-        display_fill_rect(d, text_w, r * row_h, d->width - text_w, row_h, bg);
+        if (full || strcmp(lines[r], u->shown[r]) != 0 || (r == 0 && bar != u->shown_bar)) {
+            display_text(d, 0, r * row_h, lines[r], fg, bg, scale);
+            display_fill_rect(d, text_w, r * row_h, d->width - text_w, row_h, bg);
+            memcpy(u->shown[r], lines[r], sizeof lines[r]);
+        }
     }
-    display_fill_rect(d, 0, UI_STATUS_ROWS * row_h, d->width, d->height - UI_STATUS_ROWS * row_h,
-                      DISPLAY_WHITE);
+    if (full) {
+        display_fill_rect(d, 0, UI_STATUS_ROWS * row_h, d->width,
+                          d->height - UI_STATUS_ROWS * row_h, DISPLAY_WHITE);
+    }
+    u->shown_valid = true;
+    u->shown_width = d->width;
+    u->shown_height = d->height;
+    u->shown_bar = bar;
     display_flush(d);
 }
+
+void ui_status_invalidate(ui_status_t *u) { u->shown_valid = false; }

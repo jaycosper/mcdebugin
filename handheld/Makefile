@@ -8,7 +8,7 @@
 #   SANITIZE=OFF               host build without sanitizers
 #   PROBE=jlink|stlink         on-board probe firmware for flash targets (default jlink)
 #   JLINK_SERIAL=<sn>          pick one J-Link when several are connected
-#   DISPLAY_PANEL=pcd8544|none  display panel in the firmware (default pcd8544, docs/display.md)
+#   DISPLAY_PANEL=pcd8544|st7796|none  display panel in the firmware (default pcd8544, docs/display.md)
 
 HOST_DIR   := _build/host
 TARGET_DIR := _build/target

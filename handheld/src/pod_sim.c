@@ -35,6 +35,7 @@ static void show_lcd(cli_t *c) {
     static display_mono_t m;
     display_mono_init(&m, buf, 84, 48, NULL, NULL);
     ui_status_poll(&ui, ui.last_poll_us + UI_STATUS_POLL_US, true);
+    ui_status_invalidate(&ui);  // a fresh framebuffer each time
     ui_status_draw(&ui, &m.display);
     static const char *const kHalf[4] = {" ", "\u2580", "\u2584", "\u2588"};
     cli_printf(c, "+");
