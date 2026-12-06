@@ -80,20 +80,41 @@ RTL changed accordingly), and `fetch_t80.sh` patches two non-standard VHDL const
 
 ## Results: T13F169I4 with pins, PLL, LVDS and I/O registers (2026-12-05)
 
+After pipelining the shared RTL (below), **125 MHz is met**:
+
 | | Count | Of the T13 |
 |---|---|---|
-| Logic elements (XLR) | 8,493 | 66 % (LUTs/adders 7,119, registers 3,446) |
+| Logic elements (XLR) | 8,579 | 67 % |
 | RAM blocks | 6 | 4 % |
 | I/O | 43 inputs, 148 outputs (core side) | |
-| Fmax `i_sys_clk` | **106.2 MHz** | 125 MHz missed: slack −1.413 ns; hold +0.086 ns |
-| I/O-register paths at 125 MHz | setup ≥ +0.46 ns, hold ≥ +0.52 ns | met |
+| Fmax `i_sys_clk` | **136.0 MHz** | slack at 125 MHz: setup +0.649 ns, hold +0.116 ns |
+| I/O-register paths at 125 MHz | setup ≥ +1.68 ns, hold ≥ +0.69 ns | met |
 
-- The real pins, PLL and I/O registers change almost nothing: Fmax 106.2 MHz (trial: 107.4 MHz).
-  At 100 MHz the worst path would have about +0.59 ns.
-- All 400 worst paths fail at 125 MHz (least −0.5 ns). They start in `tgt_clock`, the clock
-  monitor's period registers in `pod_core`, `z80_bus`, then `pod_cmd` and `pod_sig`; none in the
-  T80 or the I/O.
-- The Interface Designer design check passes with no warnings.
+Before pipelining: Fmax 106.2 MHz (−1.413 ns at 125 MHz, 188 failing endpoints). Real pins, PLL
+and I/O registers changed almost nothing compared with the pinless trial (107.4 MHz).
+
+### Pipelining for Trion
+
+Efinity maps wide compares to LUT chains (a 24-bit `<` took 11 levels), and Trion routing costs
+about 0.5–1 ns per net, so anything past about 7 levels misses 8 ns. The fixes use the fact that the
+slow logic only acts every few clocks (target clock edges are at least 5 clocks apart, commands
+much further):
+
+- `tgt_clock`: the monitor runs as a 3-stage pipeline after each period (min/max compares per
+  byte); the loss time-out compare and the NCO step clamp are split into two registered halves
+  (loss is declared 2 clocks later, against a 10 µs default).
+- `z80_bus`: the wait-limit compare (`n_waits >= i_max_waits`) is registered, in two stages.
+- `pin_test`: `i_ready` (combinational through `tgt_xlat` and the top level) is registered, with
+  a stale sample ignored after a direction change.
+- `pod_cmd`: S_EXEC's dispatch decode, `wr_n`, the RAM test range (`end - start + 1`) and
+  `end < base` are computed ahead; a registered "more to issue" flag replaces `issued != n_bytes`.
+- `pod_test`: passes are counted down instead of comparing `iss_pass + 1 == passes`.
+- `pod_sig`: the start/stop address matches are computed when the cycle is captured, the sample
+  strobe `take` is a register, and window results are recorded one clock after the close.
+
+All module testbenches pass. The MAX 10 builds gain margin too: pod (10M16) setup slack +0.189 →
++0.479 ns, dev kit +0.169 → +0.381 ns. The Interface Designer design check passes with no
+warnings.
 
 ## Earlier trial: Trion T13F169, C4, no pin plan, Efinity 2026.2 (2026-12-05)
 
@@ -116,10 +137,8 @@ RTL changed accordingly), and `fetch_t80.sh` patches two non-standard VHDL const
   - `pt_drive` → `pin_test` state;
   - `tgt_clock` period min/max and NCO step math;
   - `pod_sig` window compare, `pod_test` internals, `msg_decoder` → `pod_core`, `pod_cmd`.
-- **Two ways to close:**
-  - `sys_clk` = 100 MHz, which this result already meets. The UART needs exactly 10 clocks per bit,
-    and `docs/clocking.md`'s target-edge lockout and sample taps get 2 ns coarser.
-  - Or pipeline those dozen paths to stay at 125 MHz.
+- Closed since by pipelining those paths (results above). The speed-grade numbers here are for
+  the earlier RTL; C3 has not been rerun.
 
 ## Development kit
 

@@ -98,7 +98,9 @@ module pod_test
     logic [16:0] count_m1;
     logic [ 1:0] space;
     logic        fixed;
-    logic [15:0] passes;
+    logic [15:0] pass_left;  // passes still to issue (i_passes != 0)
+    logic        finite;  // i_passes != 0
+    logic        pass_one;  // pass_left == 1: the pass being issued is the last
     logic [ 2:0] tests;
     logic        stop_on_err;
     logic [ 7:0] wvalue;
@@ -270,7 +272,9 @@ module pod_test
             count_m1      <= '0;
             space         <= '0;
             fixed         <= 1'b0;
-            passes        <= '0;
+            pass_left     <= '0;
+            finite        <= 1'b0;
+            pass_one      <= 1'b0;
             tests         <= '0;
             stop_on_err   <= 1'b0;
             wvalue        <= '0;
@@ -318,7 +322,9 @@ module pod_test
                 count_m1      <= i_count - 1'b1;
                 space         <= i_space;
                 fixed         <= i_fixed;
-                passes        <= i_passes;
+                pass_left     <= i_passes;
+                finite        <= i_passes != '0;
+                pass_one      <= i_passes == 16'd1;
                 tests         <= i_ram_tests;
                 stop_on_err   <= i_stop_on_err;
                 wvalue        <= i_wvalue;
@@ -369,10 +375,13 @@ module pod_test
                     end else begin
                         idx <= '0;
                         if (pass_end) begin
-                            iss_pass <= iss_pass + 1'b1;
-                            seed_cur <= seed_nxt;
-                            seed_nxt <= seed_nxt + 1'b1;
-                            if (passes != '0 && iss_pass + 1'b1 == 32'(passes)) begin
+                            iss_pass  <= iss_pass + 1'b1;
+                            seed_cur  <= seed_nxt;
+                            seed_nxt  <= seed_nxt + 1'b1;
+                            // counted down rather than compared with iss_pass (timing)
+                            pass_left <= pass_left - 1'b1;
+                            pass_one  <= pass_left == 16'd2;
+                            if (finite && pass_one) begin
                                 iss_done <= 1'b1;
                             end
                             if (o_kind == TEST_RAM) begin

@@ -71,11 +71,11 @@ module pod_sig (
     // ────────────────────────────────────────────────
     logic        pend;  // a sample is pending
     logic [ 3:0] cnt;
-    logic [15:0] s_addr;
-    logic        take;  // take the sample now
+    logic        s_start;  // the pending sample's address is `start`
+    logic        s_stop;  // ... is `stop`
+    logic        take;  // take the sample now (pend with cnt == 0; a register for timing)
     logic        bit_s;
 
-    assign take  = pend && (cnt == '0);
     assign bit_s = probe_s[1];
 
     // ────────────────────────────────────────────────
@@ -93,6 +93,11 @@ module pod_sig (
     logic        bnd;  // pass-boundary close / reopen now
     logic        busy_q;
 
+    // window close, recorded one clock later (timing)
+    logic        cl_v;
+    logic [15:0] cl_lfsr;
+    logic [31:0] cl_n;
+
     // results
     logic        valid;
     logic        stable;
@@ -104,8 +109,8 @@ module pod_sig (
     logic [31:0] windows;
 
     always_comb begin
-        aq_open  = en && aq && take && !open && (s_addr == a_start);
-        aq_close = en && aq && take && (open || aq_open) && (s_addr == a_stop);
+        aq_open  = en && aq && take && !open && s_start;
+        aq_close = en && aq && take && (open || aq_open) && s_stop;
         shift_in = en && take && (open || aq_open);
         lfsr_t   = shift_in ? lfsr_shift(aq_open ? 16'd0 : lfsr, bit_s) : lfsr;
         n_t      = shift_in ? (aq_open ? 32'd1 : n + 1'b1) : n;
@@ -134,7 +139,12 @@ module pod_sig (
             delay      <= '0;
             pend       <= 1'b0;
             cnt        <= '0;
-            s_addr     <= '0;
+            take       <= 1'b0;
+            s_start    <= 1'b0;
+            s_stop     <= 1'b0;
+            cl_v       <= 1'b0;
+            cl_lfsr    <= '0;
+            cl_n       <= '0;
             open       <= 1'b0;
             close_pend <= 1'b0;
             lfsr       <= '0;
@@ -155,6 +165,7 @@ module pod_sig (
             if (pend) begin
                 cnt <= cnt - 1'b1;
             end
+            take <= pend && !take && (cnt == 4'd1);
             if (take) begin
                 pend <= 1'b0;
             end
@@ -162,9 +173,11 @@ module pod_sig (
                 if (pend && !take) begin
                     overrun <= 1'b1;  // previous sample still pending: this one is lost
                 end else begin
-                    pend   <= 1'b1;
-                    cnt    <= delay;
-                    s_addr <= i_addr;
+                    pend    <= 1'b1;
+                    cnt     <= delay;
+                    take    <= delay == '0;
+                    s_start <= i_addr == a_start;
+                    s_stop  <= i_addr == a_stop;
                 end
             end
 
@@ -180,14 +193,17 @@ module pod_sig (
                 close_pend <= 1'b0;
             end
 
-            if ((bnd && open) || aq_close) begin
+            cl_v    <= (bnd && open) || aq_close;
+            cl_lfsr <= lfsr_t;
+            cl_n    <= n_t;
+            if (cl_v) begin
                 valid    <= 1'b1;
-                sig_last <= lfsr_t;
-                n_last   <= n_t;
-                stable   <= valid && (lfsr_t == sig_last);
+                sig_last <= cl_lfsr;
+                n_last   <= cl_n;
+                stable   <= valid && (cl_lfsr == sig_last);
                 if (windows == '0) begin
-                    sig_first <= lfsr_t;
-                end else if (lfsr_t != sig_first) begin
+                    sig_first <= cl_lfsr;
+                end else if (cl_lfsr != sig_first) begin
                     changed <= 1'b1;
                 end
                 if (windows != '1) begin
@@ -213,6 +229,8 @@ module pod_sig (
                 a_stop     <= i_w1[31:16];
                 delay      <= i_w2[3:0];
                 pend       <= 1'b0;
+                take       <= 1'b0;
+                cl_v       <= 1'b0;
                 open       <= 1'b0;
                 close_pend <= 1'b0;
                 lfsr       <= '0;

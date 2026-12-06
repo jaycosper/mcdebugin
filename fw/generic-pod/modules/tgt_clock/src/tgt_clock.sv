@@ -77,6 +77,9 @@ module tgt_clock
     // largest NCO step that still gives >= pMIN_HALF_CYCLES clocks between ticks
     localparam longint lpMAX_STEP = (64'd1 << 32) / longint'(pMIN_HALF_CYCLES);
     localparam logic [pCNT_W-1:0] lpCNT_MAX = '1;
+    localparam int lpHALF = pCNT_W / 2;  // wide compares are split here (timing)
+    localparam int lpNB = (pCNT_W + 7) / 8;  // bytes in a time count
+    localparam logic [31:0] lpMAX_STEP32 = 32'(lpMAX_STEP);
 
     // ────────────────────────────────────────────────
     // Input register and synchronizer
@@ -144,6 +147,29 @@ module tgt_clock
 
     assign tgt_stable = (good_edges == lpRET_W'(pRETURN_EDGES)) && o_tgt_present;
 
+    // since_edge >= i_loss_timeout, compared in two registered stages (timing), so a loss is
+    // declared two clocks later than the count alone says. lc_v drops the result of a compare
+    // made on the clock of an edge, when since_edge still held the old count.
+    logic lc_v, lc_on, lc_gt_hi, lc_eq_hi, lc_ge_lo, loss_hit;
+
+    always_ff @(posedge i_clk) begin
+        if (!i_rst_n) begin
+            lc_v     <= 1'b0;
+            lc_on    <= 1'b0;
+            lc_gt_hi <= 1'b0;
+            lc_eq_hi <= 1'b0;
+            lc_ge_lo <= 1'b0;
+            loss_hit <= 1'b0;
+        end else begin
+            lc_v     <= !tgt_edge;
+            lc_on    <= i_loss_timeout != '0;
+            lc_gt_hi <= since_edge[pCNT_W-1:lpHALF] > i_loss_timeout[pCNT_W-1:lpHALF];
+            lc_eq_hi <= since_edge[pCNT_W-1:lpHALF] == i_loss_timeout[pCNT_W-1:lpHALF];
+            lc_ge_lo <= since_edge[lpHALF-1:0] >= i_loss_timeout[lpHALF-1:0];
+            loss_hit <= lc_v && !tgt_edge && lc_on && (lc_gt_hi || (lc_eq_hi && lc_ge_lo));
+        end
+    end
+
     always_ff @(posedge i_clk) begin
         if (!i_rst_n) begin
             since_edge     <= '0;
@@ -161,7 +187,7 @@ module tgt_clock
                 if (since_edge != lpCNT_MAX) begin
                     since_edge <= since_edge + 1'b1;
                 end
-                if (o_tgt_present && (i_loss_timeout != '0) && (since_edge >= i_loss_timeout)) begin
+                if (o_tgt_present && loss_hit) begin
                     o_tgt_present <= 1'b0;
                     o_tgt_lost    <= 1'b1;
                 end
@@ -191,6 +217,10 @@ module tgt_clock
     // Internal NCO
     // ────────────────────────────────────────────────
     logic [31:0] nco_step;  // clamped step, registered
+    logic [31:0] step_q;  // i_nco_step, registered with the halves of the clamp compare
+    logic        step_gt_hi;
+    logic        step_eq_hi;
+    logic        step_gt_lo;
     logic [31:0] nco_phase;
     logic        nco_carry;
     logic [31:0] nco_sum;
@@ -201,11 +231,20 @@ module tgt_clock
 
     always_ff @(posedge i_clk) begin
         if (!i_rst_n) begin
-            nco_step  <= '0;
-            nco_phase <= '0;
-            nco_tick  <= 1'b0;
+            step_q     <= '0;
+            step_gt_hi <= 1'b0;
+            step_eq_hi <= 1'b0;
+            step_gt_lo <= 1'b0;
+            nco_step   <= '0;
+            nco_phase  <= '0;
+            nco_tick   <= 1'b0;
         end else begin
-            nco_step <= ({32'd0, i_nco_step} > lpMAX_STEP) ? 32'(lpMAX_STEP) : i_nco_step;
+            // clamp to lpMAX_STEP in two stages (timing)
+            step_q     <= i_nco_step;
+            step_gt_hi <= i_nco_step[31:16] > lpMAX_STEP32[31:16];
+            step_eq_hi <= i_nco_step[31:16] == lpMAX_STEP32[31:16];
+            step_gt_lo <= i_nco_step[15:0] > lpMAX_STEP32[15:0];
+            nco_step   <= (step_gt_hi || (step_eq_hi && step_gt_lo)) ? lpMAX_STEP32 : step_q;
             if (nco_restart) begin
                 nco_phase <= '0;
                 nco_tick  <= 1'b0;
@@ -281,6 +320,11 @@ module tgt_clock
     // ────────────────────────────────────────────────
     // Clock monitor
     // ────────────────────────────────────────────────
+    // A period ends at `sample`; its window arithmetic runs over the next three clocks (timing):
+    //   m1: capture the period, high and low times and the window position
+    //   m2: running sums; the min/max compares, per byte
+    //   m3: window min/max; at the end of a window, the outputs
+    // Rising edges are at least 2 * pMIN_HALF_CYCLES clocks apart, so a stage is never overrun.
     logic [ pCNT_W-1:0] since_rise;
     logic [ pCNT_W-1:0] since_fall;
     logic [ pCNT_W-1:0] last_high;
@@ -293,29 +337,33 @@ module tgt_clock
     logic [ pCNT_W-1:0] win_min;
     logic [ pCNT_W-1:0] win_max;
     logic               sample;  // one complete period ends at this rise
-    logic [lpSUM_W-1:0] nxt_period;
-    logic [lpSUM_W-1:0] nxt_high;
-    logic [lpSUM_W-1:0] nxt_low;
-    logic [ pCNT_W-1:0] nxt_min;
-    logic [ pCNT_W-1:0] nxt_max;
+
+    logic m1_v, m1_first, m1_last;
+    logic [pCNT_W-1:0] m1_per, m1_high, m1_low;
+    logic m2_v, m2_first, m2_last;
+    logic [pCNT_W-1:0] m2_per;
+    logic [lpNB-1:0] m2_min_lt, m2_min_eq, m2_max_gt, m2_max_eq;  // per byte
+    logic [lpNB*8-1:0] per_b, min_b, max_b;
+    logic m3_min, m3_max;  // m2_per is the new window min / max
+    logic [pCNT_W-1:0] new_min, new_max;
 
     assign sample = tgt_edge && tgt_rise && high_valid;
+    assign per_b  = (lpNB * 8)'(m1_per);
+    assign min_b  = (lpNB * 8)'(win_min);
+    assign max_b  = (lpNB * 8)'(win_max);
 
     always_comb begin
-        if (win_cnt == '0) begin
-            nxt_period = lpSUM_W'(since_rise);
-            nxt_high   = lpSUM_W'(last_high);
-            nxt_low    = lpSUM_W'(since_fall);
-            nxt_min    = since_rise;
-            nxt_max    = since_rise;
-        end else begin
-            nxt_period = sum_period + lpSUM_W'(since_rise);
-            nxt_high   = sum_high + lpSUM_W'(last_high);
-            nxt_low    = sum_low + lpSUM_W'(since_fall);
-            nxt_min    = (since_rise < win_min) ? since_rise : win_min;
-            nxt_max    = (since_rise > win_max) ? since_rise : win_max;
+        m3_min = 1'b0;
+        m3_max = 1'b0;
+        for (int b = 0; b < lpNB; b++) begin  // the higher byte decides
+            m3_min = m2_min_lt[b] || (m2_min_eq[b] && m3_min);
+            m3_max = m2_max_gt[b] || (m2_max_eq[b] && m3_max);
         end
+        m3_min = m3_min || m2_first;
+        m3_max = m3_max || m2_first;
     end
+    assign new_min = m3_min ? m2_per : win_min;
+    assign new_max = m3_max ? m2_per : win_max;
 
     always_ff @(posedge i_clk) begin
         if (!i_rst_n) begin
@@ -330,6 +378,20 @@ module tgt_clock
             sum_low       <= '0;
             win_min       <= '0;
             win_max       <= '0;
+            m1_v          <= 1'b0;
+            m1_first      <= 1'b0;
+            m1_last       <= 1'b0;
+            m1_per        <= '0;
+            m1_high       <= '0;
+            m1_low        <= '0;
+            m2_v          <= 1'b0;
+            m2_first      <= 1'b0;
+            m2_last       <= 1'b0;
+            m2_per        <= '0;
+            m2_min_lt     <= '0;
+            m2_min_eq     <= '0;
+            m2_max_gt     <= '0;
+            m2_max_eq     <= '0;
             o_meas_valid  <= 1'b0;
             o_meas_update <= 1'b0;
             o_period_avg  <= '0;
@@ -350,12 +412,9 @@ module tgt_clock
                 since_fall <= since_fall + 1'b1;
             end
 
-            if (o_tgt_lost) begin
-                seen_rise    <= 1'b0;
-                high_valid   <= 1'b0;
-                win_cnt      <= '0;
-                o_meas_valid <= 1'b0;
-            end else if (tgt_edge) begin
+            // m1
+            m1_v <= 1'b0;
+            if (tgt_edge && !o_tgt_lost) begin
                 if (tgt_rise) begin
                     seen_rise <= 1'b1;
                 end else if (seen_rise) begin
@@ -363,22 +422,56 @@ module tgt_clock
                     high_valid <= 1'b1;
                 end
                 if (sample) begin
-                    sum_period <= nxt_period;
-                    sum_high   <= nxt_high;
-                    sum_low    <= nxt_low;
-                    win_min    <= nxt_min;
-                    win_max    <= nxt_max;
-                    win_cnt    <= win_cnt + 1'b1;
-                    if (win_cnt == '1) begin
-                        o_period_avg  <= pCNT_W'(nxt_period >> pWIN_L2);
-                        o_high_avg    <= pCNT_W'(nxt_high >> pWIN_L2);
-                        o_low_avg     <= pCNT_W'(nxt_low >> pWIN_L2);
-                        o_period_min  <= nxt_min;
-                        o_period_max  <= nxt_max;
-                        o_meas_valid  <= 1'b1;
-                        o_meas_update <= 1'b1;
-                    end
+                    m1_v     <= 1'b1;
+                    m1_first <= win_cnt == '0;
+                    m1_last  <= win_cnt == '1;
+                    m1_per   <= since_rise;
+                    m1_high  <= last_high;
+                    m1_low   <= since_fall;
+                    win_cnt  <= win_cnt + 1'b1;
                 end
+            end
+
+            // m2
+            m2_v <= m1_v;
+            if (m1_v) begin
+                sum_period <= (m1_first ? '0 : sum_period) + lpSUM_W'(m1_per);
+                sum_high   <= (m1_first ? '0 : sum_high) + lpSUM_W'(m1_high);
+                sum_low    <= (m1_first ? '0 : sum_low) + lpSUM_W'(m1_low);
+                m2_first   <= m1_first;
+                m2_last    <= m1_last;
+                m2_per     <= m1_per;
+                for (int b = 0; b < lpNB; b++) begin
+                    m2_min_lt[b] <= per_b[b*8+:8] < min_b[b*8+:8];
+                    m2_min_eq[b] <= per_b[b*8+:8] == min_b[b*8+:8];
+                    m2_max_gt[b] <= per_b[b*8+:8] > max_b[b*8+:8];
+                    m2_max_eq[b] <= per_b[b*8+:8] == max_b[b*8+:8];
+                end
+            end
+
+            // m3
+            if (m2_v) begin
+                win_min <= new_min;
+                win_max <= new_max;
+                if (m2_last) begin
+                    o_period_avg  <= pCNT_W'(sum_period >> pWIN_L2);
+                    o_high_avg    <= pCNT_W'(sum_high >> pWIN_L2);
+                    o_low_avg     <= pCNT_W'(sum_low >> pWIN_L2);
+                    o_period_min  <= new_min;
+                    o_period_max  <= new_max;
+                    o_meas_valid  <= 1'b1;
+                    o_meas_update <= 1'b1;
+                end
+            end
+
+            // a loss restarts the measurement and drops a window in flight
+            if (o_tgt_lost) begin
+                seen_rise    <= 1'b0;
+                high_valid   <= 1'b0;
+                win_cnt      <= '0;
+                m1_v         <= 1'b0;
+                m2_v         <= 1'b0;
+                o_meas_valid <= 1'b0;
             end
         end
     end

@@ -127,12 +127,30 @@ module z80_bus
 
     assign is_io       = (op == BUS_IO_RD) || (op == BUS_IO_WR);
     assign is_rd       = (op == BUS_MEM_RD) || (op == BUS_IO_RD);
-    assign wait_limit  = (i_max_waits != '0) && (n_waits >= i_max_waits);
     assign o_req_ready = !pend_valid;
     assign o_busy      = pend_valid || (tstate != TS_IDLE);
     assign o_tstate    = tstate;
     assign o_rreg      = rreg;
     assign o_cyc_addr  = addr_q;
+
+    // n_waits >= i_max_waits in two registered stages, split into bytes (timing). n_waits changes
+    // only at a clock rise, and tgt_clock spaces the enables several clocks apart.
+    logic wl_on, wl_gt_hi, wl_eq_hi, wl_ge_lo;
+    always_ff @(posedge i_clk) begin
+        if (!i_rst_n) begin
+            wl_on      <= 1'b0;
+            wl_gt_hi   <= 1'b0;
+            wl_eq_hi   <= 1'b0;
+            wl_ge_lo   <= 1'b0;
+            wait_limit <= 1'b0;
+        end else begin
+            wl_on      <= i_max_waits != '0;
+            wl_gt_hi   <= n_waits[15:8] > i_max_waits[15:8];
+            wl_eq_hi   <= n_waits[15:8] == i_max_waits[15:8];
+            wl_ge_lo   <= n_waits[7:0] >= i_max_waits[7:0];
+            wait_limit <= wl_on && (wl_gt_hi || (wl_eq_hi && wl_ge_lo));
+        end
+    end
 
     // next T-state at a clock rise
     always_comb begin

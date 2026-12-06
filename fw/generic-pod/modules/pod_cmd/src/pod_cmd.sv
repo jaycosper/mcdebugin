@@ -227,10 +227,17 @@ module pod_cmd
     // Checks on p1 registered ahead of S_DECODE (timing): p1 is loaded at fetch count 2, three
     // clocks before S_DECODE reads these, and the header (code, len) is stable since S_IDLE.
     // p2 (fetch count 3) likewise, two clocks ahead.
+    // end < base takes two of those clocks, split into bytes.
     logic count_bad_q, end_lt_base_q, wr_len_bad_q, p2_hi_q;
+    logic elb_lt_hi, elb_eq_hi, elb_lt_lo;
+    logic [16:0] range_cnt_q;  // RAM_TEST / ROM_CRC: end - start + 1
     always_ff @(posedge i_clk) begin
         count_bad_q   <= count_bad;
-        end_lt_base_q <= p1[15:0] < p0[15:0];
+        elb_lt_hi     <= p1[15:8] < p0[15:8];
+        elb_eq_hi     <= p1[15:8] == p0[15:8];
+        elb_lt_lo     <= p1[7:0] < p0[7:0];
+        end_lt_base_q <= elb_lt_hi || (elb_eq_hi && elb_lt_lo);
+        range_cnt_q   <= 17'(p1[15:0]) - 17'(p0[15:0]) + 17'd1;
         wr_len_bad_q  <= len != wr_len;
         p2_hi_q       <= p2[31:4] != '0;
     end
@@ -381,6 +388,8 @@ module pod_cmd
     logic      [16:0] left;  // bus cycles still to complete
     logic             last_one;  // the next completion is the last
     logic      [16:0] issued;
+    logic      [16:0] iss_left;  // bus requests still to issue
+    logic             iss_more;  // iss_left != 0, registered (timing)
     logic      [16:0] done_cnt;
     logic      [15:0] base_addr;
     logic      [ 1:0] bus_space;
@@ -397,7 +406,7 @@ module pod_cmd
     logic             is_read;
 
     assign is_read = (cur_code == CMD_READ);
-    assign o_bus_req_valid = (state == S_BUS) && (issued != n_bytes) &&
+    assign o_bus_req_valid = (state == S_BUS) && iss_more &&
         (is_read || rd_ok || cur_code == CMD_FILL);
     assign o_bus_req_addr = fixed ? base_addr : base_addr + issued[15:0];
     assign o_bus_req_wdata = (cur_code == CMD_FILL) ? fill_val : i_cmd_rd_data[issued[1:0]*8+:8];
@@ -595,6 +604,8 @@ module pod_cmd
         (code == CMD_SET_IDLE) || (code == CMD_SIG_CONFIG) || is_test_cmd;
 
     logic pt_go;  // pin test started
+    // S_EXEC's next state, decoded in S_DECODE (timing)
+    logic dq_copy, dq_stop, dq_pt, dq_no_payload;
 
     always_ff @(posedge i_clk) begin
         if (!i_rst_n) begin
@@ -610,9 +621,15 @@ module pod_cmd
             cur_code           <= '0;
             n_bytes            <= '0;
             dq_is_bus          <= 1'b0;
+            dq_copy            <= 1'b0;
+            dq_stop            <= 1'b0;
+            dq_pt              <= 1'b0;
+            dq_no_payload      <= 1'b0;
             left               <= '0;
             last_one           <= 1'b0;
             issued             <= '0;
+            iss_left           <= '0;
+            iss_more           <= 1'b0;
             done_cnt           <= '0;
             base_addr          <= '0;
             bus_space          <= '0;
@@ -711,21 +728,25 @@ module pod_cmd
 
                 S_DECODE: begin
                     // register the decode result; act on it in S_EXEC (timing)
-                    cur_code   <= code;
-                    rsp_err    <= d_err;
-                    rsel       <= d_rsel;
-                    err_code   <= d_err_code;
-                    err_detail <= d_err_detail;
-                    rsp_len    <= d_err ? 8'd1 : d_rsp_len;
-                    wr_n       <= (d_err || is_bus) ? 8'd1 : d_rsp_len;
-                    dq_is_bus  <= is_bus;
-                    n_bytes    <= n_req;
-                    bus_space  <= space;
-                    widx       <= '0;
-                    state      <= S_EXEC;
+                    cur_code      <= code;
+                    rsp_err       <= d_err;
+                    rsel          <= d_rsel;
+                    err_code      <= d_err_code;
+                    err_detail    <= d_err_detail;
+                    rsp_len       <= d_err ? 8'd1 : d_rsp_len;
+                    dq_is_bus     <= is_bus;
+                    dq_copy       <= (code == CMD_ECHO) || (code == CMD_GET_TEST_ERRORS);
+                    dq_stop       <= code == CMD_STOP_TEST;
+                    dq_pt         <= is_pt;
+                    dq_no_payload <= no_payload;
+                    n_bytes       <= n_req;
+                    bus_space     <= space;
+                    widx          <= '0;
+                    state         <= S_EXEC;
                 end
 
                 S_EXEC: begin
+                    wr_n <= dq_is_bus ? 8'd1 : rsp_len;  // words written in S_RSP
                     if (rsp_err) begin
                         state <= S_RSP;
                     end else begin
@@ -751,7 +772,7 @@ module pod_cmd
                                 o_test_walt        <= p3[8];
                                 if (code == CMD_RAM_TEST || code == CMD_ROM_CRC) begin
                                     // range start..end in memory
-                                    o_test_count <= 17'(p1[15:0]) - 17'(p0[15:0]) + 17'd1;
+                                    o_test_count <= range_cnt_q;
                                     o_test_space <= SPACE_MEM;
                                     o_test_fixed <= 1'b0;
                                     o_test_passes <= (code == CMD_RAM_TEST) ? p3[15:0] : p2[15:0];
@@ -773,6 +794,8 @@ module pod_cmd
                         endcase
                         if (dq_is_bus) begin
                             issued    <= '0;
+                            iss_left  <= n_bytes;
+                            iss_more  <= 1'b1;  // n_bytes >= 1 (count check)
                             done_cnt  <= '0;
                             left      <= n_bytes;
                             last_one  <= (n_bytes == 17'd1);
@@ -787,16 +810,16 @@ module pod_cmd
                             rd_addr   <= lpAW'(2);  // WRITE data starts at payload word 2
                             rd_ok     <= 1'b0;
                             state     <= S_BUS;
-                        end else if (code == CMD_ECHO || code == CMD_GET_TEST_ERRORS) begin
+                        end else if (dq_copy) begin
                             rd_addr <= '0;
                             cidx    <= '0;
                             state   <= S_COPY;
-                        end else if (code == CMD_STOP_TEST) begin
+                        end else if (dq_stop) begin
                             state <= S_STOPWAIT;
-                        end else if (code == CMD_PIN_SHORT_TEST) begin
+                        end else if (dq_pt) begin
                             pt_go <= 1'b0;
                             state <= S_PT;
-                        end else if (no_payload) begin
+                        end else if (dq_no_payload) begin
                             state <= S_SEND;  // no response payload
                         end else begin
                             state <= S_RSP;
@@ -807,9 +830,11 @@ module pod_cmd
                 S_BUS: begin
                     rd_ok <= 1'b1;
                     if (o_bus_req_valid && i_bus_req_ready) begin
-                        issued  <= issued + 1'b1;
-                        rd_addr <= lpAW'(17'd2 + ((issued + 17'd1) >> 2));
-                        rd_ok   <= 1'b0;  // new word: valid two cycles after the address
+                        issued   <= issued + 1'b1;
+                        iss_left <= iss_left - 1'b1;
+                        iss_more <= iss_left != 17'd1;
+                        rd_addr  <= lpAW'(17'd2 + ((issued + 17'd1) >> 2));
+                        rd_ok    <= 1'b0;  // new word: valid two cycles after the address
                     end
                     if (i_bus_done) begin
                         done_cnt <= done_cnt + 1'b1;
