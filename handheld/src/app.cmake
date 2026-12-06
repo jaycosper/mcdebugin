@@ -102,7 +102,7 @@ add_firmware(handheld ${PROJECT_TOP_DIR}/src/main.c ${PROJECT_TOP_DIR}/src/demo_
              ${PROJECT_TOP_DIR}/src/screen_${MCD_DISPLAY}.c ${TEST_DIR}/support/fake_pod.c)
 target_include_directories(handheld PRIVATE ${PROJECT_TOP_DIR}/src ${TEST_DIR}/support)
 target_link_libraries(handheld PRIVATE cli pod_bringup pod_cmd pod_client pod_msg crc32_mpeg2
-                      ui_status display ${MCD_DISPLAY_LIBS_${MCD_DISPLAY}})
+                      ui_screens ui_status display ${MCD_DISPLAY_LIBS_${MCD_DISPLAY}})
 
 add_firmware(blinky ${PROJECT_TOP_DIR}/src/blinky.c)
 

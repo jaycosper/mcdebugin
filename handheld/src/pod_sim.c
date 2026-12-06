@@ -19,6 +19,7 @@
 #include "crc32_mpeg2.h"
 #include "demo_pod.h"
 #include "display.h"
+#include "ui_screens.h"
 #include "ui_status.h"
 
 static fake_pod_t pod;
@@ -27,22 +28,52 @@ static bool tty_raw;
 static bool quit;
 static pod_client_t client;
 static ui_status_t ui;
+static ui_screens_t screens;
 
-// "lcd": the handheld's status screen as the 84 x 48 Nokia 5110 would show it (two pixel rows per
-// character, half blocks), after a fresh GET_STATUS poll.
-static void show_lcd(cli_t *c) {
+// "lcd": the selected screen as the 84 x 48 Nokia 5110 would show it (two pixel rows per
+// character, half blocks). "lcd ppm <file>": as the 480 x 320 TFT would show it, as a PPM
+// image. Both after a fresh poll of the fake pod.
+static void write_ppm(cli_t *c, const char *path, const display_fb16_t *fb) {
+    FILE *f = fopen(path, "wb");
+    if (f == NULL) {
+        cli_printf(c, "cannot write %s\r\n", path);
+        c->errors++;
+        return;
+    }
+    fprintf(f, "P6\n%d %d\n255\n", fb->display.width, fb->display.height);
+    for (int i = 0; i < fb->display.width * fb->display.height; i++) {
+        uint16_t v = fb->buf[i];
+        unsigned char rgb[3] = {(unsigned char)((v >> 8) & 0xF8u),
+                                (unsigned char)((v >> 3) & 0xFCu),
+                                (unsigned char)((v << 3) & 0xF8u)};
+        fwrite(rgb, 1, 3, f);
+    }
+    fclose(f);
+    cli_printf(c, "%s screen, %d x %d, written to %s\r\n", ui_screen_name(screens.screen),
+               fb->display.width, fb->display.height, path);
+}
+
+static void show_lcd(cli_t *c, int argc, char **argv) {
+    ui_status_poll(&ui, ui.last_poll_us + UI_STATUS_POLL_US, true);
+    ui_screens_invalidate(&screens);  // a fresh framebuffer each time
+    if (argc >= 3 && strcmp(argv[1], "ppm") == 0) {
+        static uint16_t px[480 * 320];
+        static display_fb16_t fb;
+        display_fb16_init(&fb, px, 480, 320);
+        ui_screens_draw(&screens, &ui, &fb.display);
+        write_ppm(c, argv[2], &fb);
+        return;
+    }
     static uint8_t buf[84 * 6];
     static display_mono_t m;
     display_mono_init(&m, buf, 84, 48, NULL, NULL);
-    ui_status_poll(&ui, ui.last_poll_us + UI_STATUS_POLL_US, true);
-    ui_status_invalidate(&ui);  // a fresh framebuffer each time
-    ui_status_draw(&ui, &m.display);
-    static const char *const kHalf[4] = {" ", "\u2580", "\u2584", "\u2588"};
-    cli_printf(c, "+");
-    for (int x = 0; x < 84; x++) {
-        cli_printf(c, "-");
-    }
-    cli_printf(c, "+\r\n");
+    ui_screens_draw(&screens, &ui, &m.display);
+    static const char *const kHalf[4] = {" ", "▀", "▄", "█"};
+    char edge[86];
+    memset(edge, '-', sizeof edge);
+    edge[0] = '+';
+    edge[85] = '\0';
+    cli_printf(c, "%s+\r\n", edge);
     for (int y = 0; y < 48; y += 2) {
         cli_printf(c, "|");
         for (int x = 0; x < 84; x++) {
@@ -52,11 +83,7 @@ static void show_lcd(cli_t *c) {
         }
         cli_printf(c, "|\r\n");
     }
-    cli_printf(c, "+");
-    for (int x = 0; x < 84; x++) {
-        cli_printf(c, "-");
-    }
-    cli_printf(c, "+\r\n");
+    cli_printf(c, "%s+\r\n", edge);
 }
 
 static void restore_tty(void) {
@@ -121,7 +148,19 @@ static bool sim_commands(cli_t *c, int argc, char **argv) {
         return true;
     }
     if (strcmp(argv[0], "lcd") == 0) {
-        show_lcd(c);
+        show_lcd(c, argc, argv);
+        return true;
+    }
+    if (strcmp(argv[0], "screen") == 0) {
+        ui_screen_t sc;
+        if (argc == 2 && ui_screen_parse(argv[1], &sc)) {
+            ui_screens_select(&screens, sc);
+        } else if (argc != 1) {
+            cli_printf(c, "usage: screen [home|z80]\r\n");
+            c->errors++;
+            return true;
+        }
+        cli_printf(c, "screen %s\r\n", ui_screen_name(screens.screen));
         return true;
     }
     if (strcmp(argv[0], "pod") == 0) {
@@ -172,6 +211,7 @@ int main(void) {
     pod_client_init(&client, &pod.transport, crc32_mpeg2_words, NULL);
     pod_cmd_init(&cmd, &client);
     ui_status_init(&ui, &client, true);
+    ui_screens_init(&screens, "host sim");
 
     static cli_t cli;
     const cli_io_t io = {
@@ -180,8 +220,9 @@ int main(void) {
         .extra = sim_commands,
         .extra_help =
             "  pod                            fake pod info\r\n"
-            "  lcd                            status screen as on the Nokia 5110\r\n" DEMO_POD_HELP
-            "  quit                           exit (or Ctrl-D)\r\n",
+            "  screen [home|z80]              select the display screen\r\n"
+            "  lcd [ppm <file>]               screen as on the 5110, or a 480x320 TFT "
+            "image\r\n" DEMO_POD_HELP "  quit                           exit (or Ctrl-D)\r\n",
     };
     cli_init(&cli, &io, &cmd);
 

@@ -1,7 +1,9 @@
 // Status screen: link connection state and pod status, on any display_t.
 //
 // ui_status_poll() sends GET_STATUS every UI_STATUS_POLL_US (call it from the main loop while no
-// command is running); ui_status_draw() renders the result as a 14 x 6 character screen, which
+// command is running) and, while the pod answers, GET_CLOCK, UI_PIN_SAMPLES x GET_PINS,
+// GET_TEST_STATUS and GET_IDLE (~0.6 ms in all). The result is the model the screens draw
+// (modules/ui_screens). ui_status_draw() renders the compact 14 x 6 character screen, which
 // fits the 84 x 48 Nokia 5110 at scale 1 and is scaled up on larger displays:
 //
 //   CONNECTED real      <- title bar: connection state, real pod or fake pod
@@ -19,6 +21,7 @@
 #include "pod_cmd.h"
 
 #define UI_STATUS_POLL_US 500000u
+#define UI_PIN_SAMPLES    8u  // GET_PINS per poll: a line seen both high and low is toggling
 #define UI_STATUS_ROWS    6
 #define UI_STATUS_COLS    14
 
@@ -44,6 +47,19 @@ typedef struct {
     uint32_t now_us;  // time of the last ui_status_poll() call
     uint32_t polls;
     uint32_t fails;
+    // the rest is from the last good poll; each have_* is false if its command failed
+    bool have_clock;
+    pod_clock_info_t clk;
+    bool have_pins;
+    pod_pins_t pins;      // last sample
+    uint32_t lines_high;  // seen high in any sample (POD_PIN_* bits)
+    uint32_t lines_low;   // seen low in any sample
+    uint8_t inputs_high;  // POD_PINS_* bits
+    uint8_t inputs_low;
+    bool have_test;
+    pod_test_status_t test;
+    bool have_idle;
+    pod_idle_cfg_t idle;
     // what is on the screen, so a redraw sends only the rows that changed
     bool shown_valid;
     int shown_width;

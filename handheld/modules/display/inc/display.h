@@ -26,6 +26,8 @@ typedef uint16_t display_color_t;  // RGB565
 #define DISPLAY_GREEN  DISPLAY_RGB(0x00, 0x90, 0x00)
 #define DISPLAY_YELLOW DISPLAY_RGB(0xC0, 0x90, 0x00)
 #define DISPLAY_GREY   DISPLAY_RGB(0x60, 0x60, 0x60)
+#define DISPLAY_BLUE   DISPLAY_RGB(0x00, 0x40, 0xC0)
+#define DISPLAY_LIGHT  DISPLAY_RGB(0xD8, 0xD8, 0xD8)
 
 // Driver operations. The display_* functions clip, so drivers only get rectangles that lie
 // completely inside the screen, with w and h >= 1.
@@ -62,6 +64,9 @@ typedef struct {
 #define DISPLAY_FONT_W    6
 #define DISPLAY_FONT_H    8
 #define DISPLAY_MAX_SCALE 4
+// Extra glyph: an up-down arrow (a toggling signal), in place of ASCII DEL.
+#define DISPLAY_CHAR_UPDOWN '\x7f'
+#define DISPLAY_STR_UPDOWN  "\x7f"
 
 void display_fill_rect(display_t *d, int x, int y, int w, int h, display_color_t c);
 void display_clear(display_t *d, display_color_t c);
@@ -69,6 +74,13 @@ void display_clear(display_t *d, display_color_t c);
 // not drawn. scale 1..DISPLAY_MAX_SCALE. Returns the number of characters drawn.
 int display_text(display_t *d, int x, int y, const char *s, display_color_t fg, display_color_t bg,
                  int scale);
+// Text rotated 90 degrees counter-clockwise, reading bottom to top: (x, y) is the bottom left
+// corner of the first character; each cell is 8 * scale wide, 6 * scale high (the tops of the
+// letters face left). Stops at the top edge. Returns the number of characters drawn.
+int display_text_up(display_t *d, int x, int y, const char *s, display_color_t fg,
+                    display_color_t bg, int scale);
+// Rectangle outline, line width t, inside (x, y, w, h).
+void display_rect(display_t *d, int x, int y, int w, int h, int t, display_color_t c);
 void display_flush(display_t *d);
 
 // ---- 1-bit framebuffer ------------------------------------------------------------------------
@@ -92,5 +104,19 @@ struct display_mono {
 void display_mono_init(display_mono_t *m, uint8_t *buf, int width, int height,
                        display_mono_flush_fn flush, void *flush_ctx);
 bool display_mono_pixel(const display_mono_t *m, int x, int y);  // true = ink
+
+// ---- 16-bit framebuffer -----------------------------------------------------------------------
+
+// A display_t over an RGB565 framebuffer in RAM, pixel (x, y) at buf[y * width + x]. Used on the
+// host to preview colour screens (make sim: "lcd ppm") and in tests; flush does nothing.
+typedef struct {
+    display_t display;
+    uint16_t *buf;  // width * height
+} display_fb16_t;
+
+void display_fb16_init(display_fb16_t *f, uint16_t *buf, int width, int height);
+static inline display_color_t display_fb16_pixel(const display_fb16_t *f, int x, int y) {
+    return f->buf[y * f->display.width + x];
+}
 
 #endif  // DISPLAY_H

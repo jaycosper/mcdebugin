@@ -11,6 +11,23 @@ void ui_status_init(ui_status_t *u, pod_client_t *client, bool fake) {
     u->last = POD_RES_OK;
 }
 
+// The rest of the model, after a good GET_STATUS.
+static void poll_details(ui_status_t *u) {
+    u->have_clock = pod_cmd_get_clock(&u->cmd, &u->clk) == POD_RES_OK;
+    u->have_pins = true;
+    u->lines_high = u->lines_low = 0;
+    u->inputs_high = u->inputs_low = 0;
+    for (unsigned i = 0; i < UI_PIN_SAMPLES && u->have_pins; i++) {
+        u->have_pins = pod_cmd_get_pins(&u->cmd, &u->pins) == POD_RES_OK;
+        u->lines_high |= u->pins.lines;
+        u->lines_low |= ~u->pins.lines;
+        u->inputs_high |= u->pins.inputs;
+        u->inputs_low |= (uint8_t)~u->pins.inputs;
+    }
+    u->have_test = pod_cmd_get_test_status(&u->cmd, &u->test) == POD_RES_OK;
+    u->have_idle = pod_cmd_get_idle(&u->cmd, &u->idle) == POD_RES_OK;
+}
+
 bool ui_status_poll(ui_status_t *u, uint32_t now_us, bool link_on) {
     u->now_us = now_us;
     if (!link_on && !u->fake) {
@@ -33,6 +50,7 @@ bool ui_status_poll(ui_status_t *u, uint32_t now_us, bool link_on) {
         u->have_status = true;
         u->ever_ok = true;
         u->last_ok_us = now_us;
+        poll_details(u);
     } else {
         u->fails++;
         u->conn = u->last == POD_RES_TIMEOUT ? UI_CONN_NO_REPLY : UI_CONN_ERROR;

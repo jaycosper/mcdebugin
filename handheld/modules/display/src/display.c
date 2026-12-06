@@ -54,6 +54,28 @@ static const uint8_t kFont[95][5] = {
     {0x08, 0x04, 0x08, 0x10, 0x08},                                  // ~
 };
 
+static const uint8_t kUpDown[5] = {0x14, 0x22, 0x7F, 0x22, 0x14};  // DISPLAY_CHAR_UPDOWN
+
+static const uint8_t *glyph(unsigned char c) {
+    if (c == (unsigned char)DISPLAY_CHAR_UPDOWN) {
+        return kUpDown;
+    }
+    return kFont[(c >= 0x20u && c <= 0x7Eu ? c : (unsigned)'?') - 0x20u];
+}
+
+static int clamp_scale(int scale) {
+    return scale < 1 ? 1 : (scale > DISPLAY_MAX_SCALE ? DISPLAY_MAX_SCALE : scale);
+}
+
+// Is pixel (px, py) of a scaled 6 x 8 character cell ink?
+static bool cell_ink(const uint8_t *g, int px, int py, int scale) {
+    int col = px / scale;
+    return col < 5 && ((g[col] >> (py / scale)) & 1u);
+}
+
+#define CELL_BYTES \
+    (DISPLAY_FONT_H * DISPLAY_MAX_SCALE * ((DISPLAY_FONT_H * DISPLAY_MAX_SCALE + 7) / 8))
+
 void display_fill_rect(display_t *d, int x, int y, int w, int h, display_color_t c) {
     if (x < 0) {
         w += x;
@@ -80,28 +102,21 @@ void display_clear(display_t *d, display_color_t c) {
 
 int display_text(display_t *d, int x, int y, const char *s, display_color_t fg, display_color_t bg,
                  int scale) {
-    if (scale < 1) {
-        scale = 1;
-    } else if (scale > DISPLAY_MAX_SCALE) {
-        scale = DISPLAY_MAX_SCALE;
-    }
+    scale = clamp_scale(scale);
     const int cw = DISPLAY_FONT_W * scale;
     const int ch = DISPLAY_FONT_H * scale;
     const int stride = (cw + 7) / 8;
     if (x < 0 || y < 0 || y + ch > d->height) {
         return 0;
     }
-    uint8_t
-        bits[DISPLAY_FONT_H * DISPLAY_MAX_SCALE * ((DISPLAY_FONT_W * DISPLAY_MAX_SCALE + 7) / 8)];
+    uint8_t bits[CELL_BYTES];
     int n = 0;
     for (; s[n] != '\0' && x + cw <= d->width; n++, x += cw) {
-        unsigned c = (unsigned char)s[n];
-        const uint8_t *g = kFont[(c >= 0x20u && c <= 0x7Eu ? c : (unsigned)'?') - 0x20u];
+        const uint8_t *g = glyph((unsigned char)s[n]);
         memset(bits, 0, sizeof bits);
         for (int py = 0; py < ch; py++) {
             for (int px = 0; px < cw; px++) {
-                int col = px / scale;
-                if (col < 5 && ((g[col] >> (py / scale)) & 1u)) {
+                if (cell_ink(g, px, py, scale)) {
                     bits[py * stride + px / 8] |= (uint8_t)(0x80u >> (px % 8));
                 }
             }
@@ -109,6 +124,41 @@ int display_text(display_t *d, int x, int y, const char *s, display_color_t fg, 
         d->ops->blit_mono(d->ctx, x, y, cw, ch, bits, fg, bg);
     }
     return n;
+}
+
+int display_text_up(display_t *d, int x, int y, const char *s, display_color_t fg,
+                    display_color_t bg, int scale) {
+    scale = clamp_scale(scale);
+    const int cw = DISPLAY_FONT_H * scale;  // rotated cell: 8 wide, 6 high
+    const int ch = DISPLAY_FONT_W * scale;
+    const int stride = (cw + 7) / 8;
+    if (x < 0 || x + cw > d->width || y > d->height) {
+        return 0;
+    }
+    uint8_t bits[CELL_BYTES];
+    int n = 0;
+    for (; s[n] != '\0' && y - ch >= 0; n++, y -= ch) {
+        const uint8_t *g = glyph((unsigned char)s[n]);
+        memset(bits, 0, sizeof bits);
+        // rotated 90 degrees counter-clockwise: glyph pixel (gx, gy) -> cell (gy, 6 * scale - 1 -
+        // gx)
+        for (int ry = 0; ry < ch; ry++) {
+            for (int rx = 0; rx < cw; rx++) {
+                if (cell_ink(g, ch - 1 - ry, rx, scale)) {
+                    bits[ry * stride + rx / 8] |= (uint8_t)(0x80u >> (rx % 8));
+                }
+            }
+        }
+        d->ops->blit_mono(d->ctx, x, y - ch, cw, ch, bits, fg, bg);
+    }
+    return n;
+}
+
+void display_rect(display_t *d, int x, int y, int w, int h, int t, display_color_t c) {
+    display_fill_rect(d, x, y, w, t, c);
+    display_fill_rect(d, x, y + h - t, w, t, c);
+    display_fill_rect(d, x, y + t, t, h - 2 * t, c);
+    display_fill_rect(d, x + w - t, y + t, t, h - 2 * t, c);
 }
 
 void display_flush(display_t *d) { d->ops->flush(d->ctx); }
@@ -182,4 +232,44 @@ bool display_mono_pixel(const display_mono_t *m, int x, int y) {
         return false;
     }
     return (m->buf[(size_t)(y / 8) * (size_t)m->display.width + (size_t)x] >> (y % 8)) & 1u;
+}
+
+// ---- 16-bit framebuffer -----------------------------------------------------------------------
+
+static void fb16_fill(void *ctx, int x, int y, int w, int h, display_color_t c) {
+    display_fb16_t *f = ctx;
+    for (int py = y; py < y + h; py++) {
+        for (int px = x; px < x + w; px++) {
+            f->buf[py * f->display.width + px] = c;
+        }
+    }
+}
+
+static void fb16_blit(void *ctx, int x, int y, int w, int h, const uint8_t *bits,
+                      display_color_t fg, display_color_t bg) {
+    display_fb16_t *f = ctx;
+    const int stride = (w + 7) / 8;
+    for (int py = 0; py < h; py++) {
+        for (int px = 0; px < w; px++) {
+            bool on = (bits[py * stride + px / 8] >> (7 - px % 8)) & 1u;
+            f->buf[(y + py) * f->display.width + x + px] = on ? fg : bg;
+        }
+    }
+}
+
+static void fb16_flush(void *ctx) { (void)ctx; }
+
+static const display_ops_t kFb16Ops = {
+    .fill_rect = fb16_fill,
+    .blit_mono = fb16_blit,
+    .flush = fb16_flush,
+};
+
+void display_fb16_init(display_fb16_t *f, uint16_t *buf, int width, int height) {
+    f->display.ops = &kFb16Ops;
+    f->display.ctx = f;
+    f->display.width = width;
+    f->display.height = height;
+    f->buf = buf;
+    memset(buf, 0, (size_t)width * (size_t)height * sizeof buf[0]);
 }

@@ -41,9 +41,9 @@ static void colour_bars(cli_t *c) {
     static const struct {
         display_color_t colour;
         const char *name;
-    } kBars[] = {{DISPLAY_RGB(0xFF, 0, 0), "red"},   {DISPLAY_RGB(0, 0xFF, 0), "green"},
-                 {DISPLAY_RGB(0, 0, 0xFF), "blue"},  {DISPLAY_WHITE, "white"},
-                 {DISPLAY_BLACK, "black"},           {DISPLAY_GREY, "grey"}};
+    } kBars[] = {{DISPLAY_RGB(0xFF, 0, 0), "red"},  {DISPLAY_RGB(0, 0xFF, 0), "green"},
+                 {DISPLAY_RGB(0, 0, 0xFF), "blue"}, {DISPLAY_WHITE, "white"},
+                 {DISPLAY_BLACK, "black"},          {DISPLAY_GREY, "grey"}};
     display_t *d = &tft.display;
     const int n = (int)(sizeof kBars / sizeof kBars[0]);
     const uint32_t t0 = bsp_now_us();
@@ -75,8 +75,8 @@ bool screen_command(cli_t *c, int argc, char **argv) {
         return false;
     }
     cli_printf(c, "lcd: ST7796S %d x %d, rotation %u, %s, inversion %s, SPI %lu.%02lu MHz\r\n",
-               tft.display.width, tft.display.height, tft.cfg.rotation,
-               tft.cfg.bgr ? "BGR" : "RGB", tft.cfg.invert ? "on" : "off",
-               (unsigned long)(spi_hz / 1000000u), (unsigned long)(spi_hz % 1000000u / 10000u));
+               tft.display.width, tft.display.height, tft.cfg.rotation, tft.cfg.bgr ? "BGR" : "RGB",
+               tft.cfg.invert ? "on" : "off", (unsigned long)(spi_hz / 1000000u),
+               (unsigned long)(spi_hz % 1000000u / 10000u));
     return true;
 }

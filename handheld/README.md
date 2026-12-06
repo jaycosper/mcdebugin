@@ -38,7 +38,8 @@ Modules:
 | `display` | display interface (`display_t`: fill, 1-bit blit, flush), 5x7 font text, 1-bit page framebuffer, panel bus type |
 | `pcd8544` | Nokia 5110 driver (84 × 48) on a `display_bus_t` |
 | `st7796` | 3.5" ST7796S TFT driver (480 × 320, RGB565, direct drawing) on a `display_bus_t` |
-| `ui_status` | status screen: connection state (GET_STATUS every 0.5 s) and pod status, on any `display_t` |
+| `ui_status` | display model: polls the pod every 0.5 s (status, clock, pins ×8, test, idle); compact status screen |
+| `ui_screens` | screens on any `display_t`: home (all status) and z80 (DIP-40 pin monitor), incremental redraw |
 
 Modules have no hardware dependencies: the CRC is passed in as a function and the UART is
 reached through `pod_transport_t` (`pod_client.h`). So they are unit-tested on the host against
@@ -135,6 +136,7 @@ for decimal); a bus address is `[io:|m1:]addr[!]` (`!` = same address every cycl
 > romcrc 0 1fff 3         window; then: sig (HP 4-character form, stable/unstable)
 > sig
 > bringup | soak | stats | link [on|off] | rate [pins|status|echo]
+> screen z80            display: Z80 pin monitor (screen home: status)
 > lcd contrast 40       Nokia 5110 contrast (lcd invert on|off)
 > pod fake              switch to the on-chip fake pod (demo data); pod real switches back
 > pod fault stuck0 08   fake pod only: inject a target fault (stuck0/stuck1 m, addrmask m,
