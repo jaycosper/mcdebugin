@@ -8,8 +8,8 @@ module top (
     input logic i_clk,    // Clock input
     input logic i_resetn, // reset input
 
-    input  logic i_lvds_rx,  // link receive (UART over LVDS)
-    output logic o_lvds_tx,  // link transmit (UART over LVDS)
+    input  logic i_lvds_rx,  // link receive (3.3 V UART on the kit, Arduino D0)
+    output logic o_lvds_tx,  // link transmit (3.3 V UART on the kit, Arduino D1)
 
     input  logic [5:1] i_switch,  // switch output
     output logic [5:1] o_leds     // LED output

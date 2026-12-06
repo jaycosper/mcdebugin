@@ -85,11 +85,11 @@ translators to the target, and a cable to the handheld. FPGA ball assignment: `p
    - ADC: internal 3.3 V reference, 12 bits (2.4 mV per LSB at the target, full scale 9.9 V), 1 MS/s, averaged
      over 16 samples. The divider's source impedance (6.7 kΩ) is high for a sampling ADC; put a capacitor
      (around 10 nF) from ANAIN1 to REFGND so each sample charges from it. The supply is DC, so the slow RC
-     costs nothing. Connect ADC_VREF (F4) and REFGND (E4) per the MAX 10 pin connection guidelines for the
+     costs nothing. Connect ADC_VREF (D3) and REFGND (E2) per the MAX 10 pin connection guidelines for the
      internal reference.
    - **Using the ADC makes bank 1A analog-only:** Quartus reserves all eight `ADC1IN` balls there, so no target
      signal may use bank 1A (`pod-pinout.md`).
-8. **Clock: 50 MHz 3.3 V CMOS oscillator** into CLK1p (ball K4), the same input frequency as the dev kit, so
+8. **Clock: 50 MHz 3.3 V CMOS oscillator** into CLK1p (ball H4), the same input frequency as the dev kit, so
    `main_pll` (×5/2 → 125 MHz `sys_clk` on C1; C0 = 10 MHz for the ADC, which can only be clocked from C0) is
    shared.
 9. **Link and probe: FPGA LVDS, no transceivers** (§6). Bank 3 has the only true LVDS transmitters and needs
@@ -110,7 +110,7 @@ translators to the target, and a cable to the handheld. FPGA ball assignment: `p
 11. **JTAG: Tag-Connect TC2050 footprint** (no part on the board). JTAG pins stay dedicated (JTAG pin sharing
     off). Pull-ups per the MAX 10 pin connection guidelines: TMS and TDI 10 kΩ up, TCK 1 kΩ down; nCONFIG,
     nSTATUS and CONF_DONE 10 kΩ up; CONFIG_SEL 10 kΩ down.
-12. **One status LED** (ball B11, active low).
+12. **One status LED** (ball F8, active low).
 
 ## BOM
 

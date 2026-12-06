@@ -1,0 +1,6 @@
+_ext/
+work_*/
+outflow/
+*.peri.xml.bak
+_quartus_ref/
+pod_t*.xml
