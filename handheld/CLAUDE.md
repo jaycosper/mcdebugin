@@ -6,7 +6,8 @@ Protocol constants come from `../fw/common/pod_link.h` (owned by the pod side; t
 
 ## Working rules
 
-- Another agent owns `../fw/` and works in a separate worktree. From here, treat `../fw/` (including `fw/common/`), `../docs/` and `../requirements.md` as read-only. Report protocol changes to the user instead of editing them. Pick up pod changes with `git merge create-generic-pod`.
+- Another agent owns `../fw/` and works in a separate worktree. From here, treat `../fw/` (including `fw/common/`), `../docs/` and `../requirements.md` as read-only. Report protocol changes to the user instead of editing them.
+- Branches: the pod agent works on `z80-dev` in the main checkout; handheld work happens in this worktree on its own branch, started from `z80-dev`. Pick up pod changes with `git fetch origin` and `git merge origin/z80-dev` (or `origin/main` once they are merged there). PRs into main are rebase-merged, so commit IDs change: never merge an old pre-rebase handheld branch back in, as that brings the old FPGA commits back.
 - Stage explicit paths (`git add handheld/...`), never `-A` or `-a`.
 
 ## Commands (from `handheld/`)
