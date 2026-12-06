@@ -27,20 +27,20 @@ module pod_test
     input wire i_rst_n,
 
     // control (from pod_cmd)
-    input wire               i_start,        // pulse; ignored while busy
-    input test_kind_t        i_kind,
-    input wire        [15:0] i_base,
-    input wire        [16:0] i_count,        // bytes per sweep, 1..65536
-    input wire        [ 1:0] i_space,        // bus_space_t (RAM/ROM: memory)
-    input wire               i_fixed,        // don't increment the address
-    input wire        [15:0] i_passes,       // 0 = until stopped
-    input wire        [ 2:0] i_ram_tests,    // bit0 walking 0s, bit1 walking 1s, bit2 random
-    input wire               i_stop_on_err,
-    input wire        [31:0] i_seed,
-    input wire        [ 7:0] i_wvalue,
-    input wire               i_walt,
-    input wire               i_stop,         // pulse: stop after the cycles in flight
-    input wire               i_src_internal,
+    input     wire               i_start,        // pulse; ignored while busy
+    input var test_kind_t        i_kind,
+    input     wire        [15:0] i_base,
+    input     wire        [16:0] i_count,        // bytes per sweep, 1..65536
+    input     wire        [ 1:0] i_space,        // bus_space_t (RAM/ROM: memory)
+    input     wire               i_fixed,        // don't increment the address
+    input     wire        [15:0] i_passes,       // 0 = until stopped
+    input     wire        [ 2:0] i_ram_tests,    // bit0 walking 0s, bit1 walking 1s, bit2 random
+    input     wire               i_stop_on_err,
+    input     wire        [31:0] i_seed,
+    input     wire        [ 7:0] i_wvalue,
+    input     wire               i_walt,
+    input     wire               i_stop,         // pulse: stop after the cycles in flight
+    input     wire               i_src_internal,
 
     // status
     output logic              o_busy,

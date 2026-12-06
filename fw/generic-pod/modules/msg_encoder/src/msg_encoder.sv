@@ -20,14 +20,14 @@ module msg_encoder (
     input wire i_rst_n,
 
     // response payload RAM write port
-    input wire                                 i_rsp_wr_en,
-    input wire       [pPAYLOAD_ADDR_WIDTH-1:0] i_rsp_wr_addr,
-    input msg_data_t                           i_rsp_wr_data,
+    input     wire                                 i_rsp_wr_en,
+    input     wire       [pPAYLOAD_ADDR_WIDTH-1:0] i_rsp_wr_addr,
+    input var msg_data_t                           i_rsp_wr_data,
 
     // response request
-    input  header_t i_rsp_hdr,
-    input  wire     i_rsp_ready,
-    output logic    o_rsp_sent,
+    input var header_t i_rsp_hdr,
+    input     wire     i_rsp_ready,
+    output    logic    o_rsp_sent,
 
     // bytes to send (uart_phy, valid/ready)
     output logic [7:0] o_tx_data,
