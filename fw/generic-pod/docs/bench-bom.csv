@@ -1,9 +1,10 @@
 Quantity,Manufacturer Part Number,Manufacturer,Description,Section
+1,758,Adafruit,Male-male jumper wires,A
 2,MFR-25FBF52-33R,Yageo,33R 1/4W TH (link TX damping),A
-3,SN65LVDS180D,Texas Instruments,LVDS transceiver SOIC-14,B
-3,PA0003,Chip Quik,SOIC-14 to DIP-14 adapter,B
-6,MFR-25FBF52-100R,Yageo,100R 1% 1/4W TH (LVDS termination),B
-14,MFR-25FBF52-10K,Yageo,10k 1/4W TH (LVDS enables + pod OE_n/CLK DIR),B+C
+2,SN65LVDS180D,Texas Instruments,LVDS transceiver SOIC-14 (handheld side + spare),B
+2,PA0003,Chip Quik,SOIC-14 to DIP-14 adapter,B
+4,MFR-25FBF52-100R,Yageo,100R 1% 1/4W TH (handheld LVDS termination),B
+14,MFR-25FBF52-10K,Yageo,10k 1/4W TH (LVDS enables + pod OE_n/CLK DIR + comparator divider),B+C
 21,C320C104K5R5TA,KEMET,100nF radial ceramic,B+C
 6,C330C105K5R5TA,KEMET,1uF radial ceramic,B+C
 2,BOB-00716,SparkFun,RJ45 breakout board,B
@@ -17,9 +18,15 @@ Quantity,Manufacturer Part Number,Manufacturer,Description,Section
 2,4609X-101-103LF,Bourns,SIP-9 8x10k bussed,C
 2,4606X-101-473LF,Bourns,SIP-6 5x47k bussed,C
 2,MFR-25FBF52-1K,Yageo,1k 1/4W TH (VXL bleeder),C
+2,MCP6541-I/P,Microchip,Push-pull comparator DIP-8 (target power good),C
+2,TL431ACLP,Texas Instruments,2.495V shunt reference TO-92,C
+4,MFR-25FBF52-8K06,Yageo,8.06k 1% 1/4W TH (comparator divider),C
+2,MFR-25FBF52-330R,Yageo,330R 1/4W TH (TL431 bias),C
+2,MFR-25FBF52-1M,Yageo,1M 1/4W TH (comparator hysteresis optional),C
 2,FDP-40-T,Adam Tech,DIP-40 IDC plug 0.600in,C
 1,89140-0101,3M,2x20 IDC socket,C
-1,3365/40 300,3M,40-cond 0.050in ribbon 1 ft (cut to length),C
-4,SBH11-PBPC-D20-ST-BK,Sullins,2x20 shrouded header,C
-2,1988,Adafruit,2x20 IDC ribbon cable,C
-1,758,Adafruit,Male-male jumper wires,A
+1,SBH11-PBPC-D20-ST-BK,Sullins,2x20 shrouded header,C
+4,89136-0101,3M,2x18 IDC socket 0.1in (kit H2/H4 ribbons; confirm kit header pitch),C
+2,SBH11-PBPC-D18-ST-BK,Sullins,2x18 shrouded header (confirm kit header pitch),C
+2,3365/40 300,3M,40-cond 0.050in ribbon 1 ft (cut to length),C
+1,T20F256C-DK,Efinix,Trion T20 BGA256 Development Kit,D

@@ -21,7 +21,8 @@ module pod_core
 #(
     parameter int pCLK_HZ             = 125_000_000,
     parameter int pBAUD               = 10_000_000,
-    parameter int pACTIVE_HOLD_CYCLES = 2 ** 26
+    parameter int pACTIVE_HOLD_CYCLES = 2 ** 26,
+    parameter int pPIN_ACT_CYCLES     = pCLK_HZ       // GET_PINS activity window (1 s)
 ) (
     input wire i_clk,
     input wire i_rst_n,
@@ -198,7 +199,9 @@ module pod_core
     logic [31:0] sig_w0, sig_w1, sig_w2, sig_w3;
     logic [31:0] pins_s1, pins_s;  // {ctrl, D, A}
     logic [5:0] in_s1, in_s;  // {probe, /BUSREQ, /RESET, /NMI, /INT, /WAIT}
-    logic tgt_level;
+    logic [38:0] pin_act;  // GET_PINS activity, bits as {w2[6:0], w1[7:0], w0[23:0]}
+    logic        pins_snap;  // pod_cmd captures the GET_PINS words on this clock
+    logic        tgt_level;
     logic pt_done, pt_aborted;
     logic [31:0] pt_low, pt_high, pt_first_read;
     logic [7:0] pt_nfail, pt_first_k;
@@ -323,6 +326,10 @@ module pod_core
         .i_pins_w0         ({8'd0, pins_s[23:0]}),
         .i_pins_w1         ({24'd0, pins_s[31:24]}),
         .i_pins_w2         ({25'd0, in_s[5], tgt_level, in_s[4:0]}),
+        .i_pins_w3         ({8'd0, pin_act[23:0]}),
+        .i_pins_w4         ({24'd0, pin_act[31:24]}),
+        .i_pins_w5         ({25'd0, pin_act[38:32]}),
+        .o_pins_snap       (pins_snap),
         .o_cfg_w0          (cfg_w0),
         .o_cfg_w1          (cfg_w1),
         .o_cfg_w2          (cfg_w2),
@@ -512,6 +519,45 @@ module pod_core
         pins_s  <= pins_s1;
         in_s1   <= {i_probe, i_busreq_n, i_reset_n, i_nmi_n, i_int_n, i_wait_n};
         in_s    <= in_s1;
+    end
+
+    // Pin activity (GET_PINS w3-w5): a line is "toggling" when its synchronized level changed since
+    // the previous GET_PINS, counting only changes in about the last pPIN_ACT_CYCLES. Two banks of
+    // half a window each: act_new collects changes in the current half, act_old holds the previous
+    // half. Every half window the banks shift, so a change is reported for between half and the
+    // whole window after it happened. The clock that captures the response words starts afresh.
+    localparam int lpACT_HALF = pPIN_ACT_CYCLES / 2;
+    localparam int lpACT_TW   = $clog2(lpACT_HALF + 1);
+
+    logic [38:0] lvl, lvl_d, chg, act_new, act_old;
+    logic [lpACT_TW-1:0] act_tmr;
+
+    assign lvl     = {in_s[5], tgt_level, in_s[4:0], pins_s};
+    assign chg     = lvl ^ lvl_d;
+    assign pin_act = act_new | act_old;
+
+    always_ff @(posedge i_clk) begin
+        lvl_d <= lvl;
+        if (!i_rst_n) begin
+            act_new <= '0;
+            act_old <= '0;
+            act_tmr <= lpACT_TW'(lpACT_HALF - 1);
+        end else begin
+            if (act_tmr == '0) begin
+                act_tmr <= lpACT_TW'(lpACT_HALF - 1);
+            end else begin
+                act_tmr <= act_tmr - 1'b1;
+            end
+            if (pins_snap) begin
+                act_new <= chg;
+                act_old <= '0;
+            end else if (act_tmr == '0) begin
+                act_new <= chg;
+                act_old <= act_new;
+            end else begin
+                act_new <= act_new | chg;
+            end
+        end
     end
 
     pin_test u_pin_test (

@@ -2,7 +2,7 @@
 
 Brief spec of the serial link between the handheld (STM32F429, master) and the pod (MAX 10 FPGA, slave), for implementing the handheld side. Requirements background: `requirements.md` §6 (link) and §7 (command set). Pod implementation: `fw/generic-pod/modules/{uart_phy,msg_decoder,msg_encoder,pod_protocol}` and `fw/generic-pod/inc/protocol_pkg.sv`. Those sources are authoritative if this note disagrees.
 
-Status: the physical and message layers are implemented and simulated on the pod. Command codes and the full command / response layouts are in **`docs/pod-commands.md`** (v0.2, all implemented; example packets with CRCs in its §1). C constants and helpers: `fw/common/pod_link.h`.
+Status: the physical and message layers are implemented and simulated on the pod. Command codes and the full command / response layouts are in **`docs/pod-commands.md`** (v0.3, all implemented; example packets with CRCs in its §1). C constants and helpers: `fw/common/pod_link.h`.
 
 ## 1. Physical layer
 
@@ -95,9 +95,9 @@ This is exactly what the **STM32F4 hardware CRC unit** computes: reset it (`CRC-
 
 ## 7. Current pod firmware (bring-up target)
 
-The pod runs the v0.2 command set (`docs/pod-commands.md`). Use **`ECHO` (0x7F)** for link bring-up: it returns the command's payload (0..64 words) unchanged with the same tag, so a correct handheld implementation gets back exactly the bytes it sent. Other codes are answered as specified, including error responses.
+The pod runs the v0.3 command set (`docs/pod-commands.md`). Use **`ECHO` (0x7F)** for link bring-up: it returns the command's payload (0..64 words) unchanged with the same tag, so a correct handheld implementation gets back exactly the bytes it sent. Other codes are answered as specified, including error responses.
 
-On the EK-10M08E144 dev kit there is no target connector: the target clock input is tied low, so the pod runs on its internal clock (AUTO falls back to it), `READ` returns `0xFF` bytes and `WRITE`/`FILL` complete normally. Target power is not measured (`GET_STATUS` w2: 0 mV, power bit 0), so `PIN_SHORT_TEST` answers `ERR_NO_POWER`; `GET_PINS` reads all lines high except the probe (0). `GET_STATUS` reports firmware 0.2.0 and the git short hash of the build.
+On the EK-10M08E144 dev kit there is no target connector: the target clock input is tied low, so the pod runs on its internal clock (AUTO falls back to it), `READ` returns `0xFF` bytes and `WRITE`/`FILL` complete normally. Target power is not measured (`GET_STATUS` w2: 0 mV, power bit 0), so `PIN_SHORT_TEST` answers `ERR_NO_POWER`; `GET_PINS` reads all lines high except the probe (0). `GET_STATUS` reports firmware 0.3.0 and the git short hash of the build.
 
 **Dev-kit wiring.** The EK-10M08E144 powers all FPGA I/O banks from one 3.3 V rail, and MAX 10 LVDS needs 2.5 V, so the kit's link is a **3.3 V LVTTL UART on its Arduino header**: kit D0 (J5.8, FPGA pin 74) = pod RX, with a weak pull-up; kit D1 (J5.7, pin 75) = pod TX. Wire Nucleo D1 (PG14, USART6_TX) → kit D0, kit D1 → Nucleo D0 (PG9, USART6_RX), and GND to GND (Arduino GND pins on both boards), with short wires (≤ 20–30 cm), each next to a ground. To test the LVDS transceiver and cable instead, put an SN65LVDS180 on each side (kit side: DE tied high, RE tied low) and run the pair between them.
 
@@ -113,5 +113,5 @@ Suggested bring-up tests:
 
 ## 8. Open items affecting the handheld
 
-- Command set v0.2 is defined in `docs/pod-commands.md` and implemented on the pod (`modules/pod_cmd`). Command-level failures get an error response (code | 0x80, error word); link-level errors stay silent (§4).
+- Command set v0.3 is defined in `docs/pod-commands.md` and implemented on the pod (`modules/pod_cmd`). Command-level failures get an error response (code | 0x80, error word); link-level errors stay silent (§4).
 - LVDS driver/receiver parts and fail-safe biasing (`requirements.md` §9 item 1).
