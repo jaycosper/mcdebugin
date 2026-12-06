@@ -1,0 +1,25 @@
+Quantity,Manufacturer Part Number,Manufacturer,Description,Section
+2,MFR-25FBF52-33R,Yageo,33R 1/4W TH (link TX damping),A
+3,SN65LVDS180D,Texas Instruments,LVDS transceiver SOIC-14,B
+3,PA0003,Chip Quik,SOIC-14 to DIP-14 adapter,B
+6,MFR-25FBF52-100R,Yageo,100R 1% 1/4W TH (LVDS termination),B
+14,MFR-25FBF52-10K,Yageo,10k 1/4W TH (LVDS enables + pod OE_n/CLK DIR),B+C
+21,C320C104K5R5TA,KEMET,100nF radial ceramic,B+C
+6,C330C105K5R5TA,KEMET,1uF radial ceramic,B+C
+2,BOB-00716,SparkFun,RJ45 breakout board,B
+2,PRT-00643,SparkFun,RJ45 8-pin jack,B
+6,SN74LVC245ADWR,Texas Instruments,Octal bus transceiver SOIC-20 (Mouser alt: SN74LVC245ADW),C
+6,PA0008,Chip Quik,SOIC-20 to DIP-20 adapter,C
+2,SN74LVC1T45DBVR,Texas Instruments,1-bit dual-supply translator SOT-23-6,C
+2,PA0085,Chip Quik,SOT-23-6 to DIP-6 adapter,C
+2,MCP1700-3302E/TO,Microchip,3.3V 250mA LDO TO-92,C
+50,MFR-25FBF52-33R,Yageo,33R 1/4W TH (target series),C
+2,4609X-101-103LF,Bourns,SIP-9 8x10k bussed,C
+2,4606X-101-473LF,Bourns,SIP-6 5x47k bussed,C
+2,MFR-25FBF52-1K,Yageo,1k 1/4W TH (VXL bleeder),C
+2,FDP-40-T,Adam Tech,DIP-40 IDC plug 0.600in,C
+1,89140-0101,3M,2x20 IDC socket,C
+1,3365/40 300,3M,40-cond 0.050in ribbon 1 ft (cut to length),C
+4,SBH11-PBPC-D20-ST-BK,Sullins,2x20 shrouded header,C
+2,1988,Adafruit,2x20 IDC ribbon cable,C
+1,758,Adafruit,Male-male jumper wires,A
