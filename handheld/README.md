@@ -20,7 +20,7 @@ directly, never copied or edited here.
 |------|----------|
 | `modules/<name>/` | portable C modules: `src/<name>.c`, `inc/<name>.h`, `test/test_<name>.c`, `<name>.cmake` |
 | `bsp/<board>/` | board support: clocks, timebase, console, CRC unit, pod-link USART+DMA, linker script |
-| `src/` | `main.c` (bring-up app), `app.cmake` (firmware image, flash target) |
+| `src/` | `main.c` (bring-up app), `screen_<panel>.c` (display glue, `MCD_DISPLAY`), `app.cmake` (firmware image, flash target) |
 | `test/support/` | `mcd_test.h` (unit-test harness), `fake_pod` (pod link model for host tests) |
 | `prj/sources.cmake` | module list: a module is only built/tested once listed here |
 | `scripts/` | CMake helpers, ARM toolchain file, CMSIS fetch, version header generator |
@@ -35,6 +35,9 @@ Modules:
 | `pod_cmd` | typed v0.2 commands (status, mode, idle, pins, clock, bus config, READ/WRITE/FILL, tests and loops, pin short test, signatures, ECHO), error responses |
 | `cli` | debug command line: status, mode, clock, bus, rd/wr/fill, ramtest, romcrc, loops, idle, pins, pst, sig, echo |
 | `pod_bringup` | bring-up tests (§7): CRC vectors, ECHO, random round trips, fault recovery, command checks |
+| `display` | display interface (`display_t`: fill, 1-bit blit, flush), 5x7 font text, 1-bit page framebuffer, panel bus type |
+| `pcd8544` | Nokia 5110 driver (84 × 48) on a `display_bus_t` |
+| `ui_status` | status screen: connection state (GET_STATUS every 0.5 s) and pod status, on any `display_t` |
 
 Modules have no hardware dependencies: the CRC is passed in as a function and the UART is
 reached through `pod_transport_t` (`pod_client.h`). So they are unit-tested on the host against
@@ -130,7 +133,8 @@ for decimal); a bus address is `[io:|m1:]addr[!]` (`!` = same address every cycl
 > sig on                signature per pass of the next test/loop; sig win 10 26 = address
 > romcrc 0 1fff 3         window; then: sig (HP 4-character form, stable/unstable)
 > sig
-> bringup | soak | stats | link [on|off]
+> bringup | soak | stats | link [on|off] | rate [pins|status|echo]
+> lcd contrast 40       Nokia 5110 contrast (lcd invert on|off)
 > pod fake              switch to the on-chip fake pod (demo data); pod real switches back
 > pod fault stuck0 08   fake pod only: inject a target fault (stuck0/stuck1 m, addrmask m,
                         flaky a, low/high line, short line line, clear); pod reset reloads
@@ -146,6 +150,23 @@ command line waits, so background loops and watchdog kicks run; timings it repor
 Without a board, `make sim` runs the same command line in your terminal against the same fake
 pod (`src/pod_sim.c`; Ctrl-D or `quit` exits). It also takes commands from a pipe:
 `printf 'rd 0 40\nromcrc 0 1fff 1\n' | _build/host/pod_sim`.
+
+### Status display (Nokia 5110)
+
+A Nokia 5110 LCD on SPI1 shows the connection state and pod status; wiring in
+`docs/hw-spec.md` §2.2 (all on CN7, 3.3 V from CN8). The panel sits behind a driver interface and
+is chosen at build time (`make build DISPLAY_PANEL=pcd8544|none`); layering and how to add a
+panel: `docs/display.md`. Between commands the board sends GET_STATUS
+every 0.5 s and redraws (nothing is printed; `stats` counts these sends too). The title bar reads
+CONNECTED, NO POD (time-out), LINK ERROR (bad or error response), LINK OFF (`link off`) or WAITING,
+then `real` or `fake`; below it come the pod type and firmware, mode, clock source, target +5 V,
+and the pod's link error count. While the pod is not answering, the rows show the result, how long
+since the last answer, the failure count and a hint. The screen is not updated while a long command
+(soak, a waiting test) runs. `lcd` shows the panel, its settings and the poll counts, `lcd help` its options; for the
+5110, `lcd contrast <hex>` (0-7F, default 38, not saved) and `lcd invert on|off`. `lcd` in `make sim` draws the same
+screen in the terminal. First run (2026-12-06): the 5110 shows the screen; polling ran at 2 Hz
+against the dev-kit pod with no failures, followed `link off` / `link on`, and showed NO POD
+while the kit's FPGA was unconfigured, then CONNECTED again after reprogramming.
 
 LEDs: green toggles on soak round trips and successful commands, red latches on any error, blue
 means the clock fell back to HSI (no 8 MHz MCO from the probe; J-Link OB firmware does not provide

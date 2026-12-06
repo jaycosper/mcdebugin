@@ -18,11 +18,45 @@
 #include "cli.h"
 #include "crc32_mpeg2.h"
 #include "demo_pod.h"
+#include "display.h"
+#include "ui_status.h"
 
 static fake_pod_t pod;
 static struct termios saved_tty;
 static bool tty_raw;
 static bool quit;
+static pod_client_t client;
+static ui_status_t ui;
+
+// "lcd": the handheld's status screen as the 84 x 48 Nokia 5110 would show it (two pixel rows per
+// character, half blocks), after a fresh GET_STATUS poll.
+static void show_lcd(cli_t *c) {
+    static uint8_t buf[84 * 6];
+    static display_mono_t m;
+    display_mono_init(&m, buf, 84, 48, NULL, NULL);
+    ui_status_poll(&ui, ui.last_poll_us + UI_STATUS_POLL_US, true);
+    ui_status_draw(&ui, &m.display);
+    static const char *const kHalf[4] = {" ", "\u2580", "\u2584", "\u2588"};
+    cli_printf(c, "+");
+    for (int x = 0; x < 84; x++) {
+        cli_printf(c, "-");
+    }
+    cli_printf(c, "+\r\n");
+    for (int y = 0; y < 48; y += 2) {
+        cli_printf(c, "|");
+        for (int x = 0; x < 84; x++) {
+            unsigned v = (display_mono_pixel(&m, x, y) ? 1u : 0u) |
+                         (display_mono_pixel(&m, x, y + 1) ? 2u : 0u);
+            cli_printf(c, "%s", kHalf[v]);
+        }
+        cli_printf(c, "|\r\n");
+    }
+    cli_printf(c, "+");
+    for (int x = 0; x < 84; x++) {
+        cli_printf(c, "-");
+    }
+    cli_printf(c, "+\r\n");
+}
 
 static void restore_tty(void) {
     if (tty_raw) {
@@ -85,6 +119,10 @@ static bool sim_commands(cli_t *c, int argc, char **argv) {
         quit = true;
         return true;
     }
+    if (strcmp(argv[0], "lcd") == 0) {
+        show_lcd(c);
+        return true;
+    }
     if (strcmp(argv[0], "pod") == 0) {
         if (argc == 1) {
             cli_printf(c, "pod: fake (host simulator), simulated time %lu us\r\n",
@@ -129,18 +167,20 @@ static int next_char(void) {
 
 int main(void) {
     demo_pod_init(&pod);
-    static pod_client_t client;
     static pod_cmd_t cmd;
     pod_client_init(&client, &pod.transport, crc32_mpeg2_words, NULL);
     pod_cmd_init(&cmd, &client);
+    ui_status_init(&ui, &client, true);
 
     static cli_t cli;
     const cli_io_t io = {
         .write = write_out,
         .abort_requested = key_pressed,
         .extra = sim_commands,
-        .extra_help = "  pod                            fake pod info\r\n" DEMO_POD_HELP
-                      "  quit                           exit (or Ctrl-D)\r\n",
+        .extra_help =
+            "  pod                            fake pod info\r\n"
+            "  lcd                            status screen as on the Nokia 5110\r\n" DEMO_POD_HELP
+            "  quit                           exit (or Ctrl-D)\r\n",
     };
     cli_init(&cli, &io, &cmd);
 

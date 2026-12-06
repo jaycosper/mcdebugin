@@ -83,11 +83,24 @@ function(add_firmware NAME)
     endif()
 endfunction()
 
+# Display panel (docs/display.md): src/screen_<MCD_DISPLAY>.c, plus the driver module it uses.
+#   pcd8544  Nokia 5110 on the SPI display bus (default)
+#   none     no panel: draws into RAM only
+set(MCD_DISPLAY pcd8544 CACHE STRING "Display panel: pcd8544 or none")
+set_property(CACHE MCD_DISPLAY PROPERTY STRINGS pcd8544 none)
+set(MCD_DISPLAY_LIBS_pcd8544 pcd8544)
+set(MCD_DISPLAY_LIBS_none )
+if(NOT EXISTS ${PROJECT_TOP_DIR}/src/screen_${MCD_DISPLAY}.c)
+    message(FATAL_ERROR "MCD_DISPLAY=${MCD_DISPLAY}: no src/screen_${MCD_DISPLAY}.c")
+endif()
+message(STATUS "Display: ${MCD_DISPLAY}")
+
 # The handheld image also carries the fake pod (test/support/fake_pod.c) for "pod fake".
 add_firmware(handheld ${PROJECT_TOP_DIR}/src/main.c ${PROJECT_TOP_DIR}/src/demo_pod.c
-             ${TEST_DIR}/support/fake_pod.c)
+             ${PROJECT_TOP_DIR}/src/screen_${MCD_DISPLAY}.c ${TEST_DIR}/support/fake_pod.c)
 target_include_directories(handheld PRIVATE ${PROJECT_TOP_DIR}/src ${TEST_DIR}/support)
-target_link_libraries(handheld PRIVATE cli pod_bringup pod_cmd pod_client pod_msg crc32_mpeg2)
+target_link_libraries(handheld PRIVATE cli pod_bringup pod_cmd pod_client pod_msg crc32_mpeg2
+                      ui_status display ${MCD_DISPLAY_LIBS_${MCD_DISPLAY}})
 
 add_firmware(blinky ${PROJECT_TOP_DIR}/src/blinky.c)
 

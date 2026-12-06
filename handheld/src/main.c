@@ -16,6 +16,9 @@
 // LEDs: green toggles while soak round trips succeed and on each successful command, red latches
 // on any error (cleared by B1 or "bringup"), blue = clock from HSI (the ST-LINK 8 MHz MCO was not
 // found). B1 reruns the bring-up tests.
+// Display (src/screen.h, docs/display.md): the connection state and pod status
+// (modules/ui_status), polled with GET_STATUS every 0.5 s while the command line is idle. The
+// panel is chosen at build time (MCD_DISPLAY); "lcd" shows and sets its options.
 #include <stdio.h>
 #include <string.h>
 
@@ -28,6 +31,8 @@
 #include "mcd_version.h"
 #include "pod_bringup.h"
 #include "pod_uart.h"
+#include "screen.h"
+#include "ui_status.h"
 
 #define CYCLES_PER_US  (BSP_SYSCLK_HZ / 1000000u)
 #define FAULT_WAIT_US  1000u
@@ -38,6 +43,7 @@ static pod_client_t client;
 static pod_cmd_t cmd;
 static fake_pod_t fake;  // 128 KB of memory and I/O space
 static bool using_fake;
+static ui_status_t ui;
 
 static const char *pass_fail(bool ok) { return ok ? "PASS" : "FAIL"; }
 
@@ -249,6 +255,7 @@ static void select_pod(bool use_fake) {
     using_fake = use_fake;
     pod_client_init(&client, use_fake ? &fake.transport : pod_uart_transport(), crc_hw_words, NULL);
     pod_cmd_init(&cmd, &client);
+    ui_status_init(&ui, &client, use_fake);
 }
 
 // pod [real|fake|reset|fault ...]
@@ -317,6 +324,20 @@ static void rate_command(cli_t *c, int argc, char **argv) {
                (unsigned long)(1000000000u / avg_ns));
 }
 
+// lcd [panel options]: the panel's own settings, then the status poll counts
+static void lcd_command(cli_t *c, int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "help") == 0) {
+        cli_printf(c, "%s", screen_help);
+        return;
+    }
+    if (!screen_command(c, argc, argv)) {
+        c->errors++;
+        return;
+    }
+    cli_printf(c, "status: %s, %lu polls, %lu failed\r\n", ui_conn_str(ui.conn),
+               (unsigned long)ui.polls, (unsigned long)ui.fails);
+}
+
 static bool app_commands(cli_t *c, int argc, char **argv) {
     if (strcmp(argv[0], "bringup") == 0) {
         run_suite();
@@ -335,6 +356,8 @@ static bool app_commands(cli_t *c, int argc, char **argv) {
         pod_command(c, argc, argv);
     } else if (strcmp(argv[0], "rate") == 0) {
         rate_command(c, argc, argv);
+    } else if (strcmp(argv[0], "lcd") == 0) {
+        lcd_command(c, argc, argv);
     } else {
         return false;
     }
@@ -357,8 +380,10 @@ int main(void) {
         MCD_GIT_SHA, MCD_GIT_DIRTY ? "-dirty" : "", (unsigned long)POD_UART_BAUD,
         bsp_clock_from_hse() ? "HSE" : "HSI (no ST-LINK MCO)");
 
+    display_t *screen = screen_init();
     pod_uart_link_enable(true);
     select_pod(false);
+    ui_status_draw(&ui, screen);
     run_suite();
 
     static cli_t cli;
@@ -371,6 +396,7 @@ int main(void) {
             "  soak [batches]                 random ECHOs until Esc / Ctrl-C\r\n"
             "  stats                          link and UART counters\r\n"
             "  rate [pins|status|echo] [n]    back-to-back command rate (default pins, #10000)\r\n"
+            "  lcd [help | panel options]     status display: panel, settings, poll counts\r\n"
             "  link [on|off] | link tx|rx on|off   LVDS transceiver enables\r\n"
             "  pod [real|fake]                talk to the real pod (link) or a fake "
             "one\r\n" DEMO_POD_HELP,
@@ -390,6 +416,10 @@ int main(void) {
         }
         if (now_us - last_us >= 1000u) {
             last_us = now_us;
+        }
+        // status display: GET_STATUS every 0.5 s between commands (prints nothing)
+        if (ui_status_poll(&ui, now_us, pod_uart_driver_on() && pod_uart_receiver_on())) {
+            ui_status_draw(&ui, screen);
         }
         int ch = console_getc();
         if (ch >= 0) {

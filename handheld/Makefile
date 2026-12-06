@@ -8,6 +8,7 @@
 #   SANITIZE=OFF               host build without sanitizers
 #   PROBE=jlink|stlink         on-board probe firmware for flash targets (default jlink)
 #   JLINK_SERIAL=<sn>          pick one J-Link when several are connected
+#   DISPLAY_PANEL=pcd8544|none  display panel in the firmware (default pcd8544, docs/display.md)
 
 HOST_DIR   := _build/host
 TARGET_DIR := _build/target
@@ -15,7 +16,8 @@ GENERATOR  ?= Ninja
 
 HOST_ARGS   := $(if $(SANITIZE),-DMCD_SANITIZE=$(SANITIZE))
 PROBE_ARGS  := $(if $(PROBE),-DMCD_PROBE=$(PROBE)) \
-               $(if $(JLINK_SERIAL),-DMCD_JLINK_SERIAL=$(JLINK_SERIAL))
+               $(if $(JLINK_SERIAL),-DMCD_JLINK_SERIAL=$(JLINK_SERIAL)) \
+               $(if $(DISPLAY_PANEL),-DMCD_DISPLAY=$(DISPLAY_PANEL))
 TARGET_ARGS := -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/scripts/toolchain-arm-none-eabi.cmake \
                $(if $(ARM_TOOLCHAIN_DIR),-DARM_TOOLCHAIN_DIR=$(ARM_TOOLCHAIN_DIR)) $(PROBE_ARGS)
 
@@ -48,10 +50,12 @@ sim: init-host
 
 # Firmware: _build/target/{handheld,blinky}.elf/.bin/.hex
 build: init-target
-	@cmake --build $(TARGET_DIR)
+	@$(if $(strip $(PROBE_ARGS)),cmake -S . -B $(TARGET_DIR) $(PROBE_ARGS) >/dev/null &&) \
+		cmake --build $(TARGET_DIR)
 
 # Program through the Nucleo's on-board probe (J-Link OB by default, PROBE=stlink for OpenOCD):
-# flash = handheld, flash-blinky = hello world. PROBE/JLINK_SERIAL given here update the cache.
+# flash = handheld, flash-blinky = hello world. PROBE/JLINK_SERIAL/DISPLAY_PANEL given here (or to
+# build) update the cache.
 flash: init-target
 	@$(if $(strip $(PROBE_ARGS)),cmake -S . -B $(TARGET_DIR) $(PROBE_ARGS) >/dev/null &&) \
 		cmake --build $(TARGET_DIR) --target flash
