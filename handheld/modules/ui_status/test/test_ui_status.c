@@ -37,7 +37,7 @@ static void test_connected(void) {
     TEST_ASSERT_EQ_INT(UI_CONN_OK, ui.conn);
     ui_status_lines(&ui, lines);
     TEST_ROW(0, "CONNECTED real");
-    TEST_ROW(1, "Z80 pod v0.2.0");
+    TEST_ROW(1, "Z80 pod v0.3.0");
     TEST_ROW(2, "mode TEST");
     TEST_ROW(3, "clk internal");
     TEST_ROW(4, "tgt 5.02V ok");

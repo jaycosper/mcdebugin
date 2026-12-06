@@ -100,8 +100,11 @@ setting (rotation) or a test pattern may have changed the whole screen.
 ## Screens
 
 `ui_status_poll()` refreshes the model every 0.5 s: GET_STATUS decides the connection state;
-while the pod answers, GET_CLOCK, 8 × GET_PINS (a line seen both high and low is *toggling*),
-GET_TEST_STATUS and GET_IDLE follow (~0.6 ms in all). `screen home|z80` selects what
+while the pod answers, GET_CLOCK, GET_PINS, GET_TEST_STATUS and GET_IDLE follow (~0.3 ms in
+all). GET_PINS (command set v0.3) gives each line's level and its *activity*: set if the pod saw
+the line change since the previous GET_PINS (within about the last second), which the screens
+show as *toggling*. Polled every 0.5 s, every change is reported exactly once; a line that
+changed once and stayed reads toggling for one poll. The pod's own bus cycles count too. `screen home|z80` selects what
 `ui_screens_draw()` shows:
 
 | Screen | TFT (≥ 240 px wide) | Small display (5110) |
@@ -109,8 +112,8 @@ GET_TEST_STATUS and GET_IDLE follow (~0.6 ms in all). `screen home|z80` selects 
 | `home` | title bar with link badge; POD (type, firmware, mode, pod link errors), TARGET (power, clock source and frequency, losses/glitches, bus A/D and probe, CPU inputs), TEST (kind, state, passes, errors, CRC or first error), IDLE (kick, refresh), LINK (handheld counters, polls), HANDHELD (firmware, uptime) | the compact `ui_status` screen |
 | `z80` | the sketch of 2026-12-06: CLK frequency top left, link badge top right (LINKED OK / FAKE POD / NO POD / LINK ERR / LINK OFF), a 40-pin DIP (notch left, pin 1 bottom left, pin numbers between the state boxes and the 76 px body, names inside with overbars for active-low pins) with a state box per pin, VCC / MODE / bus / test bottom left, connected board (name, HW, FW) bottom right | title, clock, A/D, M1 MREQ IORQ RD WR states, VCC and mode |
 
-Pin states: **H** red (high in all samples), **L** green (low in all samples), **↕** yellow
-(toggling), **?** light grey (no data, or the pod is not answering: stale data is not shown);
+Pin states: **H** red (high, no activity), **L** green (low, no activity), **↕** yellow
+(toggling: activity since the last poll), **?** light grey (no data, or the pod is not answering: stale data is not shown);
 +5V and GND are grey (+5V is H when the pod reports target power good). The pod reports no
 hardware version yet, so HW shows n/a.
 

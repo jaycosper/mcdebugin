@@ -51,24 +51,18 @@ ui_pin_kind_t ui_z80_pin_state(const ui_status_t *m, int pin) {
         return UI_PIN_UNKNOWN;
     }
     const z80_pin_t *p = &kPins[pin - 1];
-    bool hi;
-    bool lo;
+    pod_pin_state_t st;
     switch (p->src) {
         case SRC_POWER: return m->st.tgt_power ? UI_PIN_POWER : UI_PIN_LOW;
         case SRC_GROUND: return UI_PIN_GROUND;
-        case SRC_INPUT:
-            hi = (m->inputs_high >> p->bit) & 1u;
-            lo = (m->inputs_low >> p->bit) & 1u;
-            break;
-        default:
-            hi = (m->lines_high >> p->bit) & 1u;
-            lo = (m->lines_low >> p->bit) & 1u;
-            break;
+        case SRC_INPUT: st = pod_pin_state(m->pins.inputs, m->pins.inputs_act, 1u << p->bit); break;
+        default: st = pod_pin_state(m->pins.lines, m->pins.lines_act, 1u << p->bit); break;
     }
     if (!m->have_pins) {
         return UI_PIN_UNKNOWN;
     }
-    return hi && lo ? UI_PIN_TOGGLING : (hi ? UI_PIN_HIGH : UI_PIN_LOW);
+    return st == POD_PIN_TOGGLING ? UI_PIN_TOGGLING
+                                  : (st == POD_PIN_HIGH ? UI_PIN_HIGH : UI_PIN_LOW);
 }
 
 static void pin_look(ui_pin_kind_t k, const char **letter, display_color_t *fg,

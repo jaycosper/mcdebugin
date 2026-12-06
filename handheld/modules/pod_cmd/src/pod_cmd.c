@@ -123,11 +123,13 @@ pod_result_t pod_cmd_set_idle(pod_cmd_t *cmd, const pod_idle_cfg_t *cfg) {
 // ---- Pins -------------------------------------------------------------------------------
 
 pod_result_t pod_cmd_get_pins(pod_cmd_t *cmd, pod_pins_t *out) {
-    pod_result_t r = simple(cmd, POD_CMD_GET_PINS, NULL, 0, 3);
+    pod_result_t r = simple(cmd, POD_CMD_GET_PINS, NULL, 0, 6);
     if (r == POD_RES_OK) {
         const uint32_t *w = cmd->rsp.payload;
         out->lines = POD_PINS_WORD(w[0], w[1]);
         out->inputs = (uint8_t)(w[2] & 0x7Fu);
+        out->lines_act = POD_PINS_WORD(w[3], w[4]);
+        out->inputs_act = (uint8_t)(w[5] & 0x7Fu);
     }
     return r;
 }

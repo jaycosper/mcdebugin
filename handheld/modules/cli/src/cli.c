@@ -825,6 +825,15 @@ static bool cmd_pins(cli_t *cli) {
         cli_printf(cli, "%s %u%s", kIn[b], (unsigned)((p.inputs >> b) & 1u),
                    b < 6u ? "  " : "\r\n");
     }
+    // v0.3: lines that changed since the previous GET_PINS (within about the last second)
+    cli_printf(cli, "toggling:");
+    print_lines(cli, p.lines_act);
+    for (unsigned b = 0; b < 7u; b++) {
+        if (p.inputs_act & (1u << b)) {
+            cli_printf(cli, " %s", kIn[b]);
+        }
+    }
+    cli_printf(cli, "\r\n");
     return true;
 }
 
