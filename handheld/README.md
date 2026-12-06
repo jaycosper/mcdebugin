@@ -37,6 +37,7 @@ Modules:
 | `pod_bringup` | bring-up tests (§7): CRC vectors, ECHO, random round trips, fault recovery, command checks |
 | `display` | display interface (`display_t`: fill, 1-bit blit, flush), 5x7 font text, 1-bit page framebuffer, panel bus type |
 | `pcd8544` | Nokia 5110 driver (84 × 48) on a `display_bus_t` |
+| `st7796` | 3.5" ST7796S TFT driver (480 × 320, RGB565, direct drawing) on a `display_bus_t` |
 | `ui_status` | status screen: connection state (GET_STATUS every 0.5 s) and pod status, on any `display_t` |
 
 Modules have no hardware dependencies: the CRC is passed in as a function and the UART is
@@ -155,7 +156,8 @@ pod (`src/pod_sim.c`; Ctrl-D or `quit` exits). It also takes commands from a pip
 
 A Nokia 5110 LCD on SPI1 shows the connection state and pod status; wiring in
 `docs/hw-spec.md` §2.2 (all on CN7, 3.3 V from CN8). The panel sits behind a driver interface and
-is chosen at build time (`make build DISPLAY_PANEL=pcd8544|none`); layering and how to add a
+is chosen at build time (`make build DISPLAY_PANEL=pcd8544|st7796|none`; the 3.5" ST7796S TFT:
+`docs/hw-spec.md` §2.4); layering and how to add a
 panel: `docs/display.md`. Between commands the board sends GET_STATUS
 every 0.5 s and redraws (nothing is printed; `stats` counts these sends too). The title bar reads
 CONNECTED, NO POD (time-out), LINK ERROR (bad or error response), LINK OFF (`link off`) or WAITING,
@@ -163,7 +165,8 @@ then `real` or `fake`; below it come the pod type and firmware, mode, clock sour
 and the pod's link error count. While the pod is not answering, the rows show the result, how long
 since the last answer, the failure count and a hint. The screen is not updated while a long command
 (soak, a waiting test) runs. `lcd` shows the panel, its settings and the poll counts, `lcd help` its options; for the
-5110, `lcd contrast <hex>` (0-7F, default 38, not saved) and `lcd invert on|off`. `lcd` in `make sim` draws the same
+5110, `lcd contrast <hex>` (0-7F, default 38, not saved) and `lcd invert on|off`; for the TFT,
+`lcd rotate 0-3`, `lcd bgr on|off`, `lcd invert on|off` and `lcd test` (colour bars). `lcd` in `make sim` draws the same
 screen in the terminal. First run (2026-12-06): the 5110 shows the screen; polling ran at 2 Hz
 against the dev-kit pod with no failures, followed `link off` / `link on`, and showed NO POD
 while the kit's FPGA was unconfigured, then CONNECTED again after reprogramming.

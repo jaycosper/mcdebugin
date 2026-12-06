@@ -6,7 +6,10 @@
 static uint8_t fb[84 * 48 / 8];
 static display_mono_t mono;
 
-const char screen_help[] = "  lcd                            display info (none fitted)\r\n";
+const char *const screen_help[] = {
+    "  lcd                            no display in this build",
+    NULL,
+};
 
 display_t *screen_init(void) {
     display_mono_init(&mono, fb, 84, 48, NULL, NULL);

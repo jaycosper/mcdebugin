@@ -133,6 +133,49 @@ static void test_draw_margins(void) {
     TEST_ASSERT(!display_mono_pixel(&m, 0, 59));   // bottom margin cleared
 }
 
+// Counting display: how many draw operations reach the driver.
+static int draw_ops;
+static void count_fill(void *ctx, int x, int y, int w, int h, display_color_t c) {
+    (void)ctx, (void)x, (void)y, (void)w, (void)h, (void)c;
+    draw_ops++;
+}
+static void count_blit(void *ctx, int x, int y, int w, int h, const uint8_t *bits,
+                       display_color_t fg, display_color_t bg) {
+    (void)ctx, (void)x, (void)y, (void)w, (void)h, (void)bits, (void)fg, (void)bg;
+    draw_ops++;
+}
+static void count_flush(void *ctx) { (void)ctx; }
+static const display_ops_t kCountOps = {count_fill, count_blit, count_flush};
+
+// Redraws send only what changed; invalidate or a new size redraws everything.
+static void test_draw_only_changes(void) {
+    setup(false);
+    display_t d = {&kCountOps, NULL, 480, 320};
+    ui_status_poll(&ui, 0, true);
+    draw_ops = 0;
+    ui_status_draw(&ui, &d);
+    int full = draw_ops;
+    TEST_ASSERT(full > 6 * 14);  // every glyph, plus margins
+    draw_ops = 0;
+    ui_status_poll(&ui, UI_STATUS_POLL_US, true);
+    ui_status_draw(&ui, &d);  // nothing changed
+    TEST_ASSERT_EQ_INT(0, draw_ops);
+    pod.tgt_power = true;
+    pod.tgt_mv = 4980;
+    ui_status_poll(&ui, 2 * UI_STATUS_POLL_US, true);
+    ui_status_draw(&ui, &d);  // one row: 14 glyphs + its right margin
+    TEST_ASSERT_EQ_INT(15, draw_ops);
+    draw_ops = 0;
+    ui_status_invalidate(&ui);
+    ui_status_draw(&ui, &d);
+    TEST_ASSERT_EQ_INT(full, draw_ops);
+    draw_ops = 0;
+    d.width = 320;
+    d.height = 480;
+    ui_status_draw(&ui, &d);
+    TEST_ASSERT(draw_ops > 6 * 14);
+}
+
 int main(void) {
     RUN_TEST(test_waiting);
     RUN_TEST(test_connected);
@@ -143,5 +186,6 @@ int main(void) {
     RUN_TEST(test_draw_mono);
     RUN_TEST(test_draw_scaled);
     RUN_TEST(test_draw_margins);
+    RUN_TEST(test_draw_only_changes);
     return TEST_REPORT();
 }

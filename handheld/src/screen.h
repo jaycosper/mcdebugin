@@ -17,7 +17,7 @@ display_t *screen_init(void);
 // panel name and settings. Returns false on a usage error (after printing the usage).
 bool screen_command(cli_t *c, int argc, char **argv);
 
-// One line for the command line's help: "  lcd ...   description\r\n".
-extern const char screen_help[];
+// Help lines for "lcd help", each "  lcd ...   description" (no line ending), NULL-terminated.
+extern const char *const screen_help[];
 
 #endif  // SCREEN_H

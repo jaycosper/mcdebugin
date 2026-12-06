@@ -44,6 +44,12 @@ typedef struct {
     uint32_t now_us;  // time of the last ui_status_poll() call
     uint32_t polls;
     uint32_t fails;
+    // what is on the screen, so a redraw sends only the rows that changed
+    bool shown_valid;
+    int shown_width;
+    int shown_height;
+    display_color_t shown_bar;
+    char shown[UI_STATUS_ROWS][UI_STATUS_COLS + 1];
 } ui_status_t;
 
 void ui_status_init(ui_status_t *u, pod_client_t *client, bool fake);
@@ -53,7 +59,10 @@ bool ui_status_poll(ui_status_t *u, uint32_t now_us, bool link_on);
 // Text of the screen, rows of exactly UI_STATUS_COLS characters (space padded).
 void ui_status_lines(const ui_status_t *u, char lines[UI_STATUS_ROWS][UI_STATUS_COLS + 1]);
 const char *ui_conn_str(ui_conn_t c);
-// Draw the screen and flush the display.
-void ui_status_draw(const ui_status_t *u, display_t *d);
+// Draw the rows that changed since the last call (everything on the first call, after
+// ui_status_invalidate() or when the display size changed) and flush the display.
+void ui_status_draw(ui_status_t *u, display_t *d);
+// The screen was drawn over or replaced: the next ui_status_draw() redraws all of it.
+void ui_status_invalidate(ui_status_t *u);
 
 #endif  // UI_STATUS_H

@@ -228,6 +228,7 @@ The handheld end uses the same pinout:
 |------|--------|--------|
 | Product display | about 3.5" 480 × 320 colour TFT; 8-bit colour (256 colours) is enough: the UI is mostly text and status, little rich graphics. Controller and interface: §2.3 | Open (2026-12-06) |
 | Bench display | Nokia 5110 module (PCD8544, 84 × 48 mono, SPI write-only, 3.3 V) | Decided, working 2026-12-06 |
+| Bench TFT | 3.5" 480 × 320 ST7796S SPI module, 9-pin header (ordered 2026-12-06); same bus, §2.4 | Proposed: driver ready, not yet tried on a panel |
 | Bus | SPI1 transmit-only on CN7, mode 0, 2.81 MHz (90 MHz / 32; PCD8544 max 4 MHz) | Decided |
 
 The firmware keeps the panel behind `display_t` (`modules/display`): a driver provides
@@ -315,6 +316,56 @@ Notes:
   for the product depending on how much of the UI redraws large areas. With mostly text, A is
   likely enough.
 
+### 2.4 ST7796S 3.5" TFT wiring (bench)
+
+Ordered 2026-12-06: AITRIP 3.5" ST7796 SPI module with a 9-pin header (Amazon B0HBQ7NDQG). The
+listing could not be read when this was written, so the pin order below is by label; check the
+silkscreen. It uses the same five bus pins as the 5110 (§2.2), so connect one panel at a time and
+build with `make flash DISPLAY_PANEL=st7796` (`pcd8544` to go back).
+
+| TFT pin (usual labels) | Signal | STM32 | Nucleo pin |
+|------------------------|--------|-------|------------|
+| VCC | supply | +3.3 V (see below) | CN8 pin 7 |
+| GND | ground | GND | CN7 pin 8 (or CN8 pin 11) |
+| CS | chip select, low active | PD14 (D10) | CN7 pin 16 |
+| RESET / RST | reset, low active | PF12 (D8) | CN7 pin 20 |
+| DC / RS | data (high) / command (low) | PD15 (D9) | CN7 pin 18 |
+| SDI / MOSI / SDA | SPI data in | PB5 (D22, SPI1_MOSI) | CN7 pin 13 |
+| SCK / SCL / CLK | SPI clock | PA5 (D13, SPI1_SCK) | CN7 pin 10 |
+| LED / BL | backlight | +3.3 V | CN8 pin 7 (or 5 V, below) |
+| SDO / MISO | SPI data out | not connected | n/a |
+
+```
+ ST7796 3.5" module                      Nucleo-F429ZI
+  VCC  --------------------------------> CN8-7   +3.3V
+  GND  --------------------------------> CN7-8   GND
+  CS   --------------------------------> CN7-16  PD14
+  RST  --------------------------------> CN7-20  PF12
+  DC   --------------------------------> CN7-18  PD15
+  SDI  --------------------------------> CN7-13  PB5   (SPI1_MOSI)
+  SCK  --------------------------------> CN7-10  PA5   (SPI1_SCK)
+  LED  --------------------------------> CN8-7   +3.3V (backlight always on)
+  SDO      (leave open)
+```
+
+- **Supply:** these modules usually take 3.3-5 V on VCC (an LDO on the back feeds the
+  controller) and 3.3 V logic. 3.3 V works either way; if the module has the regulator and the
+  backlight looks dim, VCC (and LED) may go to +5 V (CN8 pin 9) instead. Logic stays 3.3 V: the
+  STM32 pins are not 5 V outputs. Check the module's markings before using 5 V.
+- **Backlight:** LED usually drives a transistor or a resistor-fed LED string, tens of mA: tie it
+  to the supply, not to a GPIO, until the module's circuit is known. PWM dimming would need a
+  timer pin and (probably) a transistor: later.
+- **SDO / MISO** stays open: the driver never reads, and SPI1 runs transmit-only.
+- **First power-up:** the screen goes black, then shows the status screen (green title bar,
+  scale 4, 480 × 320 landscape). `lcd test` shows colour bars for 3 s: if red shows blue,
+  `lcd bgr off`; if white shows black (and black white), `lcd invert on`; `lcd rotate 0-3` turns
+  it. Settings are not saved yet; once known, set them in `ST7796_DEFAULT_CONFIG` (`st7796.h`).
+- **Speed:** SPI1 at 11.25 MHz (90 MHz / 8; the next step, 22.5 MHz, is above the controller's
+  rated ~15 MHz). Measured with the driver on the Nucleo (no panel attached): a full 480 × 320
+  redraw 228 ms. The status screen redraws only rows that changed (~15 ms each).
+- If the module also has touch (T_CLK, T_CS, T_DIN, T_DO, T_IRQ: 14-pin versions), leave those
+  pins open for now.
+
 ## References
 
 - TI SN65LVDS180 product page and datasheet SLLS301R: https://www.ti.com/product/SN65LVDS180
@@ -325,3 +376,4 @@ Notes:
   bridges), Table 17
   (NUCLEO-F429ZI pin assignments): https://www.st.com/resource/en/user_manual/um1974-stm32-nucleo144-boards-mb1137-stmicroelectronics.pdf
 - NXP PCD8544 datasheet (48 × 84 pixels matrix LCD controller/driver), instruction set Table 1
+- Sitronix ST7796S datasheet (320 × 480 TFT controller): command list §6, serial interface timing
