@@ -105,7 +105,8 @@ all). GET_PINS (command set v0.3) gives each line's level and its *activity*: se
 the line change since the previous GET_PINS (within about the last second), which the screens
 show as *toggling*. Polled every 0.5 s, every change is reported exactly once; a line that
 changed once and stayed reads toggling for one poll. The pod's own bus cycles count too. `screen home|z80` selects what
-`ui_screens_draw()` shows:
+`ui_screens_draw()` shows (on the Nucleo, the user button B1 also switches: home → z80 → home,
+debounced 20 ms by `ui_button_update()`):
 
 | Screen | TFT (≥ 240 px wide) | Small display (5110) |
 |--------|---------------------|----------------------|

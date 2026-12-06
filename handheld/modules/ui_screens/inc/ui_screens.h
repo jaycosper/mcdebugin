@@ -52,10 +52,25 @@ typedef struct {
 
 void ui_screens_init(ui_screens_t *s, const char *handheld_version);
 void ui_screens_select(ui_screens_t *s, ui_screen_t screen);
+// The next screen, wrapping around (home -> z80 -> home): the screen button.
+void ui_screens_next(ui_screens_t *s);
 // The display was drawn over or changed: the next draw redraws everything.
 void ui_screens_invalidate(ui_screens_t *s);
 // Draw the selected screen (incrementally) and flush.
 void ui_screens_draw(ui_screens_t *s, ui_status_t *m, display_t *d);
+
+// Push-button debouncer: call often (every main-loop pass) with the raw level. A level counts
+// once it has been steady for UI_BUTTON_DEBOUNCE_US. Returns true once per press (released ->
+// pressed). Starts released, so a button held at power-up does not count until released.
+#define UI_BUTTON_DEBOUNCE_US 20000u
+
+typedef struct {
+    bool stable;  // debounced level, true = pressed
+    bool raw;     // last raw level
+    uint32_t since_us;
+} ui_button_t;
+
+bool ui_button_update(ui_button_t *b, bool down, uint32_t now_us);
 
 const char *ui_screen_name(ui_screen_t screen);
 bool ui_screen_parse(const char *name, ui_screen_t *out);

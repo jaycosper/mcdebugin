@@ -175,4 +175,4 @@ while the kit's FPGA was unconfigured, then CONNECTED again after reprogramming.
 
 LEDs: green toggles on soak round trips and successful commands, red latches on any error, blue
 means the clock fell back to HSI (no 8 MHz MCO from the probe; J-Link OB firmware does not provide
-it, so expect blue on this board). B1 reruns tests 1, 2 and 4–6.
+it, so expect blue on this board). `bringup` reruns tests 1, 2 and 4–6; B1 switches the display screen (home ↔ z80).

@@ -14,8 +14,8 @@
 // transceiver enables; on at boot), pod (switch between the real pod on the link and an
 // on-chip fake pod with demo data, src/demo_pod.h, so every command can be tried without a pod).
 // LEDs: green toggles while soak round trips succeed and on each successful command, red latches
-// on any error (cleared by B1 or "bringup"), blue = clock from HSI (the ST-LINK 8 MHz MCO was not
-// found). B1 reruns the bring-up tests.
+// on any error (cleared by "bringup"), blue = clock from HSI (the ST-LINK 8 MHz MCO was not
+// found). B1 (user button) switches the display screen: home -> z80 -> home.
 // Display (src/screen.h, docs/display.md): the screens of modules/ui_screens (home: status,
 // z80: pin monitor; "screen" switches), drawn from modules/ui_status, which polls the pod every
 // 0.5 s while the command line is idle. The panel is chosen at build time (MCD_DISPLAY); "lcd"
@@ -433,7 +433,7 @@ int main(void) {
     console_printf("type help for commands\r\n");
     cli_prompt(&cli);
 
-    bool button_was_down = false;
+    ui_button_t b1 = {0};
     unsigned errors_seen = 0;
     uint32_t last_us = bsp_now_us();
     uint32_t uptime_mark_us = 0;  // TIM2 counts from boot
@@ -467,12 +467,10 @@ int main(void) {
                 }
             }
         }
-        bool down = bsp_button_pressed();
-        if (down && !button_was_down) {
-            console_printf("\r\n");
-            run_suite();
-            cli_prompt(&cli);
+        // B1: next screen, drawn right away (the pod data is from the last poll)
+        if (ui_button_update(&b1, bsp_button_pressed(), now_us)) {
+            ui_screens_next(&screens);
+            ui_screens_draw(&screens, &ui, screen);
         }
-        button_was_down = down;
     }
 }

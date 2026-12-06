@@ -91,6 +91,40 @@ static void test_model_polls_details(void) {
     TEST_ASSERT_EQ_INT(UI_PIN_HIGH, ui_z80_pin_state(&m, 30));  // read cleared it; A0 now 1
 }
 
+static void test_next_screen(void) {
+    setup(480, 320);
+    TEST_ASSERT_EQ_INT(UI_SCREEN_HOME, scr.screen);
+    ui_screens_next(&scr);
+    TEST_ASSERT_EQ_INT(UI_SCREEN_Z80, scr.screen);
+    TEST_ASSERT(scr.full);
+    ui_screens_next(&scr);
+    TEST_ASSERT_EQ_INT(UI_SCREEN_HOME, scr.screen);
+}
+
+// Bounces shorter than the debounce time are ignored; one press is reported once, on press.
+static void test_button_debounce(void) {
+    ui_button_t b = {0};
+    uint32_t t = 1000;
+    int presses = 0;
+    // bounce: 1 ms pulses
+    for (int i = 0; i < 10; i++, t += 1000) presses += ui_button_update(&b, i % 2 == 0, t);
+    TEST_ASSERT_EQ_INT(0, presses);
+    // held: counts once after 20 ms steady
+    for (int i = 0; i < 100; i++, t += 1000) presses += ui_button_update(&b, true, t);
+    TEST_ASSERT_EQ_INT(1, presses);
+    // release with bounce, then a second press
+    for (int i = 0; i < 10; i++, t += 1000) presses += ui_button_update(&b, i % 2 != 0, t);
+    for (int i = 0; i < 50; i++, t += 1000) presses += ui_button_update(&b, false, t);
+    TEST_ASSERT_EQ_INT(1, presses);
+    TEST_ASSERT(!b.stable);
+    for (int i = 0; i < 50; i++, t += 1000) presses += ui_button_update(&b, true, t);
+    TEST_ASSERT_EQ_INT(2, presses);
+    // wrap of the microsecond counter
+    ui_button_t w = {0};
+    TEST_ASSERT(!ui_button_update(&w, true, 0xFFFFF000u));
+    TEST_ASSERT(ui_button_update(&w, true, 0xFFFFF000u + UI_BUTTON_DEBOUNCE_US));
+}
+
 static void test_screen_names(void) {
     ui_screen_t s;
     TEST_ASSERT(ui_screen_parse("z80", &s) && s == UI_SCREEN_Z80);
@@ -189,6 +223,8 @@ int main(void) {
     RUN_TEST(test_pin_states);
     RUN_TEST(test_model_polls_details);
     RUN_TEST(test_screen_names);
+    RUN_TEST(test_next_screen);
+    RUN_TEST(test_button_debounce);
     RUN_TEST(test_z80_tft);
     RUN_TEST(test_z80_no_pod);
     RUN_TEST(test_home_tft);
