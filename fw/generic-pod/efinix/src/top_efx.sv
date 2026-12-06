@@ -1,15 +1,17 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
-// Trial top level for an Efinix Trion T13F169 (efinix/README.md): the pod of top_pod.sv, plus a
-// T80pa core, to measure logic, memory and Fmax with Efinity. Not a board design.
+// Top level for an Efinix Trion T13F169I4 (efinix/README.md): the pod of top_pod.sv, plus a T80pa
+// core. Pins, PLL, LVDS and I/O registers are in the Interface Designer file from make_peri.py.
 //
 // What differs from top_pod.sv, because Trion's core has no tri-states and no ADC:
 //   - Every target pin is three core ports, <name>_in / _out / _oe. The Interface Designer joins
-//     them into one bidirectional GPIO (Efinix's convention).
+//     them into one bidirectional GPIO with input, output and OE registers in the I/O cell. The
+//     input register adds one sys_clk to every target input alike (CLK included), so sampling is
+//     unchanged and the CLK-to-output latency grows by one cycle against top_pod.
 //   - The PLL lives in the Interface Designer: sys_clk and its lock come in as core ports.
-//   - The LVDS link and probe are Interface Designer LVDS blocks (or GPIO); the core sees
-//     ordinary single-bit signals.
+//   - The LVDS link and probe are Interface Designer LVDS blocks without (de)serializer; the core
+//     sees ordinary single-bit signals.
 //   - Target power: no on-chip ADC. i_tgt_pwr_comp comes from an external comparator (target
 //     +5 V above ~4.5 V); power good needs it high for 10 ms, as tgt_power does. GET_STATUS
 //     reports 0 mV.
@@ -180,11 +182,10 @@ module top_efx
     );
 
     // ────────────────────────────────────────────────
-    // Output registers (set the GPIO registers to bypass, or move these into the I/O cells)
+    // Target pin outputs: the I/O-cell output and OE registers (make_peri.py) are the register
+    // stage, as FAST_OUTPUT_REGISTER is in top_pod. Translator DIR/OE_n stay in fabric registers
+    // because those must power up "off" (the I/O-cell registers power up at 0).
     // ────────────────────────────────────────────────
-    logic [15:0] a_q = '0, a_oe_q = '0;
-    logic [7:0] d_q = '0, d_oe_q = '0;
-    logic [7:0] c_q = '1, c_oe_q = '0;
     logic [4:0] xdir_q = '0, xoe_n_q = '1;
 
     logic [7:0] core_ctrl;
@@ -193,22 +194,16 @@ module top_efx
     };
 
     always_ff @(posedge sys_clk) begin
-        a_q     <= pt_active ? pt_value[15:0] : core_addr;
-        a_oe_q  <= {{8{xlat_pad_oe[lpG_AHI]}}, {8{xlat_pad_oe[lpG_ALO]}}};
-        d_q     <= pt_active ? pt_value[23:16] : core_data;
-        d_oe_q  <= {8{xlat_pad_oe[lpG_DATA]}};
-        c_q     <= pt_active ? pt_value[31:24] : core_ctrl;
-        c_oe_q  <= {8{xlat_pad_oe[lpG_COUT]}};
         xdir_q  <= xlat_dir;
         xoe_n_q <= xlat_oe_n;
     end
 
-    assign o_tgt_a_out = a_q;
-    assign o_tgt_a_oe  = a_oe_q;
-    assign o_tgt_d_out = d_q;
-    assign o_tgt_d_oe  = d_oe_q;
-    assign o_tgt_c_out = c_q;
-    assign o_tgt_c_oe  = c_oe_q;
+    assign o_tgt_a_out = pt_active ? pt_value[15:0] : core_addr;
+    assign o_tgt_a_oe  = {{8{xlat_pad_oe[lpG_AHI]}}, {8{xlat_pad_oe[lpG_ALO]}}};
+    assign o_tgt_d_out = pt_active ? pt_value[23:16] : core_data;
+    assign o_tgt_d_oe  = {8{xlat_pad_oe[lpG_DATA]}};
+    assign o_tgt_c_out = pt_active ? pt_value[31:24] : core_ctrl;
+    assign o_tgt_c_oe  = {8{xlat_pad_oe[lpG_COUT]}};
     assign o_clk_dir   = 1'b0;
     assign o_xlat_dir  = xdir_q;
     assign o_xlat_oe_n = xoe_n_q;

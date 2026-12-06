@@ -35,12 +35,12 @@ module pod_protocol #(
     output msg_data_t                           o_cmd_rd_data,
 
     // response from the system
-    input  wire                                 i_rsp_wr_en,
-    input  wire       [pPAYLOAD_ADDR_WIDTH-1:0] i_rsp_wr_addr,
-    input  msg_data_t                           i_rsp_wr_data,
-    input  header_t                             i_rsp_hdr,
-    input  wire                                 i_rsp_ready,
-    output logic                                o_rsp_sent,
+    input     wire                                 i_rsp_wr_en,
+    input     wire       [pPAYLOAD_ADDR_WIDTH-1:0] i_rsp_wr_addr,
+    input var msg_data_t                           i_rsp_wr_data,
+    input var header_t                             i_rsp_hdr,
+    input     wire                                 i_rsp_ready,
+    output    logic                                o_rsp_sent,
 
     // status
     output logic       o_link_active,      // a good command arrived recently

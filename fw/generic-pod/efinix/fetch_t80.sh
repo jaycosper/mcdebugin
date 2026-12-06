@@ -16,4 +16,10 @@ git -C "$tmp" fetch -q --depth 1 --filter=blob:none origin "$rev"
 git -C "$tmp" checkout -q FETCH_HEAD
 mkdir -p "$dst"
 cp "$tmp"/rtl/T80/{T80_ALU,T80_MCode,T80_Reg,T80,T80pa}.vhd "$dst/"
+# Direct instantiation needs the 'entity' keyword in standard VHDL ("u : entity work.X");
+# T80 writes "u : work.X", which Quartus accepts and Efinity rejects (VHDL-1235).
+sed -i -E 's/^([[:space:]]*[A-Za-z0-9_]+[[:space:]]*:[[:space:]]*)work\./\1entity work./' "$dst"/*.vhd
+# T80.vhd ANDs the 9-bit ioq with the 4-bit x"7" (I/O block flag P; keep bits 2:0). Quartus
+# tolerates the length mismatch, Efinity does not (VHDL-1282): use a 9-bit mask.
+sed -i 's/(ioq and x"7")/(ioq and "000000111")/' "$dst/T80.vhd"
 echo "T80 sources in $dst"

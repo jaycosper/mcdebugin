@@ -65,6 +65,8 @@ module pin_test #(
     logic   [    31:0] pat_q;  // registered: what is driven and compared (timing)
     logic   [    31:0] rd;
     logic              all_ready;
+    logic              ready_q;  // &i_ready, registered (timing)
+    logic              drive_q;  // o_drive when ready_q was sampled
 
     always_comb begin
         if (k < 6'd24) begin
@@ -76,8 +78,15 @@ module pin_test #(
         end
     end
 
-    assign all_ready = &i_ready;
-    assign o_value   = pat_q;
+    // i_ready comes combinationally through the top level's translator logic, so it is registered
+    // here; a sample taken before o_drive last changed is stale and ignored
+    assign all_ready = ready_q && (drive_q == o_drive);
+
+    always_ff @(posedge i_clk) begin
+        ready_q <= &i_ready;
+        drive_q <= o_drive;
+    end
+    assign o_value = pat_q;
 
     always_ff @(posedge i_clk) begin
         if (!i_rst_n) begin
