@@ -28,7 +28,7 @@ switch -- $board {
         set sdc_file $prj_dir/top.sdc
     }
     pod {
-        set device 10M08SAM153C8G
+        set device 10M16SAU169C8G
         set top_entity top_pod
         set sdc_file $prj_dir/top_pod.sdc
     }
@@ -172,7 +172,7 @@ if {$make_assignments} {
 
     # PIN ASSIGNMENTS
     if {$board eq "pod"} {
-        source $prj_dir/pins_pod_m153.tcl
+        source $prj_dir/pins_pod_u169.tcl
     } else {
         # EK-10M08E144 dev kit
         set_location_assignment PIN_27 -to i_clk
@@ -190,12 +190,17 @@ if {$make_assignments} {
         set_location_assignment PIN_130 -to i_switch[4]
         set_location_assignment PIN_131 -to i_switch[5]
 
-        # Link: UART over LVDS (example locations – check your board schematic!)
-        set_location_assignment PIN_58 -to i_lvds_rx
-        set_instance_assignment -name IO_STANDARD "LVDS" -to i_lvds_rx
+        # Link: 3.3 V UART on the Arduino header. The kit powers every I/O bank from one 3.3 V rail
+        # (kit user guide 812857, Power Solution 1), and MAX 10 LVDS needs VCCIO 2.5 V, so the
+        # link runs single-ended here: direct to the STM32 for bench tests, or through an external
+        # LVDS transceiver (SN65LVDS180) to test the cable. Same convention as the Nucleo:
+        # D0 = RX, D1 = TX, so wire Nucleo D1 (PG14, TX) -> kit D0, kit D1 -> Nucleo D0 (PG9, RX).
+        set_location_assignment PIN_74 -to i_lvds_rx              ;# J5.8 ARDUINO_IO0 (D0)
+        set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to i_lvds_rx
+        set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to i_lvds_rx
 
-        set_location_assignment PIN_60 -to o_lvds_tx
-        set_instance_assignment -name IO_STANDARD "LVDS" -to o_lvds_tx
+        set_location_assignment PIN_75 -to o_lvds_tx              ;# J5.7 ARDUINO_IO1 (D1)
+        set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to o_lvds_tx
     }
 
     # Commit assignments

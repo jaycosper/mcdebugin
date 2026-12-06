@@ -9,7 +9,7 @@ CMAKE_ARGS += $(if $(QUARTUS_IMAGE),-DQUARTUS_IMAGE=$(QUARTUS_IMAGE))
 CMAKE_ARGS += $(if $(CONTAINER_ENGINE),-DCONTAINER_ENGINE=$(CONTAINER_ENGINE))
 CMAKE_ARGS += $(if $(QUARTUS_LICENSE),-DQUARTUS_LICENSE=$(QUARTUS_LICENSE))
 # Board selection, cached in _build like the above
-#	BOARD            - devkit (default, EK-10M08E144) or pod (pod board, 10M08SAM153)
+#	BOARD            - devkit (default, EK-10M08E144) or pod (pod board, 10M16SAU169)
 CMAKE_ARGS += $(if $(BOARD),-DBOARD=$(BOARD))
 
 # create CMake targets for project

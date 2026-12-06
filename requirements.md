@@ -73,7 +73,7 @@ The command set must stay CPU-generic (addresses, data, pins, modes) so that new
 | Part | Prototype | Production |
 |------|-----------|------------|
 | Handheld MCU | STM32F429 (Nucleo-F429ZI) | TBD (design to STM32-class constraints: no LVDS, no SERDES; USART up to ~11 Mbit/s, SPI up to ~45 Mbit/s) |
-| Pod FPGA | Intel MAX 10 10M08 (EK-10M08E144 kit) | Target: 10M08 in the 8 x 8 mm M153 package (largest MAX 10 in that package); internal config flash, no external flash. See §9 item 14 |
+| Pod FPGA | Intel MAX 10 10M08 (EK-10M08E144 kit) | Target: 10M16SAU169 (11 x 11 mm, 0.8 mm pitch), room for test mode plus the T80 core; internal config flash, no external flash. See §9 item 14 |
 
 # 3. Operating Modes (Pod)
 
@@ -308,7 +308,7 @@ Reference: https://arcarc.xmission.com/Web%20Archives/ionpool.net%20(Dec-31-2020
 | 1 | Link implementation | **Decided:** UART over LVDS at 10 Mbit/s (§6). Pod side implemented (`uart_phy`, 125 MHz sys_clk with a fractional bit timer; idle gap ≥ 40 bit times = message boundary, so the handheld must send each message without pausing that long). Remaining: handheld LVDS driver/receiver parts. Pod side needs no fail-safe bias: it is powered by the same cable, so the handheld must keep its drivers enabled whenever it powers the pod (`fw/generic-pod/docs/pod-hardware.md`). |
 | 2 | Breakpoints in emulation mode | TBD. Users mostly lack target source code and are looking for bad ICs and broken/shorted traces, so the use case is unclear. Revisit if a concrete use appears. |
 | 3 | Signature analysis details | Probe front-end design (thresholds, input protection, floating detection); pod sample point vs cable delay; manual-compatible stimulus setups (later); pulse injection (TBD) |
-| 4 | Z80 core for emulation mode | Fit in the pod FPGA with the test-mode logic (10M08 = 8K LEs; T80-class core ≈ 2–3K LEs) |
+| 4 | Z80 core for emulation mode | Fit in the pod FPGA with the test-mode logic (pod logic ≈ 5.9K LEs + T80 ≈ 2.2K; 10M16 = 15.8K LEs) |
 | 5 | Cable and connector | Conductor count and type (ribbon, twisted pair), connector at each end, pod-side connector size |
 | 6 | Production MCU and FPGA | Prototype on STM32F429 and MAX 10 10M08 |
 | 7 | SD card size | - |
@@ -318,4 +318,4 @@ Reference: https://arcarc.xmission.com/Web%20Archives/ionpool.net%20(Dec-31-2020
 | 11 | Level translation | **Decided:** five SN74LVC245A (3.3 V, 5 V-tolerant TTL inputs; supply regulated from the target's +5 V, so they are Hi-Z with the target off) + a 74LVC1T45 (3.3 V / 5 V) for CLK; one DIR + OE_n per 245A (`fw/generic-pod/docs/pod-hardware.md`) |
 | 12 | Drive the target CLK line when the target clock is absent | Would feed other board logic that needs the clock (e.g. `/WAIT` generators). Risk of fighting an oscillator stuck at a level: needs a series resistor and is off by default. In or out of v1? Hardware ready: CLK has its own 74LVC1T45 with a full 5 V swing and a 33 Ω series resistor |
 | 13 | Bus timing margins | Verify the pod's clock-to-output and input-sampling budget against the Zilog Z80 datasheet AC tables. Add an optional programmable output delay if a board depends on real-Z80 minimum delays |
-| 14 | Pod FPGA and Z80 core | Target 10M08SAM153 (SA: ADC for the target voltage) (8 x 8 mm, 0.5 mm pitch: check PCB escape routing, microvias); ball map in `fw/generic-pod/docs/pod-pinout.md`. Measured on 10M08: A-Z80 1,837 LEs (GPL-2.0, combinational loops, clocked by the target clock) vs T80 2,237 LEs (BSD-style, synchronous, clock enable, Fmax 64.6 MHz). Clocking scheme favours T80 (maintained MiSTer version with dual-edge enables) |
+| 14 | Pod FPGA and Z80 core | Target 10M16SAU169 (SA: ADC for the target voltage) (11 x 11 mm, 0.8 mm pitch; moved from the 10M08SAM153 on 2026-12-05 because test mode + T80 ≈ 8,200 LEs exceeds the 10M08); ball map in `fw/generic-pod/docs/pod-pinout.md`. Measured on 10M08: A-Z80 1,837 LEs (GPL-2.0, combinational loops, clocked by the target clock) vs T80 2,237 LEs (BSD-style, synchronous, clock enable, Fmax 64.6 MHz). Clocking scheme favours T80 (maintained MiSTer version with dual-edge enables) |

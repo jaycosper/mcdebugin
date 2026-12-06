@@ -99,6 +99,8 @@ The pod runs the v0.2 command set (`docs/pod-commands.md`). Use **`ECHO` (0x7F)*
 
 On the EK-10M08E144 dev kit there is no target connector: the target clock input is tied low, so the pod runs on its internal clock (AUTO falls back to it), `READ` returns `0xFF` bytes and `WRITE`/`FILL` complete normally. Target power is not measured (`GET_STATUS` w2: 0 mV, power bit 0), so `PIN_SHORT_TEST` answers `ERR_NO_POWER`; `GET_PINS` reads all lines high except the probe (0). `GET_STATUS` reports firmware 0.2.0 and the git short hash of the build.
 
+**Dev-kit wiring.** The EK-10M08E144 powers all FPGA I/O banks from one 3.3 V rail, and MAX 10 LVDS needs 2.5 V, so the kit's link is a **3.3 V LVTTL UART on its Arduino header**: kit D0 (J5.8, FPGA pin 74) = pod RX, with a weak pull-up; kit D1 (J5.7, pin 75) = pod TX. Wire Nucleo D1 (PG14, USART6_TX) → kit D0, kit D1 → Nucleo D0 (PG9, USART6_RX), and GND to GND (Arduino GND pins on both boards), with short wires (≤ 20–30 cm), each next to a ground. To test the LVDS transceiver and cable instead, put an SN65LVDS180 on each side (kit side: DE tied high, RE tied low) and run the pair between them.
+
 Dev-kit LEDs: LED5 lights while good commands are arriving; with switch 2 off, LED1 = running on the internal clock, LED2 = target clock present, LEDs 3–4 = pod mode.
 
 Suggested bring-up tests:

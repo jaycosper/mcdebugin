@@ -1,9 +1,9 @@
-// Top level for the pod board: MAX 10 10M08SAM153C8G plugged into the target's Z80 socket.
-// Board: docs/pod-hardware.md; balls: docs/pod-pinout.md, prj/pins_pod_m153.tcl; timing:
+// Top level for the pod board: MAX 10 10M16SAU169C8G plugged into the target's Z80 socket.
+// Board: docs/pod-hardware.md; balls: docs/pod-pinout.md, prj/pins_pod_u169.tcl; timing:
 // prj/top_pod.sdc. The dev-kit top level is top.sv; BOARD=pod in make selects this one.
 //
 // Target pins go through five SN74LVC245A translators (groups below) and a 74LVC1T45 for CLK.
-// I/O-cell registers (assignments in pins_pod_m153.tcl):
+// I/O-cell registers (assignments in pins_pod_u169.tcl):
 //   - inputs: the first register of tgt_clock (CLK) and of z80_bus's sample history (D, /WAIT)
 //     take the pin directly, so they are the I/O-cell input registers;
 //   - outputs: every target-bound value, pin output enable and translator DIR/OE_n is registered
