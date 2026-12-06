@@ -528,7 +528,9 @@ static size_t execute(fake_pod_t *p, const pod_hdr_t *h, const uint32_t *cw, uin
             w[1] = 0;
             w[2] = p->mode | POD_ST_CLK_INTERNAL | (p->test.busy ? POD_ST_TEST_RUNNING : 0u) |
                    (p->tgt_power ? POD_ST_TGT_POWER : 0u) | ((uint32_t)p->tgt_mv << 16);
-            w[3] = (p->rx_crc_errors & 0xFFu);
+            // w3: 7:0 UART framing errors (none here), 15:8 commands dropped (CRC, header,
+            // truncated), 23:16 responses dropped (none)
+            w[3] = ((p->rx_crc_errors + p->rx_dropped) & 0xFFu) << 8;
             return ok_rsp(rsp, h, w, 4);
         case POD_CMD_GET_MODE: w[0] = p->mode; return ok_rsp(rsp, h, w, 1);
         case POD_CMD_SET_MODE: {

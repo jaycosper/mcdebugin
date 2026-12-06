@@ -40,6 +40,7 @@ typedef struct {
 struct cli {
     cli_io_t io;
     pod_cmd_t *cmd;
+    pod_link_base_t *link_base;  // optional: status shows link counts since this baseline
     char line[CLI_LINE_MAX];
     size_t len;
     bool last_cr;

@@ -241,8 +241,11 @@ static bool cmd_status(cli_t *cli) {
     cli_printf(cli, "mode %s, clock %s%s, test %s, target power %s (%u mV)\r\n", mode_str(st.mode),
                st.clk_present ? "present" : "absent", st.clk_internal ? " (internal)" : "",
                st.test_running ? "running" : "idle", st.tgt_power ? "on" : "off", st.tgt_mv);
-    cli_printf(cli, "link: rx errors %u, dropped cmds %u, dropped rsps %u\r\n", st.link_rx_errors,
-               st.link_dropped_cmds, st.link_dropped_rsps);
+    const bool since = cli->link_base != NULL && cli->link_base->valid;
+    pod_link_base_apply(cli->link_base, &st);
+    cli_printf(cli, "link%s: rx errors %u, dropped cmds %u, dropped rsps %u\r\n",
+               since ? " (since bring-up)" : "", st.link_rx_errors, st.link_dropped_cmds,
+               st.link_dropped_rsps);
     return true;
 }
 

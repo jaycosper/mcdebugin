@@ -165,6 +165,10 @@ static void test_latency(void) {
         (unsigned long)(max % CYCLES_PER_US * 100u / CYCLES_PER_US));
 }
 
+// Pod link counters (status, display) count from the end of the last bring-up run: its fault
+// tests make the pod drop 4 commands on purpose.
+static pod_link_base_t link_base;
+
 static void run_suite(void) {
     bsp_led_set(BSP_LED_RED, false);
     test_crc();
@@ -172,6 +176,10 @@ static void run_suite(void) {
     test_faults();
     test_commands();
     test_latency();
+    pod_status_info_t st;
+    if (pod_cmd_get_status(&cmd, &st) == POD_RES_OK) {
+        pod_link_base_set(&link_base, &st);
+    }
 }
 
 static void print_totals(const pod_bringup_stats_t *s) {
@@ -261,6 +269,8 @@ static void select_pod(bool use_fake) {
     pod_client_init(&client, use_fake ? &fake.transport : pod_uart_transport(), crc_hw_words, NULL);
     pod_cmd_init(&cmd, &client);
     ui_status_init(&ui, &client, use_fake);
+    ui.link_base = &link_base;
+    link_base.valid = false;  // another pod: raw counts until the next bring-up run
 }
 
 // pod [real|fake|reset|fault ...]
@@ -430,6 +440,7 @@ int main(void) {
             "one\r\n" DEMO_POD_HELP,
     };
     cli_init(&cli, &io, &cmd);
+    cli.link_base = &link_base;
     console_printf("type help for commands\r\n");
     cli_prompt(&cli);
 

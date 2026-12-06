@@ -50,6 +50,23 @@ typedef struct {
 } pod_status_info_t;
 
 pod_result_t pod_cmd_get_status(pod_cmd_t *cmd, pod_status_info_t *out);
+
+// Baseline for the pod's link counters (GET_STATUS w3: 8-bit, wrapping), so they can be shown as
+// counts since a known point, e.g. after the bring-up tests, whose deliberate faults the pod
+// counts as dropped commands (4 per run).
+typedef struct {
+    bool valid;
+    uint8_t rx_errors;
+    uint8_t dropped_cmds;
+    uint8_t dropped_rsps;
+} pod_link_base_t;
+
+void pod_link_base_set(pod_link_base_t *b, const pod_status_info_t *raw);
+// Turns st's raw link counters into counts since the baseline (nothing if b is NULL or not
+// valid). A count below its baseline means the pod restarted (reprogrammed or power cycled): the
+// baseline is cleared to 0 and the raw counts are shown. (After 256 or more new events a
+// counter can also wrap below its baseline; then it reads low but not 0.)
+void pod_link_base_apply(pod_link_base_t *b, pod_status_info_t *st);
 pod_result_t pod_cmd_get_mode(pod_cmd_t *cmd, uint8_t *mode);
 // *now (may be NULL) receives the mode in effect afterwards.
 pod_result_t pod_cmd_set_mode(pod_cmd_t *cmd, uint8_t mode, uint8_t *now);

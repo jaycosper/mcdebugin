@@ -12,7 +12,8 @@
 //   mode TEST
 //   clk internal
 //   tgt 5.02V ok        <- target +5 V and power good
-//   pod link err 4      <- pod-side counters: rx errors + dropped commands/responses
+//   pod link err 0      <- pod-side counters: rx errors + dropped commands/responses (since
+//                          link_base, e.g. after the bring-up tests, if set)
 //
 // When the pod does not answer, rows 1-5 say why and for how long.
 #ifndef UI_STATUS_H
@@ -35,7 +36,8 @@ typedef enum {
 
 typedef struct {
     pod_cmd_t cmd;  // own command state, so polls leave the command line's last error alone
-    bool fake;      // talking to the on-chip fake pod
+    pod_link_base_t *link_base;  // optional, set after init: st link counts are since it
+    bool fake;                   // talking to the on-chip fake pod
     ui_conn_t conn;
     pod_result_t last;  // result of the last poll
     uint8_t pod_err;    // pod error code of the last poll, if last == POD_RES_POD_ERROR

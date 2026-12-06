@@ -164,7 +164,8 @@ panel: `docs/display.md`. Between commands the board sends GET_STATUS
 every 0.5 s and redraws (nothing is printed; `stats` counts these sends too). The title bar reads
 CONNECTED, NO POD (time-out), LINK ERROR (bad or error response), LINK OFF (`link off`) or WAITING,
 then `real` or `fake`; below it come the pod type and firmware, mode, clock source, target +5 V,
-and the pod's link error count. While the pod is not answering, the rows show the result, how long
+and the pod's link error count (counted from the end of the last bring-up run, whose fault tests
+make the pod drop 4 commands on purpose; `status` says "since bring-up"). While the pod is not answering, the rows show the result, how long
 since the last answer, the failure count and a hint. The screen is not updated while a long command
 (soak, a waiting test) runs. `lcd` shows the panel, its settings and the poll counts, `lcd help` its options; for the
 5110, `lcd contrast <hex>` (0-7F, default 38, not saved) and `lcd invert on|off`; for the TFT,

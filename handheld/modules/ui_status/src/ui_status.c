@@ -38,6 +38,7 @@ bool ui_status_poll(ui_status_t *u, uint32_t now_us, bool link_on) {
     u->pod_err = u->cmd.err;
     if (u->last == POD_RES_OK) {
         u->conn = UI_CONN_OK;
+        pod_link_base_apply(u->link_base, &st);
         u->st = st;
         u->have_status = true;
         u->ever_ok = true;

@@ -150,6 +150,17 @@ static void test_status_mode_clock_bus(void) {
     const char *o = type("status");
     TEST_ASSERT_HAS(o, "pod type 1, firmware 0.3.0");
     TEST_ASSERT_HAS(o, "mode test");
+    TEST_ASSERT_HAS(o, "link: rx errors 0, dropped cmds 0");
+    pod.rx_dropped = 4;  // e.g. the bring-up fault tests
+    pod_link_base_t base = {0};
+    pod_status_info_t raw;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_status(&cmd, &raw));
+    pod_link_base_set(&base, &raw);
+    cli.link_base = &base;
+    pod.rx_dropped = 5;
+    o = type("status");
+    TEST_ASSERT_HAS(o, "link (since bring-up): rx errors 0, dropped cmds 1,");
+    cli.link_base = NULL;
     o = type("mode stop");
     TEST_ASSERT_HAS(o, "mode stop");
     TEST_ASSERT_EQ_U32(POD_MODE_STOP, pod.mode);
