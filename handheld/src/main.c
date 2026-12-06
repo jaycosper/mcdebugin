@@ -271,6 +271,52 @@ static void pod_command(cli_t *c, int argc, char **argv) {
                using_fake ? "fake (on-chip, demo data; simulated time)" : "real (USART6 link)");
 }
 
+// rate [pins|status|echo] [n]: back-to-back command rate, timed with the cycle counter
+static void rate_command(cli_t *c, int argc, char **argv) {
+    const char *what = argc > 1 ? argv[1] : "pins";
+    uint32_t n = 10000;
+    if ((argc > 2 && (!cli_parse_num(argv[2], &n) || n == 0)) || argc > 3 ||
+        (strcmp(what, "pins") != 0 && strcmp(what, "status") != 0 && strcmp(what, "echo") != 0)) {
+        cli_printf(c, "usage: rate [pins|status|echo] [n]  (n hex, #decimal; default #10000)\r\n");
+        c->errors++;
+        return;
+    }
+    uint32_t ok = 0;
+    uint32_t min = UINT32_MAX;
+    uint32_t max = 0;
+    uint64_t total = 0;
+    pod_pins_t pins;
+    pod_status_info_t st;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t t0 = bsp_cycles();
+        pod_result_t r = strcmp(what, "pins") == 0     ? pod_cmd_get_pins(&cmd, &pins)
+                         : strcmp(what, "status") == 0 ? pod_cmd_get_status(&cmd, &st)
+                                                       : pod_cmd_echo(&cmd, NULL, 0);
+        uint32_t dt = bsp_cycles() - t0;
+        total += dt;
+        if (r == POD_RES_OK) {
+            ok++;
+            min = dt < min ? dt : min;
+            max = dt > max ? dt : max;
+        }
+    }
+    if (ok == 0) {
+        cli_printf(c, "rate %s: no successful commands\r\n", what);
+        c->errors++;
+        return;
+    }
+    uint32_t avg_ns = (uint32_t)(total * 1000u / n / CYCLES_PER_US);
+    cli_printf(c,
+               "rate %s: %lu/%lu ok, per command min %lu.%02lu us, avg %lu.%03lu us, max %lu.%02lu "
+               "us -> %lu per second\r\n",
+               what, (unsigned long)ok, (unsigned long)n, (unsigned long)(min / CYCLES_PER_US),
+               (unsigned long)(min % CYCLES_PER_US * 100u / CYCLES_PER_US),
+               (unsigned long)(avg_ns / 1000u), (unsigned long)(avg_ns % 1000u),
+               (unsigned long)(max / CYCLES_PER_US),
+               (unsigned long)(max % CYCLES_PER_US * 100u / CYCLES_PER_US),
+               (unsigned long)(1000000000u / avg_ns));
+}
+
 static bool app_commands(cli_t *c, int argc, char **argv) {
     if (strcmp(argv[0], "bringup") == 0) {
         run_suite();
@@ -287,6 +333,8 @@ static bool app_commands(cli_t *c, int argc, char **argv) {
         link_command(c, argc, argv);
     } else if (strcmp(argv[0], "pod") == 0) {
         pod_command(c, argc, argv);
+    } else if (strcmp(argv[0], "rate") == 0) {
+        rate_command(c, argc, argv);
     } else {
         return false;
     }
@@ -322,6 +370,7 @@ int main(void) {
             "  bringup                        rerun the link bring-up tests\r\n"
             "  soak [batches]                 random ECHOs until Esc / Ctrl-C\r\n"
             "  stats                          link and UART counters\r\n"
+            "  rate [pins|status|echo] [n]    back-to-back command rate (default pins, #10000)\r\n"
             "  link [on|off] | link tx|rx on|off   LVDS transceiver enables\r\n"
             "  pod [real|fake]                talk to the real pod (link) or a fake "
             "one\r\n" DEMO_POD_HELP,
