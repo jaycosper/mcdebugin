@@ -220,11 +220,76 @@ The handheld end uses the same pinout:
 | 4 | Link RX− | SN65LVDS180 Z (pin 10) | 9 | Probe+ | probe driver + |
 | 5 | GND | | 10 | Probe− | probe driver − |
 
+## 2. Display
+
+### 2.1 Summary
+
+| Item | Choice | Status |
+|------|--------|--------|
+| Product display | about 3.5" colour TFT, controller and interface to be chosen | Open |
+| Bench display | Nokia 5110 module (PCD8544, 84 × 48 mono, SPI write-only, 3.3 V) | Decided, working 2026-12-06 |
+| Bus | SPI1 transmit-only on CN7, mode 0, 2.81 MHz (90 MHz / 32; PCD8544 max 4 MHz) | Decided |
+
+The firmware keeps the panel behind `display_t` (`modules/display`): a driver provides
+fill-rectangle, 1-bit blit and flush, and everything above (text, the status screen in
+`modules/ui_status`) uses only those. The serial bus (SPI + D/C + reset) is a `display_bus_t` from
+the board (`bsp/nucleo_f429zi/src/lcd_spi.c`). A TFT on the same kind of bus (ILI9488, ST7796,
+ILI9341) needs only a new driver module and a `src/screen_<panel>.c`; the bus pins can stay.
+Details: `display.md`.
+
+### 2.2 Nokia 5110 wiring (Nucleo-F429ZI)
+
+All signals are on CN7 (right-hand Zio connector, upper part), power from CN8. Pin numbers from
+UM1974 Table 17.
+
+| 5110 pin (label varies) | Signal | STM32 | Nucleo pin |
+|-------------------------|--------|-------|------------|
+| RST | reset, low active | PF12 (D8) | CN7 pin 20 |
+| CE / SCE / CS | chip select, low active | PD14 (D10) | CN7 pin 16 |
+| DC / D/C | data (high) / command (low) | PD15 (D9) | CN7 pin 18 |
+| DIN / MOSI | SPI data | PB5 (D22), SPI1_MOSI AF5 | CN7 pin 13 |
+| CLK / SCLK | SPI clock | PA5 (D13), SPI1_SCK AF5 | CN7 pin 10 |
+| VCC | 3.3 V (**not 5 V**) | +3.3 V | CN8 pin 7 |
+| BL / LIGHT / LED | backlight | see below | |
+| GND | ground | GND | CN7 pin 8 (or CN8 pin 11) |
+
+```
+ Nokia 5110 module                      Nucleo-F429ZI
+ +-----------------+
+ | RST   ----------+--------------------> CN7-20  PF12  (D8)
+ | CE    ----------+--------------------> CN7-16  PD14  (D10)
+ | DC    ----------+--------------------> CN7-18  PD15  (D9)
+ | DIN   ----------+--------------------> CN7-13  PB5   (D22, SPI1_MOSI)
+ | CLK   ----------+--------------------> CN7-10  PA5   (D13, SPI1_SCK)
+ | VCC   ----------+--------------------> CN8-7   +3.3V
+ | BL    ----------+------ to 3.3 V or GND (module type, below)
+ | GND   ----------+--------------------> CN7-8   GND
+ +-----------------+
+```
+
+- **MOSI on PB5 (D22), not PA7 (D11).** The Arduino MOSI pin D11 is PA7, which UM1974 Table 11
+  shares with the Ethernet PHY's RMII_CRS_DV through JP6, so a jumper setting could make the PHY
+  drive it. PB5 is SPI1_MOSI on another alternate function with no on-board use (D22 on the same
+  connector). D11 (CN7 pin 14) stays unconnected.
+- PA6 (D12, SPI1_MISO) is not used: the PCD8544 has no read path, and SPI1 runs one-line
+  transmit-only.
+- **Backlight:** the module has its own series resistors. On the red SparkFun-style boards
+  (label LED) the LEDs light with the pin at 3.3 V; on the blue boards (label BL or LIGHT) they
+  light with it at GND. Try GND first (harmless on either), then 3.3 V. Not under MCU control yet.
+- **Contrast:** set by Vop, which varies between modules. Default 0x38; adjust with
+  `lcd contrast <hex>` (blank screen: raise it, dark screen: lower it).
+- CN7 pins 13/15/17/19 also carry SPI3 (D22-D25, PB5/PB3/PA4/PB4) in the Zio pin-out. PB3 is the
+  ST-LINK SWO line (SB110), unused here.
+- These pins do not conflict with the pod link (CN10: PG9, PG14, PF14, PF15) or the proposed
+  cable power enable (PE13).
+
 ## References
 
 - TI SN65LVDS180 product page and datasheet SLLS301R: https://www.ti.com/product/SN65LVDS180
 - Intel MAX 10 High-Speed LVDS I/O User Guide: https://www.intel.com/content/www/us/en/docs/programmable/683760
 - Intel MAX 10 10M08 Evaluation Kit: https://www.intel.com/content/www/us/en/products/details/fpga/development-kits/max/10m08-evaluation-kit.html
 - STM32F429 reference manual RM0090 (USART baud rate, §30.3.4)
-- ST UM1974 rev 11, STM32 Nucleo-144 boards (MB1137): Table 11 (Ethernet pins), Table 17
+- ST UM1974 rev 11, STM32 Nucleo-144 boards (MB1137): Table 11 (Ethernet pins), Table 12 (solder
+  bridges), Table 17
   (NUCLEO-F429ZI pin assignments): https://www.st.com/resource/en/user_manual/um1974-stm32-nucleo144-boards-mb1137-stmicroelectronics.pdf
+- NXP PCD8544 datasheet (48 × 84 pixels matrix LCD controller/driver), instruction set Table 1
