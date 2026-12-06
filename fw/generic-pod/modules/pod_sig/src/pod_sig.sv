@@ -81,28 +81,29 @@ module pod_sig (
     // ────────────────────────────────────────────────
     // Window
     // ────────────────────────────────────────────────
-    logic        open;
-    logic        close_pend;
+    logic open;
+    logic close_pend;
     logic [15:0] lfsr;
     logic [31:0] n;
     logic [15:0] lfsr_t;  // after this clock's sample
     logic [31:0] n_t;
-    logic        shift_in;  // the sample goes into the window
-    logic        aq_open;  // address-qualified: this sample opens a window
-    logic        aq_close;  // address-qualified: this sample closes the window
-    logic        bnd;  // pass-boundary close / reopen now
-    logic        busy_q;
+    logic n_lo_max;  // n[15:0] == 16'hFFFF, kept as a register: the carry into n[31:16] (timing)
+    logic shift_in;  // the sample goes into the window
+    logic aq_open;  // address-qualified: this sample opens a window
+    logic aq_close;  // address-qualified: this sample closes the window
+    logic bnd;  // pass-boundary close / reopen now
+    logic busy_q;
 
     // window close, recorded one clock later (timing)
-    logic        cl_v;
+    logic cl_v;
     logic [15:0] cl_lfsr;
     logic [31:0] cl_n;
 
     // results
-    logic        valid;
-    logic        stable;
-    logic        changed;
-    logic        overrun;
+    logic valid;
+    logic stable;
+    logic changed;
+    logic overrun;
     logic [15:0] sig_last;
     logic [15:0] sig_first;
     logic [31:0] n_last;
@@ -113,8 +114,12 @@ module pod_sig (
         aq_close = en && aq && take && (open || aq_open) && s_stop;
         shift_in = en && take && (open || aq_open);
         lfsr_t   = shift_in ? lfsr_shift(aq_open ? 16'd0 : lfsr, bit_s) : lfsr;
-        n_t      = shift_in ? (aq_open ? 32'd1 : n + 1'b1) : n;
-        bnd      = en && !aq && (close_pend || i_pass_end) && (!pend || take);
+        n_t      = n;
+        if (shift_in) begin
+            n_t[15:0]  = aq_open ? 16'd1 : n[15:0] + 1'b1;
+            n_t[31:16] = aq_open ? 16'd0 : n[31:16] + 16'(n_lo_max);
+        end
+        bnd = en && !aq && (close_pend || i_pass_end) && (!pend || take);
     end
 
     assign o_w0 = {10'd0, open, en, overrun, changed, stable, valid, sig_last};
@@ -149,6 +154,7 @@ module pod_sig (
             close_pend <= 1'b0;
             lfsr       <= '0;
             n          <= '0;
+            n_lo_max   <= 1'b0;
             busy_q     <= 1'b0;
             valid      <= 1'b0;
             stable     <= 1'b0;
@@ -184,6 +190,9 @@ module pod_sig (
             // window
             lfsr <= lfsr_t;
             n    <= n_t;
+            if (shift_in) begin
+                n_lo_max <= !aq_open && (n[15:0] == 16'hFFFE);
+            end
             if (aq_open) begin
                 open <= 1'b1;
             end
@@ -215,9 +224,10 @@ module pod_sig (
             end
             if (bnd || (en && !aq && i_test_start)) begin
                 // test start or pass boundary: a new window (none after the last pass)
-                open <= i_test_start || i_test_busy;
-                lfsr <= '0;
-                n    <= '0;
+                open     <= i_test_start || i_test_busy;
+                lfsr     <= '0;
+                n        <= '0;
+                n_lo_max <= 1'b0;
             end else if (en && !aq && busy_q && !i_test_busy && !close_pend) begin
                 open <= 1'b0;  // test ended (or stopped) mid-pass: discard
             end
@@ -235,6 +245,7 @@ module pod_sig (
                 close_pend <= 1'b0;
                 lfsr       <= '0;
                 n          <= '0;
+                n_lo_max   <= 1'b0;
                 valid      <= 1'b0;
                 stable     <= 1'b0;
                 changed    <= 1'b0;

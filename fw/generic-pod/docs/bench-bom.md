@@ -145,5 +145,6 @@ at either distributor: the Bourns SIPs, the Sullins headers, the 3M 89136-0101 (
 If DigiKey shows the SN74LVC245ADWR on backorder, buy the SN74LVC245ADW (tube) from Mouser. The
 passives, headers and cables are commodity parts; substitute freely.
 
-**Next, in firmware:** a pin file for the kit (`make_peri.py` for the T20F256, with the H2/H4/CON3/CON4
-balls from Efinity's package file), so the prototype runs `top_efx` unchanged.
+**Kit pin file:** `efinix/run.sh --board t20dk` builds `top_efx` for the kit with the split above;
+`efinix/pins_t20f256_dk.csv` lists every signal with its kit header pin (the wiring list for the
+prototype board), and `efinix/README.md` has the details.
