@@ -40,6 +40,7 @@ Kit facts are from the Efinix *Trion T20 BGA256 Development Kit User Guide*, T20
   end before any LVDS.
 - **Step 2, LVDS (section B):** an SN65LVDS180 on the handheld side only, with a Cat5e cable to the
   kit's CON3/CON4 through an RJ45 breakout. The kit side runs the same LVDS blocks as the real pod.
+  **Option (section B2):** a full-featured USB-C cable on 24-pin USB-C breakouts instead of RJ45.
 - **Prototype pod (section C):** the five SN74LVC245A and the 74LVC1T45 as designed
   (`pod-hardware.md`), on perfboard. The board connects to the kit's H4 and H2 with two 36-way
   ribbons and plugs into the target's Z80 socket through a short ribbon with a DIP-40 plug.
@@ -83,6 +84,50 @@ Kit facts are from the Efinix *Trion T20 BGA256 Development Kit User Guide*, T20
 | 2 | 1 µF ceramic, radial (KEMET C330C105K5R5TA) | through hole | |
 | 2 | RJ45 breakout board + jack (SparkFun BOB-00716 + PRT-00643) | through hole | Cable ends; kit end wired to CON3/CON4 with short jumpers |
 | 1 | Cat5e patch cable, 1 m | – | 100 Ω twisted pairs: link RX, link TX, probe |
+
+## B2. Option: USB-C cable instead of Cat5e
+
+A candidate for the product cable (`pod-hardware.md` decision 10): much smaller than RJ45, shielded,
+and an off-the-shelf cable. Same electronics as section B; only the cable ends change. Use it in
+place of the RJ45 breakouts and the Cat5e cable.
+
+| Qty | Part | Package | Notes |
+|-----|------|---------|-------|
+| 2–4 | USB-C **female** breakout, all 24 pins on 2.54 mm headers (generic, Amazon/eBay; e.g. QIANRENON "USB C 3.1 female test board, full featured, dual row 2.54 mm", naughtystarts "24 pin full pins" male + female) | through hole | One per cable end, plus spares (the cheap connectors are often poorly soldered). Not stocked by DigiKey/Mouser |
+| 1 | USB-C to USB-C cable, **full-featured, passive**, ≤ 1 m ("USB 3.2 Gen 2 10 Gbps" or "USB4 / Thunderbolt 4 passive") | – | **Not a charging cable:** USB 2.0-only C cables have no SuperSpeed pairs |
+| 1 | USB-C male + female pass-through test board (optional) | through hole | In-line scope point on the cable |
+| 2 | 5.1 kΩ ¼ W | through hole | Optional: Rd on the kit end's CC1/CC2, to try pod detection (product scheme) |
+| 2 | 100 Ω 1 % ¼ W (from section B) | through hole | Across the unused SuperSpeed receive pair at each end |
+
+**Check before buying** (none of these listings has a datasheet; go by the photos and silkscreen):
+- the four SuperSpeed pairs reach header pins: TX1± (A2/A3), RX1± (B11/B10), TX2± (B2/B3),
+  RX2± (A11/A10). Some "24-pin" boards break out only the USB 2.0 pins (SparkFun BOB-15100,
+  Pololu usb07a and the Adafruit boards are USB 2.0-only);
+- CC1 and CC2 are separate pins, with **no resistors fitted** (power-adapter boards often carry
+  5.1 kΩ Rd; wrong for the handheld end);
+- both D+/D− rows (A6/A7 and B6/B7) are on the headers. Tie A6 to B6 and A7 to B7 on each board.
+
+**Pair use.** Chosen so that cable orientation (either plug, either way up) doesn't matter. A flip
+swaps the SuperSpeed pairs, but a TX pair always lands on an RX pair at the other end, and D+/D−
+doesn't move:
+
+| Signal | USB-C pins | Kit end | Handheld end |
+|--------|-----------|---------|--------------|
+| Link, handheld → pod | D+ (A6+B6), D− (A7+B7) | CON3.9 (+) / CON3.7 (−), link RX | SN65LVDS180 driver Y (+) / Z (−) |
+| Link, pod → handheld | kit TX1± (A2/A3) and TX2± (B2/B3); handheld RX1± (B11/B10) | CON4.23 (+) / CON4.21 (−) on TX1 | SN65LVDS180 receiver A (+) / B (−), 100 Ω across; 100 Ω across RX2± |
+| Probe, handheld → pod | handheld TX1± and TX2±; kit RX1± (B11/B10) | CON3.19 (+) / CON3.17 (−); 100 Ω across RX2± | two drivers (probe front end, `hw-spec.md` §1.7), not built yet |
+| GND | A1, A12, B1, B12 | kit GND | Nucleo GND |
+| +5 V | VBUS (A4, A9, B4, B9) | **not connected on the bench** (both boards have their own power) | not connected |
+| CC | A5 (CC1), B5 (CC2) | optional 5.1 kΩ to GND each | optional Rp; unconnected otherwise |
+
+**Bench limit:** `top_efx` has one link TX (TX1). Until a second, identical TX output drives TX2,
+the pod → handheld direction works in half of the cable orientations: if the handheld gets no
+reply, turn one plug over. Everything else is orientation-proof as wired above.
+
+What the product version would add (`pod-hardware.md` decision 10 option): handheld Rp and pod Rd on
+CC, so the handheld turns on cable +5 V only when it sees a pod (pod detect, and no +5 V into a
+laptop or charger), a second pod LVDS TX, the second handheld probe driver, and low-capacitance ESD
+arrays at both connectors.
 
 ## C. Prototype pod: translators and target interface
 

@@ -30,3 +30,6 @@ Quantity,Manufacturer Part Number,Manufacturer,Description,Section
 2,SBH11-PBPC-D18-ST-BK,Sullins,2x18 shrouded header (confirm kit header pitch),C
 2,3365/40 300,3M,40-cond 0.050in ribbon 1 ft (cut to length),C
 1,T20F256C-DK,Efinix,Trion T20 BGA256 Development Kit,D
+4,USB-C female 24-pin full breakout (generic),Generic (Amazon/eBay),USB-C receptacle all 24 pins to 2.54 mm; SuperSpeed pairs must be broken out,B2
+1,USB-C C-to-C full-featured passive cable 1 m,Generic,USB 3.2 Gen 2 10 Gbps or USB4/TB4 passive (not a charging cable),B2
+2,MFR-25FBF52-5K1,Yageo,5.1k 1% 1/4W TH (optional CC Rd),B2

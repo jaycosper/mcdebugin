@@ -107,6 +107,25 @@ translators to the target, and a cable to the handheld. FPGA ball assignment: `p
     | 4 | Link RX− | 9 | Probe+ |
     | 5 | GND | 10 | Probe− |
 
+    **Option under evaluation: USB-C** (24-pin receptacle, full-featured passive cable; bench parts and
+    wiring in `bench-bom.md` section B2). Smaller than any RJ45, shielded, and an off-the-shelf cable.
+    The cable has 5 pairs: D+/D− and four SuperSpeed pairs. A flipped plug swaps the SuperSpeed
+    pairs, though a TX pair always meets an RX pair, while D+/D− doesn't move (each board ties both
+    receptacle rows). So with no orientation logic:
+    - link handheld → pod on D+/D−;
+    - link pod → handheld: the pod drives the same data on TX1 and TX2 (a second FPGA LVDS TX), the
+      handheld listens on RX1;
+    - probe: the handheld drives TX1 and TX2 (two drivers), the pod listens on RX1;
+    - 100 Ω across each unused RX pair; VBUS = cable +5 V; GND.
+    - CC: Rd 5.1 kΩ on the pod's CC1 and CC2, Rp on the handheld; the handheld turns its +5 V load
+      switch on only when it sees Rd (pod detect; no +5 V into a laptop or charger). It must tell Rd
+      from Ra, the ~1 kΩ an unpowered cable e-marker puts on the other CC line. No VCONN; SBU unused.
+    - Costs: the 24-pin receptacle (0.5 mm pitch, SMT; USB 2.0-only 16-pin receptacles lack the
+      SuperSpeed pairs), so 4 layers; low-capacitance ESD arrays. Pairs are 85–90 Ω against 100 Ω
+      termination, harmless at 10 Mbit/s over ≤ 2 m. Passive cables only.
+    - Main risk: users grab a USB 2.0-only (charging) cable. The handheld can see the pod (CC) but get
+      no reply, and should say "use a full-featured USB-C cable"; a captive or labelled cable avoids it.
+
 11. **JTAG: Tag-Connect TC2050 footprint** (no part on the board). JTAG pins stay dedicated (JTAG pin sharing
     off). Pull-ups per the MAX 10 pin connection guidelines: TMS and TDI 10 kΩ up, TCK 1 kΩ down; nCONFIG,
     nSTATUS and CONF_DONE 10 kΩ up; CONFIG_SEL 10 kΩ down.
@@ -167,7 +186,8 @@ About 90 parts, 10 ICs.
    is fine; otherwise use a small buck converter. U10 carries only the translators' switching current, tens of
    mA.
 4. **Cable:** conductor type (twisted-pair ribbon vs round shielded), the handheld-end connector, and whether one
-   +5 V pin carries the current (GH is rated 1 A per pin) are still open (§9 item 5).
+   +5 V pin carries the current (GH is rated 1 A per pin) are still open (§9 item 5). USB-C (decision 10 option)
+   would settle all three with an off-the-shelf shielded cable (VBUS rated 3 A); being evaluated on the bench.
 5. **3.3 V drive into CMOS-threshold target inputs.** A target that feeds Z80 outputs into 74HC (not HCT) or other
    CMOS-threshold inputs needs ≥ 3.5 V and would not see the pod's 3.3 V high. Such a board is already out of spec
    for an NMOS Z80 (VOH 2.4 V), so this should be rare; CMOS-Z80 (Z84C00) designs are the likely exception.
