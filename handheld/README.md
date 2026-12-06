@@ -91,7 +91,11 @@ USART6 runs at exactly 10 Mbit/s (`OVER8 = 1`, PCLK2 = 90 MHz). The pod dev kit 
 takes the link as a 3.3 V UART on its Arduino header: Nucleo D1 (PG14) → kit D0, kit D1 → Nucleo
 D0 (PG9), GND to GND, short wires; then all bring-up tests should pass. The LVDS step (an
 SN65LVDS180 on each side, Cat5e between them) and the real pod's wiring are in
-`docs/hw-spec.md` §1.5–1.6. To check the STM32 side alone, wire PG14 to PG9: each command comes back as itself, so the ECHO tests (1–3, 6) pass. Tests 4 and 5
+`docs/hw-spec.md` §1.5–1.6. First run against the kit (2026-12-06, handheld 202f53d, pod
+firmware 0.2.0 built at d084314): all bring-up tests pass, 8-byte ECHO round trip 23.0 µs,
+17,200 soak and 4,096 64-word ECHOs without an error, and every command behaves as documented for
+the kit (reads FF, no target power, probe 0). The console keeps 256 typed-ahead characters; more
+than that, typed while a long dump prints, are dropped. To check the STM32 side alone, wire PG14 to PG9: each command comes back as itself, so the ECHO tests (1–3, 6) pass. Tests 4 and 5
 then report FAIL, because the loopback echoes the bad messages and has no command dispatcher.
 First loopback run on this board (2026-12-05, b472cd7): tests 1, 2 and 6 pass (8-byte ECHO
 round trip 14.56 µs average), 4 and 5 fail as expected, and `soak` ran 26,000 random ECHOs with no
