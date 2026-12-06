@@ -90,7 +90,8 @@ What `main.c` calls:
 
 ## Adding a panel
 
-Example: an ST7796 3.5" 480 × 320 TFT on the same SPI bus.
+Example: an ST7796S 3.5" 480 × 320 TFT on the same SPI bus (the cheap bench option of
+`hw-spec.md` §2.3; an LTDC panel works differently, see below).
 
 1. **Driver module** `modules/st7796/` (copy `modules/pcd8544`): `st7796_init(dev, bus)` sends
    the controller's init sequence over the `display_bus_t`; `st7796_display(dev)` returns a
@@ -109,15 +110,25 @@ Nothing in `main.c`, `ui_status` or `display` changes.
 
 ### Expected limits for a TFT
 
-- Speed: a full 480 × 320 RGB565 redraw is 307 KB, about 60 ms at 40 MHz SPI. The status screen
-  writes only its text area plus margins once per change. For faster screens, add DMA in
-  `lcd_spi.c` behind the same `write()`.
-- Many 3.5" panels (ILI9488) take 18-bit colour over SPI; the driver converts from RGB565.
-- If a TFT with a parallel (8080) bus is chosen, it gets its own bus type and board code; the
-  `display_t` side stays the same.
+The product display is still open (`hw-spec.md` §2.3); 8-bit colour is enough for it.
+
+- **SPI controller panels (ST7796S, ILI9488):** a full 480 × 320 RGB565 redraw is 307 KB. The
+  ST7796S serial write cycle is about 66 ns (~15 MHz), so a full redraw takes ~165 ms at the rated
+  speed. A text screen like `ui_status` sends only its text cells and margins, which is fine.
+  Redraw only what changed; DMA in `lcd_spi.c` behind the same `write()` frees the CPU but does
+  not make the bus faster. 8-bit colour does not help here: the ST7796S takes 16 or 18 bits per
+  pixel over SPI, the ILI9488 18 bits only (its driver converts RGB565 to 3 bytes per pixel).
+- **LTDC panel with an 8-bit (L8) frame buffer:** the driver implements `display_t` as writes into
+  a 150 KB buffer in internal SRAM and maps each RGB565 colour to a palette index (screens use a
+  handful of named colours, so a fixed 256-entry palette such as RGB332 or a short list of UI
+  colours covers them). `flush` does nothing; LTDC shows the buffer continuously. DMA2D can do
+  `fill_rect`. Not a `display_bus_t` panel: its board code sets up LTDC instead of `lcd_spi`.
+- **8080 parallel bus (FMC):** its own bus type and board code; the `display_t` side stays the
+  same.
 - Not in the interface yet: bitmaps in colour, lines, fonts other than 5x7, partial updates by
   dirty rectangle. Add them to `display_ops_t` (with a fallback built from `fill_rect`) when a
-  screen needs them.
+  screen needs them. Screens keep using RGB565 colour names; drivers reduce them to what the panel
+  shows (1 bit, 8 bit, 16 bit).
 
 ## Testing
 

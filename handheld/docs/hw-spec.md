@@ -226,7 +226,7 @@ The handheld end uses the same pinout:
 
 | Item | Choice | Status |
 |------|--------|--------|
-| Product display | about 3.5" colour TFT, controller and interface to be chosen | Open |
+| Product display | about 3.5" 480 × 320 colour TFT; 8-bit colour (256 colours) is enough: the UI is mostly text and status, little rich graphics. Controller and interface: §2.3 | Open (2026-12-06) |
 | Bench display | Nokia 5110 module (PCD8544, 84 × 48 mono, SPI write-only, 3.3 V) | Decided, working 2026-12-06 |
 | Bus | SPI1 transmit-only on CN7, mode 0, 2.81 MHz (90 MHz / 32; PCD8544 max 4 MHz) | Decided |
 
@@ -282,6 +282,38 @@ UM1974 Table 17.
   ST-LINK SWO line (SB110), unused here.
 - These pins do not conflict with the pod link (CN10: PG9, PG14, PF14, PF15) or the proposed
   cable power enable (PE13).
+
+### 2.3 Product display: options (open)
+
+Requirement as of 2026-12-06: about 3.5", 480 × 320, colour, mostly text and status screens
+(like the 9010A's display, with more room). 8-bit colour (256 colours, or a palette of a few
+named colours) is enough. Two ways to drive it from the STM32F429:
+
+| | A. SPI module with controller (ST7796S, ILI9488) | B. Parallel RGB panel on the F429's LTDC |
+|---|---|---|
+| Panel side | controller with its own frame RAM; module with 3.3 V SPI, D/C, RESET, backlight | bare RGB panel (no controller RAM), 8/16/18/24-bit parallel pixel bus with HSYNC/VSYNC/DE/PCLK |
+| MCU pins | ~5 (the bench bus of §2.2), plus touch | ~20-28 (RGB data, sync, clock), plus touch |
+| Frame buffer in MCU RAM | none (the controller holds the frame) | yes: 480 × 320 × 1 byte = 150 KB with LTDC's 8-bit CLUT format (L8, 256-colour palette); 300 KB at 16 bit would need external SDRAM |
+| Full-screen redraw | slow: 307 KB at RGB565 over SPI; ST7796S serial write cycle about 66 ns (~15 MHz) → ~165 ms (faster if overclocked; check the datasheet of the part fitted) | effectively free: LTDC scans RAM continuously; drawing is memory writes (DMA2D can fill and blit) |
+| Text-screen update | fine (only changed text is sent) | fine |
+| 8-bit colour | gives no gain on the bus: ST7796S SPI takes 16-bit (RGB565) or 18-bit pixels; ILI9488 SPI takes 18-bit only (3 bytes per pixel) | the natural fit: L8 frame buffer + 256-entry palette fits in internal SRAM |
+| Cost / availability | cheap (roughly US$10-20 a module with touch, not checked), very common, Arduino/ESP32 libraries | panels common too (often 40-pin FPC); more PCB work (routing, FPC connector, backlight driver) |
+| Firmware | driver module over `display_bus_t` (`display.md`, "Adding a panel") | driver module that implements `display_t` as writes into the L8 buffer; board code sets up LTDC and pins |
+
+Notes:
+
+- Of the SPI controllers, prefer the ST7796S over the ILI9488: RGB565 over SPI is 2 bytes per
+  pixel against 3.
+- RAM budget for B: the F429 has 192 KB SRAM (+ 64 KB CCM, which LTDC cannot read). A 150 KB
+  frame buffer leaves ~40 KB of SRAM for everything else; the handheld uses ~150 KB of RAM today,
+  most of it the fake pod's 128 KB target memory, which a product build would leave out. A 4-bit
+  (L4) or smaller window is possible if RAM gets tight.
+- A third option, a controller panel on an 8080 parallel bus (FMC), is faster than SPI without a
+  frame buffer in MCU RAM, but costs ~12-20 pins.
+- Touch: resistive (XPT2046 on SPI) or capacitive (FT6336-class on I2C), independent of A/B.
+- Leaning: A for the next bench step (cheap, reuses §2.2's wiring, needs only a driver); A or B
+  for the product depending on how much of the UI redraws large areas. With mostly text, A is
+  likely enough.
 
 ## References
 
