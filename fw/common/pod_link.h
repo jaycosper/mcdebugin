@@ -146,6 +146,23 @@ enum pod_clk_src { POD_CLK_AUTO = 0, POD_CLK_TARGET = 1, POD_CLK_INTERNAL = 2 };
 #define POD_PINS_CLK       (1u << 5)
 #define POD_PINS_PROBE     (1u << 6)
 
+/* GET_PINS w3-w5: activity, same bit layouts as w0-w2 (1 = the line changed level since the
+ * previous GET_PINS, within about the last second). Combine w3/w4 like the levels with
+ * POD_PINS_WORD(w3, w4). */
+typedef enum {
+    POD_PIN_LOW      = 0,
+    POD_PIN_HIGH     = 1,
+    POD_PIN_TOGGLING = 2,
+} pod_pin_state_t;
+
+/* State of the line(s) in mask: level and activity words of the same layout. */
+static inline pod_pin_state_t pod_pin_state(uint32_t level, uint32_t activity, uint32_t mask)
+{
+    if (activity & mask)
+        return POD_PIN_TOGGLING;
+    return (level & mask) ? POD_PIN_HIGH : POD_PIN_LOW;
+}
+
 /* PIN_SHORT_TEST: w0 read-low mask, w1 read-high mask, w2 below, w3 lines read in pattern k */
 #define POD_PST_NFAIL(w2)    ((uint8_t)(w2))
 #define POD_PST_FIRST_K(w2)  ((uint8_t)((w2) >> 8))

@@ -152,9 +152,10 @@ module pod_test
     logic [ 2:0] fcount;  // requests in flight
     logic        accept;
 
-    assign pat       = (sub == SUB_WALK1) ? (8'b1 << bitn) : ~(8'b1 << bitn);
-    assign end_sweep = (idx == count_m1);
-    assign nsub      = next_sub(sub, tests);
+    assign pat = (sub == SUB_WALK1) ? (8'b1 << bitn) : ~(8'b1 << bitn);
+    // idx == count_m1, kept as a register with a down-counter of the bytes left (timing)
+    logic [16:0] idx_left;  // count_m1 - idx
+    assign nsub = next_sub(sub, tests);
 
     always_comb begin
         op_wr     = 1'b0;
@@ -236,7 +237,6 @@ module pod_test
     logic [15:0] bs_waits;
 
     assign crc_new    = crc32_update_byte(crc, s1_data);
-    assign s1_err     = s1_tag.cmp && (s1_data != s1_tag.exp);
     assign err_word   = {s1_data, s1_tag.exp, s1_tag.addr};
     assign waits_sum  = {1'b0, bs_waits} + {1'b0, i_waits};
     assign o_bs       = {bs_waits, 13'd0, bs_int, bs_lost, bs_wto};
@@ -282,6 +282,8 @@ module pod_test
             iss_pass      <= '0;
             iss_done      <= 1'b0;
             idx           <= '0;
+            idx_left      <= '0;
+            end_sweep     <= 1'b0;
             sub           <= SUB_WALK0;
             bitn          <= '0;
             rw            <= 1'b0;
@@ -295,6 +297,7 @@ module pod_test
             s1_v          <= 1'b0;
             s1_tag        <= '0;
             s1_data       <= '0;
+            s1_err        <= 1'b0;
             s2_v          <= 1'b0;
             crc           <= pCRC_INIT;
             bs_wto        <= 1'b0;
@@ -332,6 +335,8 @@ module pod_test
                 iss_pass      <= '0;
                 iss_done      <= 1'b0;
                 idx           <= '0;
+                idx_left      <= i_count - 1'b1;
+                end_sweep     <= i_count == 17'd1;
                 sub           <= first_sub(i_ram_tests);
                 bitn          <= '0;
                 rw            <= 1'b0;
@@ -371,9 +376,13 @@ module pod_test
                 end
                 if (addr_step) begin
                     if (!end_sweep) begin
-                        idx <= idx + 1'b1;
+                        idx       <= idx + 1'b1;
+                        idx_left  <= idx_left - 1'b1;
+                        end_sweep <= idx_left == 17'd1;
                     end else begin
-                        idx <= '0;
+                        idx       <= '0;
+                        idx_left  <= count_m1;
+                        end_sweep <= count_m1 == '0;
                         if (pass_end) begin
                             iss_pass  <= iss_pass + 1'b1;
                             seed_cur  <= seed_nxt;
@@ -401,6 +410,8 @@ module pod_test
             if (pop) begin
                 s1_tag   <= fifo[rd_ptr];
                 s1_data  <= i_rdata;
+                // compared on capture (timing)
+                s1_err   <= fifo[rd_ptr].cmp && (i_rdata != fifo[rd_ptr].exp);
                 rd_ptr   <= rd_ptr + 1'b1;
                 bs_wto   <= bs_wto | i_wait_timeout;
                 bs_lost  <= bs_lost | i_clk_lost;

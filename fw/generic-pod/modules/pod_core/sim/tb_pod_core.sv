@@ -9,6 +9,7 @@ module tb_pod_core;
     import protocol_pkg::*;
 
     localparam int lpCLK_HZ = 125_000_000;
+    localparam int lpPIN_ACT_CYCLES = 25_000;  // GET_PINS activity window: 200 us here (1 s real)
     localparam int lpBAUD = 10_000_000;
 
     logic clk = 0;
@@ -182,7 +183,8 @@ module tb_pod_core;
     pod_core #(
         .pCLK_HZ            (lpCLK_HZ),
         .pBAUD              (lpBAUD),
-        .pACTIVE_HOLD_CYCLES(1000)
+        .pACTIVE_HOLD_CYCLES(1000),
+        .pPIN_ACT_CYCLES    (lpPIN_ACT_CYCLES)
     ) dut (
         .i_clk         (clk),
         .i_rst_n       (rst_n),
@@ -787,8 +789,8 @@ module tb_pod_core;
         read_check(16'h1238, SPACE_MEM, 1);  // leaves A = 0x1238 (A3 = 1: probe high)
         pl.delete();
         cmd(CMD_GET_PINS, pl);
-        expect_ok(CMD_GET_PINS, 3, "GET_PINS");
-        if (rpl.size() == 3) begin
+        expect_ok(CMD_GET_PINS, 6, "GET_PINS");
+        if (rpl.size() == 6) begin
             check(rpl[0][15:0] == 16'h1238, $sformatf("GET_PINS address %h", rpl[0][15:0]));
             check(rpl[0][31:24] == 8'h00, "GET_PINS w0 reserved bits");
             check(rpl[1] == 32'h0000_00FF, $sformatf("GET_PINS controls %h (all inactive)", rpl[1]));
@@ -798,6 +800,50 @@ module tb_pod_core;
         end
         int_n   = 1'b1;
         reset_n = 1'b1;
+        // activity: nothing moved since the last GET_PINS except /INT and /RESET just now
+        cmd(CMD_GET_PINS, pl);
+        expect_ok(CMD_GET_PINS, 6, "GET_PINS activity");
+        if (rpl.size() == 6) begin
+            check(rpl[3] == '0 && rpl[4] == '0, $sformatf(
+                  "GET_PINS no bus activity (w3 %h w4 %h)", rpl[3], rpl[4]));
+            check(rpl[5][4:0] == 5'b01010, $sformatf(
+                  "GET_PINS activity %b (/INT and /RESET changed)", rpl[5][4:0]));
+            check(rpl[2][1] && rpl[2][3], "GET_PINS /INT and /RESET now high");
+        end
+        // a low pulse that is over before the read: level high, toggling
+        #500ns nmi_n = 1'b0;
+        #300ns nmi_n = 1'b1;
+        cmd(CMD_GET_PINS, pl);
+        expect_ok(CMD_GET_PINS, 6, "GET_PINS pulse");
+        if (rpl.size() == 6) begin
+            check(rpl[2][2] && rpl[5][4:0] == 5'b00100, $sformatf(
+                  "GET_PINS /NMI pulse: level %b, activity %b", rpl[2][2], rpl[5][4:0]));
+        end
+        // reported once: the next read sees no activity
+        cmd(CMD_GET_PINS, pl);
+        expect_ok(CMD_GET_PINS, 6, "GET_PINS after pulse");
+        if (rpl.size() == 6) begin
+            check(rpl[5][4:0] == '0, $sformatf("GET_PINS activity cleared %b", rpl[5][4:0]));
+        end
+        // a pulse older than the window is not reported, even with no read in between
+        #500ns busreq_n = 1'b0;
+        #300ns busreq_n = 1'b1;
+        #((lpPIN_ACT_CYCLES * 8 + 2000) * 1ns);
+        cmd(CMD_GET_PINS, pl);
+        expect_ok(CMD_GET_PINS, 6, "GET_PINS after window");
+        if (rpl.size() == 6) begin
+            check(rpl[2][4] && rpl[5][4:0] == '0, $sformatf(
+                  "GET_PINS old /BUSREQ pulse: level %b, activity %b", rpl[2][4], rpl[5][4:0]));
+        end
+        // inside the window it is
+        #500ns busreq_n = 1'b0;
+        #300ns busreq_n = 1'b1;
+        #((lpPIN_ACT_CYCLES * 8 / 2 - 2000) * 1ns);
+        cmd(CMD_GET_PINS, pl);
+        expect_ok(CMD_GET_PINS, 6, "GET_PINS within window");
+        if (rpl.size() == 6) begin
+            check(rpl[5][4] == 1'b1, "GET_PINS /BUSREQ pulse half a window ago");
+        end
 
         // ─────────────────────────────────────────────
         $display("Test 18: idle behaviours: watchdog kick, DRAM refresh");

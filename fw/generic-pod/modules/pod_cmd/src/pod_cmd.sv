@@ -111,10 +111,14 @@ module pod_cmd
     output    logic       [ 4:0] o_test_log_rd_addr,
     input     wire        [31:0] i_test_log_rd_data,
 
-    // GET_PINS words (pod_core pin sampler)
-    input wire [31:0] i_pins_w0,
-    input wire [31:0] i_pins_w1,
-    input wire [31:0] i_pins_w2,
+    // GET_PINS words (pod_core pin sampler): levels w0-w2, activity w3-w5
+    input  wire  [31:0] i_pins_w0,
+    input  wire  [31:0] i_pins_w1,
+    input  wire  [31:0] i_pins_w2,
+    input  wire  [31:0] i_pins_w3,
+    input  wire  [31:0] i_pins_w4,
+    input  wire  [31:0] i_pins_w5,
+    output logic        o_pins_snap, // the GET_PINS words are captured on this clock
 
     // SET_IDLE / SIG_CONFIG: payload words 0-2, applied on the set pulses
     output msg_data_t o_cfg_w0,
@@ -193,7 +197,7 @@ module pod_cmd
     assign o_active           = (state != S_IDLE);
 
     // ────────────────────────────────────────────────
-    // Decode (combinational, valid in S_DECODE)
+    // Decode (valid in S_DECODE)
     // ────────────────────────────────────────────────
     logic      [ 1:0] space;
     logic      [16:0] n_req;  // byte count: 16 bits (READ/WRITE) or 17 (FILL, loops)
@@ -211,10 +215,20 @@ module pod_cmd
     err_code_t        d_err_code;
     logic      [ 7:0] d_err_detail;
     logic      [ 7:0] wr_len;  // WRITE: 2 + ceil(n/4)
+    logic             len_bad;  // payload length wrong
+    logic
+        c_set_mode,
+        c_set_idle,
+        c_sig_cfg,
+        c_range,
+        c_ram_test,
+        c_write;  // registered code compares
+    // decode table outputs before their registers
+    logic t_known, t_is_bus, t_is_test, t_uses_ba, t_ba_write, t_is_set, t_any_len;
+    logic [7:0] t_exp_len, t_d_rsp_len;
 
     assign space = p0[17:16];
     logic is_pt;  // pin short test
-    assign is_pt  = (code == CMD_PIN_SHORT_TEST);
     assign cnt17  = (code == CMD_FILL) || (code == CMD_READ_LOOP) || (code == CMD_WRITE_LOOP);
     assign n_req  = cnt17 ? p1[16:0] : {1'b0, p1[15:0]};
     assign wr_len = 8'(32'd2 + ((32'(p1[15:0]) + 32'd3) >> 2));
@@ -243,109 +257,133 @@ module pod_cmd
     end
 
     always_comb begin
-        known        = 1'b1;
-        is_bus       = 1'b0;
-        is_test      = 1'b0;
-        uses_ba      = 1'b0;
-        ba_write     = 1'b0;
-        is_set       = 1'b0;
-        any_len      = 1'b0;
-        exp_len      = 8'd0;
-        d_rsp_len    = 8'd0;
+        t_known     = 1'b1;
+        t_is_bus    = 1'b0;
+        t_is_test   = 1'b0;
+        t_uses_ba   = 1'b0;
+        t_ba_write  = 1'b0;
+        t_is_set    = 1'b0;
+        t_any_len   = 1'b0;
+        t_exp_len   = 8'd0;
+        t_d_rsp_len = 8'd0;
+        case (code)
+            CMD_GET_STATUS:      t_d_rsp_len = 8'd4;
+            CMD_GET_MODE:        t_d_rsp_len = 8'd1;
+            CMD_SET_MODE: begin
+                t_exp_len   = 8'd1;
+                t_d_rsp_len = 8'd1;
+                t_is_set    = 1'b1;
+            end
+            CMD_GET_CLOCK:       t_d_rsp_len = 8'd7;
+            CMD_GET_CLOCK_CFG:   t_d_rsp_len = 8'd3;
+            CMD_SET_CLOCK_CFG: begin
+                t_exp_len = 8'd3;
+                t_is_set  = 1'b1;
+            end
+            CMD_GET_IDLE:        t_d_rsp_len = 8'd4;
+            CMD_SET_IDLE:        t_exp_len = 8'd3;
+            CMD_GET_PINS:        t_d_rsp_len = 8'd6;
+            CMD_GET_BUS:         t_d_rsp_len = 8'd1;
+            CMD_SET_BUS:         t_exp_len = 8'd1;
+            CMD_READ: begin
+                t_exp_len   = 8'd2;
+                t_is_bus    = 1'b1;
+                t_uses_ba   = 1'b1;
+                t_d_rsp_len = 8'(32'd1 + ((32'(p1[15:0]) + 32'd3) >> 2));
+            end
+            CMD_WRITE: begin
+                t_exp_len   = 8'd2;  // minimum; exact length checked below
+                t_is_bus    = 1'b1;
+                t_uses_ba   = 1'b1;
+                t_ba_write  = 1'b1;
+                t_d_rsp_len = 8'd1;
+            end
+            CMD_FILL: begin
+                t_exp_len   = 8'd3;
+                t_is_bus    = 1'b1;
+                t_uses_ba   = 1'b1;
+                t_ba_write  = 1'b1;
+                t_d_rsp_len = 8'd1;
+            end
+            CMD_RAM_TEST: begin
+                t_exp_len = 8'd5;
+                t_is_test = 1'b1;
+            end
+            CMD_ROM_CRC: begin
+                t_exp_len = 8'd3;
+                t_is_test = 1'b1;
+            end
+            CMD_READ_LOOP: begin
+                t_exp_len = 8'd3;
+                t_is_test = 1'b1;
+                t_uses_ba = 1'b1;
+            end
+            CMD_WRITE_LOOP: begin
+                t_exp_len  = 8'd4;
+                t_is_test  = 1'b1;
+                t_uses_ba  = 1'b1;
+                t_ba_write = 1'b1;
+            end
+            CMD_GET_TEST_STATUS: t_d_rsp_len = 8'd8;
+            CMD_STOP_TEST:       t_d_rsp_len = 8'd8;
+            CMD_GET_TEST_ERRORS: t_d_rsp_len = 8'(i_test_log_count);
+            CMD_PIN_SHORT_TEST:  t_d_rsp_len = 8'd4;
+            CMD_SIG_CONFIG:      t_exp_len = 8'd3;
+            CMD_GET_SIGNATURE:   t_d_rsp_len = 8'd4;
+            CMD_ECHO: begin
+                t_any_len   = 1'b1;
+                t_d_rsp_len = len;
+            end
+            default:             t_known = 1'b0;
+        endcase
+
+    end
+
+    // The table above depends only on the header and p1, which are stable for several clocks
+    // before S_DECODE (header since S_IDLE, p1 three clocks ahead), so it is registered (timing).
+    // GET_TEST_ERRORS' length may be one clock old; it only decides how many entries are copied.
+    always_ff @(posedge i_clk) begin
+        known      <= t_known;
+        is_bus     <= t_is_bus;
+        is_test    <= t_is_test;
+        uses_ba    <= t_uses_ba;
+        ba_write   <= t_ba_write;
+        is_set     <= t_is_set;
+        d_rsp_len  <= t_d_rsp_len;
+        len_bad    <= !t_any_len && (code == CMD_WRITE ? (len < t_exp_len) : (len != t_exp_len));
+        is_pt      <= code == CMD_PIN_SHORT_TEST;
+        c_set_mode <= code == CMD_SET_MODE;
+        c_set_idle <= code == CMD_SET_IDLE;
+        c_sig_cfg  <= code == CMD_SIG_CONFIG;
+        c_range    <= (code == CMD_RAM_TEST) || (code == CMD_ROM_CRC);
+        c_ram_test <= code == CMD_RAM_TEST;
+        c_write    <= code == CMD_WRITE;
+    end
+
+    always_comb begin
         d_err        = 1'b0;
         d_err_code   = ERR_UNKNOWN_CMD;
         d_err_detail = 8'd0;
-        case (code)
-            CMD_GET_STATUS:      d_rsp_len = 8'd4;
-            CMD_GET_MODE:        d_rsp_len = 8'd1;
-            CMD_SET_MODE: begin
-                exp_len   = 8'd1;
-                d_rsp_len = 8'd1;
-                is_set    = 1'b1;
-            end
-            CMD_GET_CLOCK:       d_rsp_len = 8'd7;
-            CMD_GET_CLOCK_CFG:   d_rsp_len = 8'd3;
-            CMD_SET_CLOCK_CFG: begin
-                exp_len = 8'd3;
-                is_set  = 1'b1;
-            end
-            CMD_GET_IDLE:        d_rsp_len = 8'd4;
-            CMD_SET_IDLE:        exp_len = 8'd3;
-            CMD_GET_PINS:        d_rsp_len = 8'd3;
-            CMD_GET_BUS:         d_rsp_len = 8'd1;
-            CMD_SET_BUS:         exp_len = 8'd1;
-            CMD_READ: begin
-                exp_len   = 8'd2;
-                is_bus    = 1'b1;
-                uses_ba   = 1'b1;
-                d_rsp_len = 8'(32'd1 + ((32'(p1[15:0]) + 32'd3) >> 2));
-            end
-            CMD_WRITE: begin
-                exp_len   = 8'd2;  // minimum; exact length checked below
-                is_bus    = 1'b1;
-                uses_ba   = 1'b1;
-                ba_write  = 1'b1;
-                d_rsp_len = 8'd1;
-            end
-            CMD_FILL: begin
-                exp_len   = 8'd3;
-                is_bus    = 1'b1;
-                uses_ba   = 1'b1;
-                ba_write  = 1'b1;
-                d_rsp_len = 8'd1;
-            end
-            CMD_RAM_TEST: begin
-                exp_len = 8'd5;
-                is_test = 1'b1;
-            end
-            CMD_ROM_CRC: begin
-                exp_len = 8'd3;
-                is_test = 1'b1;
-            end
-            CMD_READ_LOOP: begin
-                exp_len = 8'd3;
-                is_test = 1'b1;
-                uses_ba = 1'b1;
-            end
-            CMD_WRITE_LOOP: begin
-                exp_len  = 8'd4;
-                is_test  = 1'b1;
-                uses_ba  = 1'b1;
-                ba_write = 1'b1;
-            end
-            CMD_GET_TEST_STATUS: d_rsp_len = 8'd8;
-            CMD_STOP_TEST:       d_rsp_len = 8'd8;
-            CMD_GET_TEST_ERRORS: d_rsp_len = 8'(i_test_log_count);
-            CMD_PIN_SHORT_TEST:  d_rsp_len = 8'd4;
-            CMD_SIG_CONFIG:      exp_len = 8'd3;
-            CMD_GET_SIGNATURE:   d_rsp_len = 8'd4;
-            CMD_ECHO: begin
-                any_len   = 1'b1;
-                d_rsp_len = len;
-            end
-            default:             known = 1'b0;
-        endcase
-
         if (!known) begin
             d_err      = 1'b1;
             d_err_code = ERR_UNKNOWN_CMD;
-        end else if (!any_len && (code == CMD_WRITE ? (len < exp_len) : (len != exp_len))) begin
+        end else if (len_bad) begin
             d_err      = 1'b1;
             d_err_code = ERR_BAD_LENGTH;
         end else if ((is_bus || is_test || is_pt) && (o_mode != MODE_TEST)) begin
             d_err      = 1'b1;
             d_err_code = ERR_WRONG_MODE;
-        end else if ((is_bus || is_test || is_pt || code == CMD_SET_MODE) && i_test_busy) begin
+        end else if ((is_bus || is_test || is_pt || c_set_mode) && i_test_busy) begin
             d_err      = 1'b1;
             d_err_code = ERR_BUSY;
         end else if (is_pt && !i_tgt_pwr_ok) begin
             d_err      = 1'b1;
             d_err_code = ERR_NO_POWER;
-        end else if (code == CMD_SET_IDLE && p0[9]) begin
+        end else if (c_set_idle && p0[9]) begin
             d_err        = 1'b1;  // watchdog space: memory or I/O only
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd0;
-        end else if (code == CMD_SIG_CONFIG && p2_hi_q) begin
+        end else if (c_sig_cfg && p2_hi_q) begin
             d_err        = 1'b1;  // sample delay 0..15
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd2;
@@ -357,22 +395,21 @@ module pod_cmd
             d_err        = 1'b1;
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd1;
-        end else if ((code == CMD_RAM_TEST || code == CMD_ROM_CRC) && end_lt_base_q) begin
+        end else if (c_range && end_lt_base_q) begin
             d_err        = 1'b1;
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd1;
-        end else if (code == CMD_RAM_TEST && p2[2:0] == '0) begin
+        end else if (c_ram_test && p2[2:0] == '0) begin
             d_err        = 1'b1;
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd2;
-        end else if (code == CMD_WRITE && wr_len_bad_q) begin
+        end else if (c_write && wr_len_bad_q) begin
             d_err      = 1'b1;
             d_err_code = ERR_BAD_LENGTH;
-        end else if (code == CMD_SET_MODE && p0[3:0] == MODE_RUN) begin
+        end else if (c_set_mode && p0[3:0] == MODE_RUN) begin
             d_err      = 1'b1;
             d_err_code = ERR_NOT_IMPL;
-        end else
-            if (is_set && (code == CMD_SET_MODE ? (p0[3:0] > MODE_STOP) : (p0[1:0] == 2'd3))) begin
+        end else if (is_set && (c_set_mode ? (p0[3:0] > MODE_STOP) : (p0[1:0] == 2'd3))) begin
             d_err        = 1'b1;
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd0;
@@ -450,16 +487,22 @@ module pod_cmd
     } rsel_t;
     rsel_t           rsel;
     rsel_t           d_rsel;
+    rsel_t           t_rsel;  // response layout of a successful command
+    rsel_t           rsel_ok;
     logic      [2:0] wi;  // word index within the response (all mux responses are <= 8 words)
     logic            wq_v;  // registered response word waiting to be written
     logic      [7:0] wq_addr;
     msg_data_t       wq_data;
 
-    assign wi = widx[2:0];
+    assign wi          = widx[2:0];
 
     // GET_IDLE / GET_PINS / PIN_SHORT_TEST / GET_SIGNATURE words, loaded every clock until S_RSP
-    // starts and then held (keeps the per-word mux in S_RSP narrow)
-    msg_data_t ext_w[4];
+    // starts and then held (keeps the per-word mux in S_RSP narrow). GET_PINS goes S_EXEC -> S_RSP,
+    // so its words are last loaded in S_EXEC: o_pins_snap marks that clock, and pod_core restarts
+    // the pin activity there.
+    assign o_pins_snap = (state == S_EXEC) && (rsel == R_PINS);
+
+    msg_data_t ext_w[8];
     always_ff @(posedge i_clk) begin
         if (state != S_RSP) begin
             case (rsel)
@@ -473,7 +516,11 @@ module pod_cmd
                     ext_w[0] <= i_pins_w0;
                     ext_w[1] <= i_pins_w1;
                     ext_w[2] <= i_pins_w2;
-                    ext_w[3] <= '0;
+                    ext_w[3] <= i_pins_w3;
+                    ext_w[4] <= i_pins_w4;
+                    ext_w[5] <= i_pins_w5;
+                    ext_w[6] <= '0;
+                    ext_w[7] <= '0;
                 end
                 R_PT: begin
                     ext_w[0] <= i_pt_w0;
@@ -493,22 +540,24 @@ module pod_cmd
 
     always_comb begin
         case (code)
-            CMD_GET_STATUS:                     d_rsel = R_STATUS;
-            CMD_GET_MODE, CMD_SET_MODE:         d_rsel = R_MODE;
-            CMD_GET_CLOCK:                      d_rsel = R_CLOCK;
-            CMD_GET_CLOCK_CFG:                  d_rsel = R_CLOCK_CFG;
-            CMD_GET_BUS:                        d_rsel = R_BUS;
-            CMD_GET_TEST_STATUS, CMD_STOP_TEST: d_rsel = R_TEST;
-            CMD_GET_IDLE:                       d_rsel = R_IDLE;
-            CMD_GET_PINS:                       d_rsel = R_PINS;
-            CMD_PIN_SHORT_TEST:                 d_rsel = R_PT;
-            CMD_GET_SIGNATURE:                  d_rsel = R_SIG;
-            default:                            d_rsel = R_BS;
+            CMD_GET_STATUS:                     t_rsel = R_STATUS;
+            CMD_GET_MODE, CMD_SET_MODE:         t_rsel = R_MODE;
+            CMD_GET_CLOCK:                      t_rsel = R_CLOCK;
+            CMD_GET_CLOCK_CFG:                  t_rsel = R_CLOCK_CFG;
+            CMD_GET_BUS:                        t_rsel = R_BUS;
+            CMD_GET_TEST_STATUS, CMD_STOP_TEST: t_rsel = R_TEST;
+            CMD_GET_IDLE:                       t_rsel = R_IDLE;
+            CMD_GET_PINS:                       t_rsel = R_PINS;
+            CMD_PIN_SHORT_TEST:                 t_rsel = R_PT;
+            CMD_GET_SIGNATURE:                  t_rsel = R_SIG;
+            default:                            t_rsel = R_BS;
         endcase
-        if (d_err) begin
-            d_rsel = R_ERR;
-        end
     end
+
+    always_ff @(posedge i_clk) begin
+        rsel_ok <= t_rsel;  // registered like the decode table above (timing)
+    end
+    assign d_rsel = d_err ? R_ERR : rsel_ok;
 
     always_comb begin
         rsp_word = '0;
@@ -584,7 +633,7 @@ module pod_cmd
                     default: rsp_word = i_test_bs;
                 endcase
             end
-            R_IDLE, R_PINS, R_PT, R_SIG: rsp_word = ext_w[wi[1:0]];
+            R_IDLE, R_PINS, R_PT, R_SIG: rsp_word = ext_w[wi];
             default: rsp_word = {bs_waits, 13'd0, bs_int, bs_lost, bs_wto};  // R_BS
         endcase
     end

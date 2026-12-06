@@ -84,13 +84,15 @@ After pipelining the shared RTL (below), **125 MHz is met**:
 
 | | Count | Of the T13 |
 |---|---|---|
-| Logic elements (XLR) | 8,579 | 67 % |
+| Logic elements (XLR) | 9,030 | 70 % |
 | RAM blocks | 6 | 4 % |
 | I/O | 43 inputs, 148 outputs (core side) | |
-| Fmax `i_sys_clk` | **136.0 MHz** | slack at 125 MHz: setup +0.649 ns, hold +0.116 ns |
-| I/O-register paths at 125 MHz | setup ≥ +1.68 ns, hold ≥ +0.69 ns | met |
+| Fmax `i_sys_clk` | **129.9 MHz** | slack at 125 MHz: setup +0.303 ns, hold +0.306 ns |
+| I/O-register paths at 125 MHz | setup ≥ +2.06 ns, hold ≥ +0.75 ns | met |
 
-Before pipelining: Fmax 106.2 MHz (−1.413 ns at 125 MHz, 188 failing endpoints). Real pins, PLL
+With firmware 0.3.0 (GET_PINS activity). Right after the pipelining it was 136.0 MHz at 8,579
+XLR; the activity logic shifted placement, and two more `pod_cmd`/`pod_test` paths were
+registered to stay above 125 MHz. Before pipelining: Fmax 106.2 MHz (−1.413 ns at 125 MHz, 188 failing endpoints). Real pins, PLL
 and I/O registers changed almost nothing compared with the pinless trial (107.4 MHz).
 
 ### Pipelining for Trion
@@ -108,7 +110,10 @@ much further):
   a stale sample ignored after a direction change.
 - `pod_cmd`: S_EXEC's dispatch decode, `wr_n`, the RAM test range (`end - start + 1`) and
   `end < base` are computed ahead; a registered "more to issue" flag replaces `issued != n_bytes`.
-- `pod_test`: passes are counted down instead of comparing `iss_pass + 1 == passes`.
+- `pod_cmd`: the command decode table and response layout are registered while the payload is
+  fetched.
+- `pod_test`: passes are counted down instead of comparing `iss_pass + 1 == passes`; the sweep end
+  is a down-counter; read compares are made when the result is captured.
 - `pod_sig`: the start/stop address matches are computed when the cycle is captured, the sample
   strobe `take` is a register, and window results are recorded one clock after the close.
 

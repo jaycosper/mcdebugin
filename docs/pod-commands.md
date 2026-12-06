@@ -1,8 +1,8 @@
-# Pod Command Set (v0.2)
+# Pod Command Set (v0.3)
 
 Complete encoding of every handheld → pod command and its response, for the handheld (STM32) firmware. It covers the commands in `requirements.md` §7 except emulation. Message framing, line timing and link-level error handling are in `docs/pod-link-protocol.md`. Constants are mirrored in `fw/common/pod_link.h` (C, handheld) and `fw/generic-pod/inc/protocol_pkg.sv` (pod).
 
-All commands below are implemented in the pod firmware (`fw/generic-pod/modules/pod_cmd` and the modules it drives) and tested end to end by `sim-pod_core`. The pod reports firmware 0.2.0 in `GET_STATUS`. Codes `0x40`–`0x4F` (emulation, breakpoints) are reserved and answer `ERR_UNKNOWN_CMD`; `SET_MODE` RUN answers `ERR_NOT_IMPL`.
+All commands below are implemented in the pod firmware (`fw/generic-pod/modules/pod_cmd` and the modules it drives) and tested end to end by `sim-pod_core`. The pod reports firmware 0.3.0 in `GET_STATUS`. v0.3 changes only `GET_PINS` (activity words w3–w5, 6 response words instead of 3). Codes `0x40`–`0x4F` (emulation, breakpoints) are reserved and answer `ERR_UNKNOWN_CMD`; `SET_MODE` RUN answers `ERR_NOT_IMPL`.
 
 ## 1. Packets
 
@@ -106,7 +106,7 @@ Modes: T = TEST, S = STOP, R = RUN (not implemented). *Busy*: what happens while
 | `0x03` | `SET_MODE` | 1 | 1 | all | `BUSY` | safe | µs |
 | `0x04` | `GET_IDLE` | 0 | 4 | all | OK | safe | µs |
 | `0x05` | `SET_IDLE` | 3 | 0 | all | OK | safe¹ | µs |
-| `0x06` | `GET_PINS` | 0 | 3 | all | OK | safe | µs |
+| `0x06` | `GET_PINS` | 0 | 6 | all | OK | safe⁶ | µs |
 | `0x08` | `GET_CLOCK` | 0 | 7 | all | OK | safe | µs |
 | `0x09` | `GET_CLOCK_CFG` | 0 | 3 | all | OK | safe | µs |
 | `0x0A` | `SET_CLOCK_CFG` | 3 | 0 | all | OK | safe² | µs |
@@ -132,6 +132,7 @@ Modes: T = TEST, S = STOP, R = RUN (not implemented). *Busy*: what happens while
 3. Repeats the same bus cycles. That is safe for memory, but not for I/O ports with side effects (FIFOs, latches, status registers that clear on read).
 4. A repeated start while the test runs answers `BUSY` (harmless). If the first test has already finished, the repeat starts it again and its results are lost. Check `GET_TEST_STATUS` before resending.
 5. Clears the signature results gathered so far.
+6. A repeat reports levels correctly, but the activity of the lost response is gone: each read clears it.
 
 A bus cycle takes 3–4 T-states plus waits: about 1 µs at 4 MHz, so a 128-byte `READ` is ~96 µs of bus time and a 65536-byte `FILL` ~50 ms at 4 MHz (200 ms at 1 MHz). Scale the time-out with the count.
 
@@ -196,7 +197,20 @@ The idle behaviours in TEST mode (`requirements.md` §3.1): bus cycles the pod r
 
 ### `GET_PINS` (0x06)
 
-Command: no payload. Response, 3 words, levels at the FPGA pins (1 = high):
+Command: no payload. Response, 6 words: the level of every line at the FPGA pins (w0–w2, 1 = high), and its **activity** (w3–w5, same bit layout, 1 = the line changed level).
+
+Each line's state for display: **Toggling** if its activity bit is set, otherwise **High** or **Low** from its level bit. A toggling line's level bit still gives its level at the moment of the read.
+
+**Activity:**
+- **What counts:** a line is active if its level changed (in either direction, once or many times) since the previous `GET_PINS`. Only changes from about the last second count.
+  - A line that was high, pulsed low and went high again before the read reports Toggling, not High.
+  - A single change (high → low, then stays low) also reports Toggling, for one read.
+- **Window:** changes are kept in two half-second banks. A change is reported for at least 0.5 s and at most 1 s after it happened, or only until the next `GET_PINS` if that comes sooner. Polled faster than every 0.5 s, every change is reported exactly once. After a gap of more than 1 s, a line that has been steady for the last second reads plainly High or Low.
+- **What is detected:** lines are sampled every pod tick (8 ns) through a 2-flop synchronizer, so pulses longer than about 10 ns are always caught; shorter ones may be missed.
+- **The pod's own activity counts too:** lines the pod drives itself also show activity (bus commands, background tests, idle behaviours, `PIN_SHORT_TEST`).
+
+| Word | Bits | Field |
+|------|------|-------|
 
 | Word | Bits | Field |
 |------|------|-------|
@@ -213,6 +227,9 @@ Command: no payload. Response, 3 words, levels at the FPGA pins (1 = high):
 | | 5 | CLK (synchronized sample; for frequency use `GET_CLOCK`) |
 | | 6 | Probe level from the handheld |
 | | 31:7 | 0 |
+| w3 | 23:0 | Activity of the w0 lines (A15–A0, D7–D0); 31:24 = 0 |
+| w4 | 7:0 | Activity of the w1 lines; 31:8 = 0 |
+| w5 | 6:0 | Activity of the w2 lines (CLK is always active while the target clock runs); 31:7 = 0 |
 
 Address and CPU outputs are driven by the pod in TEST mode, so they read back the pod's own levels (the last cycle's address, controls inactive). The data bus and CPU inputs show the target. With target power off (`GET_STATUS` w2 bit 11 = 0) the translators are disabled and the values are undefined. To find stuck or shorted outputs, use `PIN_SHORT_TEST`.
 
