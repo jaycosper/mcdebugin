@@ -4,25 +4,26 @@ Quantity,Manufacturer Part Number,Manufacturer,Description,Section
 2,SN65LVDS180D,Texas Instruments,LVDS transceiver SOIC-14 (handheld side + spare),B
 2,PA0003,Chip Quik,SOIC-14 to DIP-14 adapter,B
 4,MFR-25FBF52-100R,Yageo,100R 1% 1/4W TH (handheld LVDS termination),B
-14,MFR-25FBF52-10K,Yageo,10k 1/4W TH (LVDS enables + pod OE_n/CLK DIR + comparator divider),B+C
+14,MFR-25FBF52-10K,Yageo,10k 1/4W TH (LVDS enables + pod OE_n/CLK DIR/reset driver + ADC divider),B+C
 21,C320C104K5R5TA,KEMET,100nF radial ceramic,B+C
 6,C330C105K5R5TA,KEMET,1uF radial ceramic,B+C
 2,BOB-00716,SparkFun,RJ45 breakout board,B
 2,PRT-00643,SparkFun,RJ45 8-pin jack,B
-6,SN74LVC245ADWR,Texas Instruments,Octal bus transceiver SOIC-20 (Mouser alt: SN74LVC245ADW),C
-6,PA0008,Chip Quik,SOIC-20 to DIP-20 adapter,C
+7,SN74LVC245ADWR,Texas Instruments,Octal bus transceiver SOIC-20 (Mouser alt: SN74LVC245ADW),C
+7,PA0008,Chip Quik,SOIC-20 to DIP-20 adapter,C
 2,SN74LVC1T45DBVR,Texas Instruments,1-bit dual-supply translator SOT-23-6,C
-2,PA0085,Chip Quik,SOT-23-6 to DIP-6 adapter,C
+4,PA0085,Chip Quik,SOT-23-6 to DIP-6 adapter (also takes the SOT-23-5 74LVC1G07),C
+2,SN74LVC1G07DBVR,Texas Instruments,Open-drain buffer SOT-23-5 (target /RESET driver),C
+2,TCA9554DWR,Texas Instruments,8-bit I2C I/O expander SOIC-16 (PCA9554 register map),C
+2,SOIC-16 to DIP-16 adapter,Chip Quik (PA series) or generic,For the TCA9554DWR,C
+1,1083,Adafruit,ADS1015 12-bit I2C ADC breakout (target +5 V),C
+2,MFR-25FBF52-20K,Yageo,20k 1% 1/4W TH (ADC divider top),C
+2,MFR-25FBF52-4K7,Yageo,4.7k 1/4W TH (I2C pull-ups),C
 2,MCP1700-3302E/TO,Microchip,3.3V 250mA LDO TO-92,C
 50,MFR-25FBF52-33R,Yageo,33R 1/4W TH (target series),C
 2,4609X-101-103LF,Bourns,SIP-9 8x10k bussed,C
 2,4606X-101-473LF,Bourns,SIP-6 5x47k bussed,C
 2,MFR-25FBF52-1K,Yageo,1k 1/4W TH (VXL bleeder),C
-2,MCP6541-I/P,Microchip,Push-pull comparator DIP-8 (target power good),C
-2,TL431ACLP,Texas Instruments,2.495V shunt reference TO-92,C
-4,MFR-25FBF52-8K06,Yageo,8.06k 1% 1/4W TH (comparator divider),C
-2,MFR-25FBF52-330R,Yageo,330R 1/4W TH (TL431 bias),C
-2,MFR-25FBF52-1M,Yageo,1M 1/4W TH (comparator hysteresis optional),C
 2,FDP-40-T,Adam Tech,DIP-40 IDC plug 0.600in,C
 1,89140-0101,3M,2x20 IDC socket,C
 1,SBH11-PBPC-D20-ST-BK,Sullins,2x20 shrouded header,C

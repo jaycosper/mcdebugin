@@ -1,5 +1,9 @@
 # Pod board pinout (10M16 U169)
 
+**Superseded for the pod board (2026-12-06):** the pod FPGA is now a Trion T20F169 (`pod-hardware.md`,
+"T20F169 pod board"); its pin plan is `efinix/pins_t20f169.csv`. This map stays for the MAX 10
+`BOARD=pod` build, which is still maintained.
+
 Ball assignment for the pod board's FPGA, a MAX 10 **10M16SAU169C8G** (11 x 11 mm UBGA, 0.8 mm pitch, single
 supply, with ADC). The 10M16 leaves room for the T80 core of emulation mode, which does not fit beside the pod
 logic in a 10M08 (`pod-hardware.md` decision 1). Parts and board-level decisions are in `pod-hardware.md`. The pin

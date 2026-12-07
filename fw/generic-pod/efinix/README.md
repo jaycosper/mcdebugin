@@ -1,20 +1,23 @@
-# Efinix Trion port: T13F169I4
+# Efinix Trion port: T20F169I4 (the pod FPGA)
 
-A port of the pod to an Efinix **Trion T13F169I4** (12,828 LEs, 169-ball FBGA, −40 to 100 °C), the
-cheaper candidate for the MAX 10 10M16. It has a real pin plan, PLL, LVDS and I/O registers, built
-with Efinity. It is not part of the CMake build.
+The pod on an Efinix **Trion T20F169I4** (19,728 LEs, 169-ball FBGA 9 × 9 mm, −40 to 100 °C), the
+pod board's FPGA since 2026-12-06 (`docs/pod-hardware.md`, "T20F169 pod board"). It has a real pin
+plan, PLL, LVDS and I/O registers, built with Efinity. It is not part of the CMake build. The
+T13F169I4 (12,828 LEs) has the same package and die map and builds with
+`run.sh --device T13F169 --name pod_t13`; it was the first Trion choice, but at 71 % with no room for
+emulation mode and only 3 spare balls.
 
 | File | What |
 |------|------|
 | `src/top_efx.sv` | Trial top level: `top_pod.sv` adapted to Trion, plus a T80pa core |
 | `files.f` | Source list (paths relative to `fw/generic-pod/`) |
 | `fetch_t80.sh` | Downloads T80pa (MiSTer, VHDL) at a pinned commit into `_ext/T80` (git-ignored) |
-| `make_project.py` | Writes the Efinity project `pod_t13.xml` (git-ignored, absolute paths); default grade I4; `--board t20dk` writes `pod_t20dk.xml` (T20F256, C4) |
-| `make_peri.py` | Writes the Interface Designer file `pod_t13.peri.xml` (pins, PLL, LVDS, I/O registers) through Efinity's Python API, runs its design check, and generates `interface/pod_t13.pt.sdc` (git-ignored); `--board t20dk` does the same for the development kit |
-| `pins_t13f169.csv` | Generated pin plan (signal, ball, type) |
+| `make_project.py` | Writes the Efinity project `pod_t20.xml` (git-ignored, absolute paths); default T20F169, grade I4; `--board t20dk` writes `pod_t20dk.xml` (T20F256, C4) |
+| `make_peri.py` | Writes the Interface Designer file `pod_t20.peri.xml` (pins, PLL, LVDS, I/O registers) through Efinity's Python API, runs its design check, and generates `interface/pod_t20.pt.sdc` (git-ignored); `--board t20dk` does the same for the development kit |
+| `pins_t20f169.csv` | Generated pod pin plan (signal, ball, type) |
 | `pins_t20f256_dk.csv` | Generated kit pin plan (signal, ball, type, kit connector: header pin, CON3/CON4 pin or LED); the wiring list for the bench prototype |
-| `pod_t13.sdc` | T80 multicycle, false paths on the unregistered pins; clock and I/O-register timing come from `interface/pod_t13.pt.sdc` |
-| `run.sh` | All of the above, then `efx_run pod_t13.xml --flow compile` (`run.sh --board t20dk`: the kit, `pod_t20dk.xml`) |
+| `pod_trion.sdc` | T80 multicycle, false paths on the unregistered pins; clock and I/O-register timing come from `interface/<name>.pt.sdc` |
+| `run.sh` | All of the above, then `efx_run pod_t20.xml --flow compile` (`run.sh --board t20dk`: the kit, `pod_t20dk.xml`) |
 | `lint/T80pa_stub.sv` | T80pa port stub, only for Verilator lint of `top_efx.sv` |
 
 ## Running it
@@ -25,7 +28,7 @@ with Efinity. It is not part of the CMake build.
 2. From `fw/generic-pod/`: `EFINITY_HOME=<efinity>/2026.2 efinix/run.sh` (it sources Efinity's
    `setup.sh`; Efinity's tools need its own Python first on the PATH). About 4 minutes.
 3. Results go to `efinix/outflow/`: resources (`*.res.csv`, `*.place.rpt`) and timing
-   (`*.timing.rpt`). More paths: `efx_run pod_t13.xml --flow sta_tclsh -t <script>` with
+   (`*.timing.rpt`). More paths: `efx_run pod_t20.xml --flow sta_tclsh -t <script>` with
    `report_timing -setup -npaths 300 -file <rpt>`.
 
 `make_project.py`'s XML validates against Efinity 2026.2's `bin/enf_proj.xsd`. Efinity warns that
@@ -45,16 +48,20 @@ RTL changed accordingly), and `fetch_t80.sh` patches two non-standard VHDL const
   bit each: link RX on RX12 (J13/K13), probe on RX10 (N11/N12), both with the on-chip 100 Ω
   termination (MAX 10 needs external resistors); link TX on TX09 (K6/L6). Bank 4 is 3.3 V only and
   its LVDS runs from that 3.3 V, so no 2.5 V rail. The CLK0 pair can only be an LVDS PLL reference.
-- **No ADC:** `i_tgt_pwr_comp` comes from an external comparator on the target +5 V. Power good needs
-  it high for 10 ms, as `tgt_power` does. GET_STATUS reports 0 mV. A real board would add a small
-  SPI/I²C ADC for the mV reading.
+- **No on-chip ADC:** an I²C ADC (ADS1015) measures the target +5 V. `modules/pod_hk` reads it
+  every 1 ms and `tgt_power` averages and thresholds it as with the MAX 10 ADC, so GET_STATUS
+  reports real mV. The same I²C bus drives a TCA6408A I/O expander with the slow board signals (U6
+  OE_n, CLK DIR, the `/RESET` driver), to save FPGA pins.
+- **Translator groups:** data (DIR, OE_n), bus = A0–A15 + `/MREQ /IORQ /RD /WR` (OE_n), control =
+  `/M1 /RFSH /HALT /BUSACK` (OE_n), one DIR shared by bus and control; U6 (CPU inputs) on the
+  expander. Five FPGA pins instead of ten (`docs/pod-hardware.md`).
 - **I/O registers:** every target pin uses the I/O-cell input, output and OE registers (Quartus
   `FAST_*_REGISTER` in `top_pod`), so `top_efx` drives the pad values combinationally. The input
   register delays every target input alike, CLK included, so sampling is unchanged but CLK →
   output latency is one `sys_clk` (8 ns) longer than `top_pod`; removing one core input stage
   would recover it. Translator DIR/OE_n stay in fabric registers with unregistered pads: the
   I/O-cell registers power up at 0, which would enable the translators until `sys_clk` runs.
-- **Pin plan** (`make_peri.py`, see `pins_t13f169.csv`): the Z80 bus on bank 4 as 3.3 V LVTTL,
+- **Pin plan** (`make_peri.py`, see `pins_t20f169.csv`): the Z80 bus on bank 4 as 3.3 V LVTTL,
   everything else on the side banks. Interface Designer limits that shaped it:
   - no LVTTL within 2 pair numbers of an LVDS pair in the same row (costs RX08/RX09 and TX08);
   - at most 16 LVTTL outputs/inouts per sub-bank (4A, the RX row; 4B, the TX row) for switching
@@ -62,10 +69,12 @@ RTL changed accordingly), and `fetch_t80.sh` patches two non-standard VHDL const
   - the SPI configuration pins (SS_N, CCK, CDI0), NSTATUS and TEST_N are not used. /BUSREQ,
     /WAIT, /INT and /RESET use the four configuration-strap balls (CBSEL1 D1, CBSEL0 D2, CBUS1
     G13, CBUS0 J11): they come through a translator that is off during configuration, so a board
-    strap resistor sets the level. Check the strap values in the T13 datasheet before a layout.
-  - 56 signals; spare: H11, H13, J12.
-- **T80pa** runs from `sys_clk` with its own enables (8 clocks apart), and its outputs are XOR-folded
-  into `o_t80_obs`. That is only so synthesis keeps the core; emulation mode is not designed yet.
+    strap resistor sets the level. Check the strap values in the T20 datasheet before a layout.
+  - CLK is on a side-bank ball (it could also drive the target CLK later).
+  - 50 signals; 9 spare balls (8 side-bank, 1 strap).
+- **T80pa** runs from `sys_clk` with its own enables (16 clocks apart), and its outputs are XOR-folded
+  into expander bit 7. That is only so synthesis keeps the core; emulation mode is designed in
+  `docs/emulation.md` but not implemented.
 - The `ramstyle`/`altera_attribute` hints in the shared RTL are Quartus-only and ignored here.
   Efinity infers the message and test-log RAMs as RAM blocks; check the resource report.
 
@@ -79,7 +88,19 @@ RTL changed accordingly), and `fetch_t80.sh` patches two non-standard VHDL const
 | `pod_core` | 5,537 | 3 | |
 | `T80pa` | 2,507 | 0 | needs the multicycle constraint |
 
-## Results: T13F169I4 with pins, PLL, LVDS and I/O registers (2026-12-05)
+## Results: T20F169I4, expander and ADC (2026-12-06)
+
+| | T20F169I4 (pod) | T20F256C4 (kit) |
+|---|---|---|
+| Logic elements (XLR) | 9,278 of 19,728 (47 %) | 9,278 (47 %) |
+| Fmax `i_sys_clk` | **134.9 MHz**: setup +0.586 ns, hold +0.116 ns at 125 MHz | 133.7 MHz: +0.520 / +0.307 ns |
+| RAM blocks | 6 | 6 |
+| `pod_hk` / `tgt_power` | 153 / 42 LUTs | |
+
+Interface Designer's design check passes for both. The T20F169 has the T13's speed (same die family),
+so the extra logic mostly buys placement room for emulation mode.
+
+## Earlier results: T13F169I4 with pins, PLL, LVDS and I/O registers (2026-12-05)
 
 After pipelining the shared RTL (below), **125 MHz is met**:
 
@@ -163,11 +184,11 @@ follow `docs/bench-bom.md` and the kit user guide (T20F256-DK-UG v1.9, tables 2�
   100 Ω terminations on chip.
 - H4: A0–A15 (pins 3–18), D0–D7 (19–26), /M1 /MREQ /IORQ /RD /WR /RFSH /HALT (27–33).
 - H2: /BUSACK (4), CLK (5), /WAIT /INT (7, 8: the CBSEL straps, translator inputs only), /NMI
-  /BUSREQ /RESET (9–11), power comparator (12), CLK DIR (13), translator DIR 0–4 (14, 15, 17–19),
-  OE_n 0–4 (20–24). Translator groups: 0 = D0–D7, 1 = A0–A7, 2 = A8–A15, 3 = control outputs
-  (/M1 … /HALT, /BUSACK), 4 = CPU inputs (/WAIT, /INT, /NMI, /BUSREQ, /RESET); CLK goes through
-  its own 74LVC1T45, DIR = CLK DIR. H2.3 (`GPIOL_74`, PLL input) and H2.6 (NSTATUS) are left free; H2.25–34 spare.
-- LEDs: D3 = link active (`o_led_n`), D4 = `o_t80_obs` (flickers while the T80 runs).
+  /BUSREQ /RESET (9–11). CLK goes through its own 74LVC1T45, DIR from the expander. H2.3
+  (`GPIOL_74`, PLL input) and H2.6 (NSTATUS) are left free; H2.25–34 spare.
+- I²C to the expander and ADC on H2.12 (SCL) and H2.13 (SDA); translator controls on H2.14–19 (data
+  DIR, data OE_n, shared DIR, bus OE_n, control OE_n); H2.20–24 free.
+- LEDs: D3 = link active (`o_led_n`).
 - H2 and H4 need VCCIO 3.3 V (H7/H8 shunts on pins 5–6, the default).
 
 | T20F256C4 kit (2026-12-05) | |
@@ -178,7 +199,7 @@ follow `docs/bench-bom.md` and the kit user guide (T20F256-DK-UG v1.9, tables 2�
 
 Interface Designer's design check passes.
 
-## T13F169 package and I/O (from Efinity's package/die files and the Trion packaging guide)
+## F169 package and I/O, T13 and T20 (from Efinity's package/die files and the Trion packaging guide)
 
 - **Package:** 169-ball FBGA, 9 × 9 mm, **0.65 mm pitch** (MAX 10 U169: 11 × 11 mm, 0.8 mm).
 - **73 user I/O:** 31 GPIO (banks 1/3, 1.8/2.5/3.3 V) and 42 balls in bank 4 (4A/4B), which is
@@ -187,8 +208,8 @@ Interface Designer's design check passes.
 - **LVDS balls as GPIO:** every P/N ball can be its own 3.3 V LVTTL pin with output, OE, input
   and I/O registers (`lvttl1`/`lvttl2` modes), so they can carry the Z80 bus. No pull-down; slew
   and drive options depend on the block.
-- **Rings:** user I/O per ball ring from the edge: 28 / 19 / 19 / 7. The pod needs about 55
-  (49 target/translator + link and probe pairs + oscillator, comparator, LED, ADC); with the 47 in
-  the outer two rings, some must come from ring 3.
+- **Rings:** user I/O per ball ring from the edge: 28 / 19 / 19 / 7. The pod uses 53 balls
+  (50 signals, three of them LVDS pairs); with the 47 in the outer two rings, some come from
+  ring 3.
 - **Configuration:** external SPI flash on `SS_N`, `CCK`, `CDI0` (GPIOL), so a few GPIOL pins
   are tied up.

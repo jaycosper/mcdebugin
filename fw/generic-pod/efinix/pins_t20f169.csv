@@ -35,23 +35,17 @@ tgt_c[4],J2,"inout, I/O regs"
 tgt_c[5],F1,"inout, I/O regs"
 tgt_c[6],G2,"inout, I/O regs"
 tgt_c[7],E1,"inout, I/O regs"
-i_tgt_clk_in,M10,"input, I/O reg"
-i_tgt_nmi_n_in,N10,"input, I/O reg"
-i_tgt_busreq_n_in,D1,"input, I/O reg"
-i_tgt_wait_n_in,D2,"input, I/O reg"
-i_tgt_int_n_in,G13,"input, I/O reg"
-i_tgt_reset_n_in,J11,"input, I/O reg"
-o_xlat_dir[0],F2,output
-o_xlat_dir[1],H3,output
-o_xlat_dir[2],G3,output
-o_xlat_dir[3],F3,output
-o_xlat_dir[4],C1,output
-o_xlat_oe_n[0],B1,output
-o_xlat_oe_n[1],D13,output
-o_xlat_oe_n[2],F12,output
-o_xlat_oe_n[3],E13,output
-o_xlat_oe_n[4],F11,output
-i_tgt_pwr_comp,E11,input
-o_clk_dir,G11,output
-o_led_n,F13,output
-o_t80_obs,G12,output
+i_tgt_clk_in,F2,"input, I/O reg"
+i_tgt_nmi_n_in,M10,"input, I/O reg"
+i_tgt_busreq_n_in,N10,"input, I/O reg"
+i_tgt_wait_n_in,D1,"input, I/O reg"
+i_tgt_int_n_in,D2,"input, I/O reg"
+i_tgt_reset_n_in,G13,"input, I/O reg"
+o_xlat_dir_d,H3,output
+o_xlat_oe_n_d,G3,output
+o_xlat_dir_bus,F3,output
+o_xlat_oe_n_bus,C1,output
+o_xlat_oe_n_ctl,B1,output
+o_led_n,D13,output
+i2c_scl,F12,"inout, open drain"
+i2c_sda,E13,"inout, open drain"
