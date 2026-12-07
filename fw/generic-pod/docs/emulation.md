@@ -1,6 +1,7 @@
 # Emulation (RUN) mode
 
-Design note, **draft for review** (2026-12-06). Nothing here is implemented yet. `SET_MODE` RUN
+Design note (2026-12-06; open questions decided 2026-12-07, section 12). Nothing here is
+implemented yet. `SET_MODE` RUN
 answers `ERR_NOT_IMPL`, and codes `0x40`–`0x4F` are reserved (`docs/pod-commands.md`).
 
 Requirements: `requirements.md` §3.2 (emulation), §5.1 (clock and bus timing), §8 (Run mode on the
@@ -259,8 +260,8 @@ That is about +1,000 to +1,400 LUTs over today's 9,278 on the T20F169 (47 % → 
 
 1. ~~`/RESET` driver and U5 split~~: decided 2026-12-06 (`pod-hardware.md`, "T20F169 pod board").
    The pod floats the bus group before it asserts `/BUSACK`, so that OE_n stays a fast FPGA pin.
-2. Must RUN work with no target clock at all (for example a dead oscillator)? Section 5 says the core
-   waits; the alternative, running from the internal NCO in RUN, contradicts `requirements.md` §3.2.
-3. Default `OUT0` (NMOS vs CMOS) per board profile on the handheld's SD card?
-4. Is `GET_CPU_REGS` wanted in v1, given breakpoints are TBD?
-5. Trace buffer in v1 or later?
+2. ~~RUN with no target clock~~: decided 2026-12-07: RUN is accepted and the core waits for target
+   clock edges (section 5); run status shows "no clock". No internal-clock fallback in RUN.
+3. ~~Default `OUT0`~~: decided: NMOS (`OUT (C),0` writes `0x00`); `SET_MODE` bit 9 selects CMOS.
+4. ~~`GET_CPU_REGS` in v1~~: decided: yes, in the first RUN release.
+5. ~~Trace buffer in v1~~: decided: later (phase 2, section 7).
