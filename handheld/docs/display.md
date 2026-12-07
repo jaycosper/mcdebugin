@@ -1,8 +1,9 @@
 # Display architecture
 
-The handheld's screen code is split so that the panel can change (bench: Nokia 5110; product:
-a 3.5" TFT, not chosen yet) without touching the screens that draw on it. Wiring of the bench
-panel: `hw-spec.md` §2.2.
+The handheld's screen code is split so that the panel can change (bench: 3.5" ST7796S TFT; product:
+not chosen yet) without touching the screens that draw on it. Wiring of the bench
+panel: `hw-spec.md` §2.4. (A Nokia 5110 driver, `pcd8544`, was used until 2026-12-06 and removed;
+it is in git history.)
 
 ## Layers
 
@@ -17,7 +18,7 @@ panel: `hw-spec.md` §2.2.
  modules/display               display_t interface, text (5x7 font),        │
    ▲                           1-bit framebuffer, display_bus_t type        ─┘
    │  implements display_t
- modules/pcd8544               panel driver: Nokia 5110 (PCD8544)
+ modules/st7796                panel driver: ST7796S TFT
    │  talks over display_bus_t
    ▼
  bsp/<board>/src/lcd_spi.c     board: SPI1 + CS, D/C, RESET pins           register level
@@ -29,11 +30,11 @@ panel: `hw-spec.md` §2.2.
 | Piece | File(s) | Knows about |
 |-------|---------|-------------|
 | Application | `src/main.c` | `screen.h`, `ui_status.h`; nothing about the panel |
-| Screen glue | `src/screen.h`, `src/screen_pcd8544.c`, `src/screen_st7796.c`, `src/screen_none.c` | one panel driver and the board bus |
+| Screen glue | `src/screen.h`, `src/screen_st7796.c`, `src/screen_none.c` | one panel driver and the board bus |
 | Model | `modules/ui_status` | `pod_cmd` (GET_STATUS, GET_CLOCK, GET_PINS, GET_TEST_STATUS, GET_IDLE) |
 | Screens | `modules/ui_screens` (and the compact screen in `ui_status`) | `display_t`, the model |
 | Display interface | `modules/display` | nothing (no hardware, no allocation) |
-| Panel drivers | `modules/pcd8544`, `modules/st7796` | `display_t`, `display_bus_t`, the controller's command set |
+| Panel drivers | `modules/st7796` | `display_t`, `display_bus_t`, the controller's command set |
 | Bus | `bsp/nucleo_f429zi/src/lcd_spi.c` | SPI1 and GPIO registers, `display_bus_t` |
 
 The panel is chosen at build time with `MCD_DISPLAY` (`make build DISPLAY_PANEL=none`, cached
@@ -42,8 +43,7 @@ driver module listed in `MCD_DISPLAY_LIBS_<name>`.
 
 | `MCD_DISPLAY` | Panel |
 |---------------|-------|
-| `pcd8544` (default) | Nokia 5110, 84 × 48 mono, SPI1 on CN7 |
-| `st7796` | 3.5" 480 × 320 ST7796S TFT, same SPI bus (`hw-spec.md` §2.4) |
+| `st7796` (default) | 3.5" 480 × 320 ST7796S TFT, same SPI bus (`hw-spec.md` §2.4) |
 | `none` | no panel; draws into an 84 × 48 framebuffer in RAM |
 
 ## The interfaces
@@ -62,8 +62,8 @@ A driver gives its size and three operations:
   inside the screen.
 - **Colours are RGB565** everywhere. A monochrome driver shows `DISPLAY_WHITE` as paper and every
   other colour as ink, so screens are written once, in colour. The title bar is green, red or
-  yellow on a TFT and comes out inverted on the 5110.
-- **Two driver styles fit:** buffered (draw into RAM, `flush` sends the frame; the 5110, and any
+  yellow on a TFT and comes out inverted on a mono panel.
+- **Two driver styles fit:** buffered (draw into RAM, `flush` sends the frame; any
   page-layout mono controller via `display_mono_t`) and direct (each operation goes straight to
   the panel's RAM; `flush` does nothing; the usual way for a TFT, whose full frame would not fit
   in RAM at 16 bits).
@@ -108,7 +108,7 @@ changed once and stayed reads toggling for one poll. The pod's own bus cycles co
 `ui_screens_draw()` shows (on the Nucleo, the user button B1 also switches: home → z80 → home,
 debounced 20 ms by `ui_button_update()`):
 
-| Screen | TFT (≥ 240 px wide) | Small display (5110) |
+| Screen | TFT (≥ 240 px wide) | Small display (e.g. 84 × 48) |
 |--------|---------------------|----------------------|
 | `home` | title bar with link badge; POD (type, firmware, mode, pod link errors since the last bring-up run), TARGET (power, clock source and frequency, losses/glitches, bus A/D and probe, CPU inputs), TEST (kind, state, passes, errors, CRC or first error), IDLE (kick, refresh), LINK (handheld counters, polls), HANDHELD (firmware, uptime) | the compact `ui_status` screen |
 | `z80` | the sketch of 2026-12-06: CLK frequency top left, link badge top right (LINKED OK / FAKE POD / NO POD / LINK ERR / LINK OFF), a 40-pin DIP (notch left, pin 1 bottom left, pin numbers between the state boxes and the 76 px body, names inside with overbars for active-low pins) with a state box per pin, VCC / MODE / bus / test bottom left, connected board (name, HW, FW) bottom right | title, clock, A/D, M1 MREQ IORQ RD WR states, VCC and mode |
@@ -124,7 +124,7 @@ only if its text or colours changed, a pin box only if its state changed. Text f
 to a fixed width, so the old text is always covered.
 
 Preview without hardware: `make sim`, then `screen z80` and `lcd ppm /tmp/z80.ppm` (480 × 320);
-`lcd` alone draws the 5110 version in the terminal. The screens are laid out for landscape
+`lcd` alone draws the 84 × 48 version in the terminal. The screens are laid out for landscape
 480 × 320 only (`lcd rotate 1` or 3 on the ST7796); portrait is not supported.
 
 ## Adding a panel
@@ -173,12 +173,12 @@ The product display is still open (`hw-spec.md` §2.3); 8-bit colour is enough f
 ## Testing
 
 - `make test`: `test_display` (framebuffer layout, clipping, glyphs, scaling, flush),
-  `test_pcd8544` (init sequence, frame transfer, contrast), `test_ui_status` (screen text for each
+  `test_st7796` (init sequence, fills, text, settings, status screen), `test_ui_status` (screen text for each
   connection state against `fake_pod`, inverted title bar, scaling, margins).
 - `make test`: `test_ui_screens` (Z80 pin-out and states, both screens on 480 × 320, the 84 × 48
   fallbacks, nothing sent when nothing changed).
-- `make sim`, then `lcd`: the selected screen drawn in the terminal as the 5110 would show it;
+- `make sim`, then `lcd`: the selected screen drawn in the terminal at 84 × 48;
   `lcd ppm <file>` writes the TFT version as an image.
 - On the board: `lcd` prints the panel, its settings and the poll counts; `lcd help` its options.
-  The ST7796 build was run on the Nucleo without a panel (commands, timing); the 5110 build with
-  its panel.
+  The ST7796 build runs on the Nucleo with the 3.5" module (`lcd test` colours correct,
+  2026-12-06).

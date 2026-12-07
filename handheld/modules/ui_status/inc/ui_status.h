@@ -5,7 +5,7 @@
 // the pod's activity: a line that changed since the last read is toggling), GET_TEST_STATUS and
 // GET_IDLE (~0.3 ms in all). The result is the model the screens draw
 // (modules/ui_screens). ui_status_draw() renders the compact 14 x 6 character screen, which
-// fits the 84 x 48 Nokia 5110 at scale 1 and is scaled up on larger displays:
+// fits an 84 x 48 display at scale 1 and is scaled up on larger displays:
 //
 //   CONNECTED real      <- title bar: connection state, real pod or fake pod
 //   Z80 pod v0.3.0

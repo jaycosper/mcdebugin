@@ -227,9 +227,8 @@ The handheld end uses the same pinout:
 | Item | Choice | Status |
 |------|--------|--------|
 | Product display | about 3.5" 480 × 320 colour TFT; 8-bit colour (256 colours) is enough: the UI is mostly text and status, little rich graphics. Controller and interface: §2.3 | Open (2026-12-06) |
-| Bench display | Nokia 5110 module (PCD8544, 84 × 48 mono, SPI write-only, 3.3 V) | Decided, working 2026-12-06 |
-| Bench TFT | 3.5" 480 × 320 ST7796S SPI module, 9-pin header (ordered 2026-12-06); same bus, §2.4 | Proposed: driver ready, not yet tried on a panel |
-| Bus | SPI1 transmit-only on CN7, mode 0, 2.81 MHz (90 MHz / 32; PCD8544 max 4 MHz) | Decided |
+| Bench display | 3.5" 480 × 320 ST7796S SPI TFT module (§2.4) | Working 2026-12-06; default build |
+| Bus | SPI1 transmit-only on CN7, mode 0, 11.25 MHz (§2.2) | Decided |
 
 The firmware keeps the panel behind `display_t` (`modules/display`): a driver provides
 fill-rectangle, 1-bit blit and flush, and everything above (text, the status screen in
@@ -238,47 +237,26 @@ the board (`bsp/nucleo_f429zi/src/lcd_spi.c`). A TFT on the same kind of bus (IL
 ILI9341) needs only a new driver module and a `src/screen_<panel>.c`; the bus pins can stay.
 Details: `display.md`.
 
-### 2.2 Nokia 5110 wiring (Nucleo-F429ZI)
+### 2.2 SPI display bus pins (Nucleo-F429ZI)
 
-All signals are on CN7 (right-hand Zio connector, upper part), power from CN8. Pin numbers from
-UM1974 Table 17.
+The panel bus is SPI1 plus three GPIOs, all on CN7 (right-hand Zio connector, upper part). Pin
+numbers from UM1974 Table 17. Panel wiring: §2.4. (A Nokia 5110 used this bus until 2026-12-06;
+its driver was removed and is in git history.)
 
-| 5110 pin (label varies) | Signal | STM32 | Nucleo pin |
-|-------------------------|--------|-------|------------|
-| RST | reset, low active | PF12 (D8) | CN7 pin 20 |
-| CE / SCE / CS | chip select, low active | PD14 (D10) | CN7 pin 16 |
-| DC / D/C | data (high) / command (low) | PD15 (D9) | CN7 pin 18 |
-| DIN / MOSI | SPI data | PB5 (D22), SPI1_MOSI AF5 | CN7 pin 13 |
-| CLK / SCLK | SPI clock | PA5 (D13), SPI1_SCK AF5 | CN7 pin 10 |
-| VCC | 3.3 V (**not 5 V**) | +3.3 V | CN8 pin 7 |
-| BL / LIGHT / LED | backlight | see below | |
-| GND | ground | GND | CN7 pin 8 (or CN8 pin 11) |
-
-```
- Nokia 5110 module                      Nucleo-F429ZI
- +-----------------+
- | RST   ----------+--------------------> CN7-20  PF12  (D8)
- | CE    ----------+--------------------> CN7-16  PD14  (D10)
- | DC    ----------+--------------------> CN7-18  PD15  (D9)
- | DIN   ----------+--------------------> CN7-13  PB5   (D22, SPI1_MOSI)
- | CLK   ----------+--------------------> CN7-10  PA5   (D13, SPI1_SCK)
- | VCC   ----------+--------------------> CN8-7   +3.3V
- | BL    ----------+------ to 3.3 V or GND (module type, below)
- | GND   ----------+--------------------> CN7-8   GND
- +-----------------+
-```
+| Signal | STM32 | Nucleo pin |
+|--------|-------|------------|
+| SPI clock | PA5 (D13), SPI1_SCK AF5 | CN7 pin 10 |
+| SPI data (MOSI) | PB5 (D22), SPI1_MOSI AF5 | CN7 pin 13 |
+| chip select, low active | PD14 (D10) | CN7 pin 16 |
+| data (high) / command (low) | PD15 (D9) | CN7 pin 18 |
+| reset, low active | PF12 (D8) | CN7 pin 20 |
 
 - **MOSI on PB5 (D22), not PA7 (D11).** The Arduino MOSI pin D11 is PA7, which UM1974 Table 11
   shares with the Ethernet PHY's RMII_CRS_DV through JP6, so a jumper setting could make the PHY
   drive it. PB5 is SPI1_MOSI on another alternate function with no on-board use (D22 on the same
   connector). D11 (CN7 pin 14) stays unconnected.
-- PA6 (D12, SPI1_MISO) is not used: the PCD8544 has no read path, and SPI1 runs one-line
+- PA6 (D12, SPI1_MISO) is not used: the drivers never read the panel, and SPI1 runs one-line
   transmit-only.
-- **Backlight:** the module has its own series resistors. On the red SparkFun-style boards
-  (label LED) the LEDs light with the pin at 3.3 V; on the blue boards (label BL or LIGHT) they
-  light with it at GND. Try GND first (harmless on either), then 3.3 V. Not under MCU control yet.
-- **Contrast:** set by Vop, which varies between modules. Default 0x38; adjust with
-  `lcd contrast <hex>` (blank screen: raise it, dark screen: lower it).
 - CN7 pins 13/15/17/19 also carry SPI3 (D22-D25, PB5/PB3/PA4/PB4) in the Zio pin-out. PB3 is the
   ST-LINK SWO line (SB110), unused here.
 - These pins do not conflict with the pod link (CN10: PG9, PG14, PF14, PF15) or the proposed
@@ -318,51 +296,51 @@ Notes:
 
 ### 2.4 ST7796S 3.5" TFT wiring (bench)
 
-Ordered 2026-12-06: AITRIP 3.5" ST7796 SPI module with a 9-pin header (Amazon B0HBQ7NDQG). The
-listing could not be read when this was written, so the pin order below is by label; check the
-silkscreen. It uses the same five bus pins as the 5110 (§2.2), so connect one panel at a time and
-build with `make flash DISPLAY_PANEL=st7796` (`pcd8544` to go back).
+Working 2026-12-06 with the default firmware settings (landscape, BGR, inversion off; colour bars
+correct). Module: 3.5" ST7796 SPI TFT with a 9-pin header (Amazon B0HD5XT3Q2). Its silkscreen uses
+I2C-style names for the SPI pins. Bus pins: §2.2. `make flash` builds for this panel by default.
 
-| TFT pin (usual labels) | Signal | STM32 | Nucleo pin |
-|------------------------|--------|-------|------------|
-| VCC | supply | +3.3 V (see below) | CN8 pin 7 |
+| Module pin (silkscreen order) | Signal | STM32 | Nucleo pin |
+|-------------------------------|--------|-------|------------|
 | GND | ground | GND | CN7 pin 8 (or CN8 pin 11) |
+| VCC | supply, **+5 V** (module has a 3.3 V LDO) | +5 V | CN8 pin 9 |
+| SCL | SPI clock (SCK) | PA5 (D13, SPI1_SCK) | CN7 pin 10 |
+| SDA | SPI data in (MOSI) | PB5 (D22, SPI1_MOSI) | CN7 pin 13 |
+| RST | reset, low active | PF12 (D8) | CN7 pin 20 |
+| DC | data (high) / command (low) | PD15 (D9) | CN7 pin 18 |
 | CS | chip select, low active | PD14 (D10) | CN7 pin 16 |
-| RESET / RST | reset, low active | PF12 (D8) | CN7 pin 20 |
-| DC / RS | data (high) / command (low) | PD15 (D9) | CN7 pin 18 |
-| SDI / MOSI / SDA | SPI data in | PB5 (D22, SPI1_MOSI) | CN7 pin 13 |
-| SCK / SCL / CLK | SPI clock | PA5 (D13, SPI1_SCK) | CN7 pin 10 |
-| LED / BL | backlight | +3.3 V | CN8 pin 7 (or 5 V, below) |
-| SDO / MISO | SPI data out | not connected | n/a |
+| BL | backlight enable | +3.3 V | CN8 pin 7 |
+| SDA-0 | SPI data out (MISO / SDO) | not connected | n/a |
 
 ```
  ST7796 3.5" module                      Nucleo-F429ZI
-  VCC  --------------------------------> CN8-7   +3.3V
-  GND  --------------------------------> CN7-8   GND
-  CS   --------------------------------> CN7-16  PD14
-  RST  --------------------------------> CN7-20  PF12
-  DC   --------------------------------> CN7-18  PD15
-  SDI  --------------------------------> CN7-13  PB5   (SPI1_MOSI)
-  SCK  --------------------------------> CN7-10  PA5   (SPI1_SCK)
-  LED  --------------------------------> CN8-7   +3.3V (backlight always on)
-  SDO      (leave open)
+  GND    ------------------------------> CN7-8   GND
+  VCC    ------------------------------> CN8-9   +5V
+  SCL    ------------------------------> CN7-10  PA5   (SPI1_SCK)
+  SDA    ------------------------------> CN7-13  PB5   (SPI1_MOSI)
+  RST    ------------------------------> CN7-20  PF12
+  DC     ------------------------------> CN7-18  PD15
+  CS     ------------------------------> CN7-16  PD14
+  BL     ------------------------------> CN8-7   +3.3V (backlight always on)
+  SDA-0      (leave open)
 ```
 
-- **Supply:** these modules usually take 3.3-5 V on VCC (an LDO on the back feeds the
-  controller) and 3.3 V logic. 3.3 V works either way; if the module has the regulator and the
-  backlight looks dim, VCC (and LED) may go to +5 V (CN8 pin 9) instead. Logic stays 3.3 V: the
-  STM32 pins are not 5 V outputs. Check the module's markings before using 5 V.
-- **Backlight:** LED usually drives a transistor or a resistor-fed LED string, tens of mA: tie it
+- **Supply: VCC must be 5 V.** The module regulates its own 3.3 V with a 6206-series LDO (marked
+  "6206A"). Fed 3.3 V, the panel rail sags and the backlight flickers; the panel did not start
+  until VCC moved to +5 V. Logic stays 3.3 V (the panel runs from the LDO's 3.3 V), so the STM32
+  pins drive it directly.
+- **Backlight:** BL usually drives a transistor or a resistor-fed LED string, tens of mA: tie it
   to the supply, not to a GPIO, until the module's circuit is known. PWM dimming would need a
   timer pin and (probably) a transistor: later.
 - **SDO / MISO** stays open: the driver never reads, and SPI1 runs transmit-only.
-- **First power-up:** the screen goes black, then shows the status screen (green title bar,
-  scale 4, 480 × 320 landscape). `lcd test` shows colour bars for 3 s: if red shows blue,
-  `lcd bgr off`; if white shows black (and black white), `lcd invert on`; `lcd rotate 0-3` turns
-  it. Settings are not saved yet; once known, set them in `ST7796_DEFAULT_CONFIG` (`st7796.h`).
+- **Check:** `lcd test` shows colour bars for 3 s (red, green, blue, white, black, grey, top to
+  bottom); this module needs the defaults. Other modules: if red shows blue, `lcd bgr off`; if
+  white shows black, `lcd invert on`; `lcd rotate 0-3` turns it; then set them in
+  `ST7796_DEFAULT_CONFIG` (`st7796.h`). `lcd init <kHz>` resets and re-initialises the panel at a
+  lower SPI clock, for long or poor wiring.
 - **Speed:** SPI1 at 11.25 MHz (90 MHz / 8; the next step, 22.5 MHz, is above the controller's
-  rated ~15 MHz). Measured with the driver on the Nucleo (no panel attached): a full 480 × 320
-  redraw 228 ms. The status screen redraws only rows that changed (~15 ms each).
+  rated ~15 MHz); works over the bench jumper wires. Full 480 × 320 redraw (colour bars) 228 ms.
+  The status screen redraws only rows that changed (~15 ms each).
 - If the module also has touch (T_CLK, T_CS, T_DIN, T_DO, T_IRQ: 14-pin versions), leave those
   pins open for now.
 
@@ -375,5 +353,4 @@ build with `make flash DISPLAY_PANEL=st7796` (`pcd8544` to go back).
 - ST UM1974 rev 11, STM32 Nucleo-144 boards (MB1137): Table 11 (Ethernet pins), Table 12 (solder
   bridges), Table 17
   (NUCLEO-F429ZI pin assignments): https://www.st.com/resource/en/user_manual/um1974-stm32-nucleo144-boards-mb1137-stmicroelectronics.pdf
-- NXP PCD8544 datasheet (48 × 84 pixels matrix LCD controller/driver), instruction set Table 1
 - Sitronix ST7796S datasheet (320 × 480 TFT controller): command list §6, serial interface timing

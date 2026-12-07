@@ -6,7 +6,7 @@
 //         and the connected pod (name, HW and FW version)
 //
 // Both are laid out for a landscape colour TFT (480 x 320; anything 240 pixels wide and up
-// draws, scaled to fit the width). On a smaller display (the 84 x 48 Nokia 5110), home is the
+// draws, scaled to fit the width). On a smaller display (e.g. 84 x 48), home is the
 // compact ui_status screen and z80 a 14 x 6 character summary.
 //
 // Drawing is incremental: the static parts (labels, chip outline) are drawn when the screen is

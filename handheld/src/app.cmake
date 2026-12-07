@@ -84,12 +84,10 @@ function(add_firmware NAME)
 endfunction()
 
 # Display panel (docs/display.md): src/screen_<MCD_DISPLAY>.c, plus the driver module it uses.
-#   pcd8544  Nokia 5110 on the SPI display bus (default)
-#   st7796   3.5" 480 x 320 ST7796S TFT on the same bus
+#   st7796   3.5" 480 x 320 ST7796S TFT on the SPI display bus (default)
 #   none     no panel: draws into RAM only
-set(MCD_DISPLAY pcd8544 CACHE STRING "Display panel: pcd8544, st7796 or none")
-set_property(CACHE MCD_DISPLAY PROPERTY STRINGS pcd8544 st7796 none)
-set(MCD_DISPLAY_LIBS_pcd8544 pcd8544)
+set(MCD_DISPLAY st7796 CACHE STRING "Display panel: st7796 or none")
+set_property(CACHE MCD_DISPLAY PROPERTY STRINGS st7796 none)
 set(MCD_DISPLAY_LIBS_st7796 st7796)
 set(MCD_DISPLAY_LIBS_none )
 if(NOT EXISTS ${PROJECT_TOP_DIR}/src/screen_${MCD_DISPLAY}.c)

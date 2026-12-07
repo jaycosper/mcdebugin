@@ -1,6 +1,7 @@
 // MCD_DISPLAY=st7796: 3.5" 480 x 320 ST7796S TFT module on the board's SPI display bus
 // (bsp lcd_spi.h; wiring in docs/hw-spec.md §2.4). SPI at 11.25 MHz (90 MHz / 8, the fastest
 // step under the controller's ~15 MHz).
+#include <stdlib.h>
 #include <string.h>
 
 #include "bsp.h"
@@ -18,6 +19,7 @@ const char *const screen_help[] = {
     "  lcd bgr on|off                 colour order: flip if red shows as blue",
     "  lcd invert on|off              colour inversion: flip if white shows as black",
     "  lcd test                       colour bars for 3 s (red green blue white black grey)",
+    "  lcd init <kHz>                 reset + re-init the panel, SPI at most <kHz> (decimal)",
     NULL,
 };
 
@@ -59,6 +61,17 @@ static void colour_bars(cli_t *c) {
     bsp_delay_us(TEST_HOLD_US);
 }
 
+// decimal kHz (cli_parse_num reads hex), 100 .. controller maximum
+static bool parse_khz(const char *s, uint32_t *khz) {
+    char *end = NULL;
+    unsigned long v = strtoul(s, &end, 10);
+    if (end == s || *end != '\0' || v < 100u || v > ST7796_MAX_HZ / 1000u) {
+        return false;
+    }
+    *khz = (uint32_t)v;
+    return true;
+}
+
 bool screen_command(cli_t *c, int argc, char **argv) {
     uint32_t v = 0;
     bool b = false;
@@ -70,8 +83,14 @@ bool screen_command(cli_t *c, int argc, char **argv) {
         st7796_set_invert(&tft, b);
     } else if (argc == 2 && strcmp(argv[1], "test") == 0) {
         colour_bars(c);
+    } else if (argc == 3 && strcmp(argv[1], "init") == 0 && parse_khz(argv[2], &v)) {
+        // bring-up aid: slower SPI for long jumper wires; keeps rotation/bgr/invert
+        st7796_config_t cfg = tft.cfg;
+        spi_hz = lcd_spi_init(v * 1000u);
+        st7796_init(&tft, lcd_spi_bus(), &cfg);
     } else if (argc != 1) {
-        cli_printf(c, "usage: lcd [rotate 0-3 | bgr on|off | invert on|off | test]\r\n");
+        cli_printf(c,
+                   "usage: lcd [rotate 0-3 | bgr on|off | invert on|off | test | init <kHz>]\r\n");
         return false;
     }
     cli_printf(c, "lcd: ST7796S %d x %d, rotation %u, %s, inversion %s, SPI %lu.%02lu MHz\r\n",

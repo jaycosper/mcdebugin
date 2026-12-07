@@ -5,8 +5,8 @@
 //   PD14 CS, low active     [CN7 pin 16, D10]
 //   PD15 D/C, high = data   [CN7 pin 18, D9]
 //   PF12 RESET, low active  [CN7 pin 20, D8]
-// SPI mode 0, MSB first, 8 bit. Writes are blocking (a 504-byte Nokia 5110 frame takes ~1.5 ms
-// at 2.8 MHz).
+// SPI mode 0, MSB first, 8 bit. Writes are blocking (a full 480 x 320 RGB565 frame takes ~228 ms
+// at 11.25 MHz).
 #ifndef LCD_SPI_H
 #define LCD_SPI_H
 
