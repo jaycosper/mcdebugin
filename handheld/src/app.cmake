@@ -84,12 +84,10 @@ function(add_firmware NAME)
 endfunction()
 
 # Display panel (docs/display.md): src/screen_<MCD_DISPLAY>.c, plus the driver module it uses.
-#   pcd8544  Nokia 5110 on the SPI display bus (default)
-#   st7796   3.5" 480 x 320 ST7796S TFT on the same bus
+#   st7796   3.5" 480 x 320 ST7796S TFT on the SPI display bus (default)
 #   none     no panel: draws into RAM only
-set(MCD_DISPLAY pcd8544 CACHE STRING "Display panel: pcd8544, st7796 or none")
-set_property(CACHE MCD_DISPLAY PROPERTY STRINGS pcd8544 st7796 none)
-set(MCD_DISPLAY_LIBS_pcd8544 pcd8544)
+set(MCD_DISPLAY st7796 CACHE STRING "Display panel: st7796 or none")
+set_property(CACHE MCD_DISPLAY PROPERTY STRINGS st7796 none)
 set(MCD_DISPLAY_LIBS_st7796 st7796)
 set(MCD_DISPLAY_LIBS_none )
 if(NOT EXISTS ${PROJECT_TOP_DIR}/src/screen_${MCD_DISPLAY}.c)
@@ -97,12 +95,23 @@ if(NOT EXISTS ${PROJECT_TOP_DIR}/src/screen_${MCD_DISPLAY}.c)
 endif()
 message(STATUS "Display: ${MCD_DISPLAY}")
 
+# Pod power mode at boot (docs/hw-spec.md §1.8): on (bench: no CC wiring) or auto (USB-C pod
+# detect on CC). "power on|off|auto" changes it at run time.
+set(MCD_POD_POWER on CACHE STRING "Pod power mode at boot: on or auto")
+set_property(CACHE MCD_POD_POWER PROPERTY STRINGS on auto)
+if(NOT MCD_POD_POWER MATCHES "^(on|auto)$")
+    message(FATAL_ERROR "MCD_POD_POWER=${MCD_POD_POWER}: use on or auto")
+endif()
+message(STATUS "Pod power at boot: ${MCD_POD_POWER}")
+
 # The handheld image also carries the fake pod (test/support/fake_pod.c) for "pod fake".
 add_firmware(handheld ${PROJECT_TOP_DIR}/src/main.c ${PROJECT_TOP_DIR}/src/demo_pod.c
              ${PROJECT_TOP_DIR}/src/screen_${MCD_DISPLAY}.c ${TEST_DIR}/support/fake_pod.c)
 target_include_directories(handheld PRIVATE ${PROJECT_TOP_DIR}/src ${TEST_DIR}/support)
+string(TOUPPER ${MCD_POD_POWER} MCD_POD_POWER_UPPER)
+target_compile_definitions(handheld PRIVATE MCD_POD_POWER_BOOT=POD_POWER_MODE_${MCD_POD_POWER_UPPER})
 target_link_libraries(handheld PRIVATE cli pod_bringup pod_cmd pod_client pod_msg crc32_mpeg2
-                      ui_screens ui_status display ${MCD_DISPLAY_LIBS_${MCD_DISPLAY}})
+                      pod_power ui_screens ui_status display ${MCD_DISPLAY_LIBS_${MCD_DISPLAY}})
 
 add_firmware(blinky ${PROJECT_TOP_DIR}/src/blinky.c)
 

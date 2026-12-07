@@ -53,6 +53,26 @@ static pod_result_t simple(pod_cmd_t *cmd, uint8_t code, const uint32_t *payload
 
 // ---- Pod and mode -----------------------------------------------------------------------
 
+void pod_link_base_set(pod_link_base_t *b, const pod_status_info_t *raw) {
+    b->valid = true;
+    b->rx_errors = raw->link_rx_errors;
+    b->dropped_cmds = raw->link_dropped_cmds;
+    b->dropped_rsps = raw->link_dropped_rsps;
+}
+
+void pod_link_base_apply(pod_link_base_t *b, pod_status_info_t *st) {
+    if (b == NULL || !b->valid) {
+        return;
+    }
+    if (st->link_rx_errors < b->rx_errors || st->link_dropped_cmds < b->dropped_cmds ||
+        st->link_dropped_rsps < b->dropped_rsps) {
+        b->rx_errors = b->dropped_cmds = b->dropped_rsps = 0;  // the pod restarted
+    }
+    st->link_rx_errors = (uint8_t)(st->link_rx_errors - b->rx_errors);
+    st->link_dropped_cmds = (uint8_t)(st->link_dropped_cmds - b->dropped_cmds);
+    st->link_dropped_rsps = (uint8_t)(st->link_dropped_rsps - b->dropped_rsps);
+}
+
 pod_result_t pod_cmd_get_status(pod_cmd_t *cmd, pod_status_info_t *out) {
     pod_result_t r = simple(cmd, POD_CMD_GET_STATUS, NULL, 0, 4);
     if (r != POD_RES_OK) {

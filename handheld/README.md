@@ -35,8 +35,8 @@ Modules:
 | `pod_cmd` | typed v0.2 commands (status, mode, idle, pins, clock, bus config, READ/WRITE/FILL, tests and loops, pin short test, signatures, ECHO), error responses |
 | `cli` | debug command line: status, mode, clock, bus, rd/wr/fill, ramtest, romcrc, loops, idle, pins, pst, sig, echo |
 | `pod_bringup` | bring-up tests (§7): CRC vectors, ECHO, random round trips, fault recovery, command checks |
+| `pod_power` | pod power: cable +5 V load switch, USB-C pod detect on CC (Rp/Rd), power-up/down order, fault latch |
 | `display` | display interface (`display_t`: fill, 1-bit blit, flush), 5x7 font text, 1-bit page framebuffer, panel bus type |
-| `pcd8544` | Nokia 5110 driver (84 × 48) on a `display_bus_t` |
 | `st7796` | 3.5" ST7796S TFT driver (480 × 320, RGB565, direct drawing) on a `display_bus_t` |
 | `ui_status` | display model: polls the pod every 0.5 s (status, clock, pins ×8, test, idle); compact status screen |
 | `ui_screens` | screens on any `display_t`: home (all status) and z80 (DIP-40 pin monitor), incremental redraw |
@@ -62,7 +62,8 @@ make clean                # rm _build;  make distclean also removes .deps (fetch
 ```
 
 Options: `GENERATOR="Unix Makefiles"` (default Ninja), `ARM_TOOLCHAIN_DIR=<dir with
-arm-none-eabi-gcc>`, `SANITIZE=OFF`, `PROBE=jlink|stlink`, `JLINK_SERIAL=<sn>`. They are cached in
+arm-none-eabi-gcc>`, `SANITIZE=OFF`, `PROBE=jlink|stlink`, `JLINK_SERIAL=<sn>`,
+`DISPLAY_PANEL=st7796|none`, `POD_POWER=on|auto` (pod power mode at boot). They are cached in
 the build tree until `make clean` (`make flash PROBE=...` updates the cache).
 
 Flashing: this board's on-board probe runs **SEGGER J-Link OB** firmware (USB `1366:0105`), so the
@@ -91,6 +92,9 @@ the PLL against TIM2. First run on this board (2026-12-01): 180000000 cycles/s, 
 | Pod link TX (USART6_TX) | PG14 | CN10 D1 |
 | Pod link RX (USART6_RX, pull-up) | PG9 | CN10 D0 |
 | Console (USART3, 115200 8N1) | PD8/PD9 | ST-LINK virtual COM port |
+| Pod power: load switch EN (10 kΩ pull-down) | PE13 | CN10 D3 |
+| Pod power: load switch FLT (pull-up, low = fault) | PE11 | CN10 D5 |
+| Pod detect: CC1 / CC2 (ADC1, 56 kΩ Rp to 3.3 V each) | PA3 / PC0 | CN9 A0 / A1 |
 
 USART6 runs at exactly 10 Mbit/s (`OVER8 = 1`, PCLK2 = 90 MHz). The pod dev kit (EK-10M08E144)
 takes the link as a 3.3 V UART on its Arduino header: Nucleo D1 (PG14) → kit D0, kit D1 → Nucleo
@@ -105,6 +109,15 @@ then report FAIL, because the loopback echoes the bad messages and has no comman
 First loopback run on this board (2026-12-05, b472cd7): tests 1, 2 and 6 pass (8-byte ECHO
 round trip 14.56 µs average), 4 and 5 fail as expected, and `soak` ran 26,000 random ECHOs with no
 errors.
+
+Pod power (`modules/pod_power`, `docs/hw-spec.md` §1.8): the image switches the cable +5 V
+through a load switch and keeps the link driver on whenever the pod is powered (the pod has no
+LVDS fail-safe). `power on` (the default at boot, `POD_POWER=on`) powers it regardless of the
+cable, which suits the bench: the dev kit has its own supply and no CC wiring. `power auto`
+(`POD_POWER=auto`) powers it only while a pod's Rd shows on a USB-C CC line; it needs the two 56 kΩ
+Rp resistors (floating CC pins read about 1 V, which looks like a pod). `power off` turns it off;
+`link off` is refused while the pod is powered. A load-switch fault turns the power off until the
+next `power` mode command. The bring-up tests are skipped while the pod is off.
 
 `make flash` (the `handheld` image) prints:
 1. CRC unit against the spec's test vectors and against the software CRC
@@ -136,8 +149,9 @@ for decimal); a bus address is `[io:|m1:]addr[!]` (`!` = same address every cycl
 > romcrc 0 1fff 3         window; then: sig (HP 4-character form, stable/unstable)
 > sig
 > bringup | soak | stats | link [on|off] | rate [pins|status|echo]
+> power auto            pod power: auto (USB-C pod detect), on, off; "power" shows EN, FLT, CC
 > screen z80            display: Z80 pin monitor (screen home: status)
-> lcd contrast 40       Nokia 5110 contrast (lcd invert on|off)
+> lcd test              TFT colour bars (lcd rotate/bgr/invert/init)
 > pod fake              switch to the on-chip fake pod (demo data); pod real switches back
 > pod fault stuck0 08   fake pod only: inject a target fault (stuck0/stuck1 m, addrmask m,
                         flaky a, low/high line, short line line, clear); pod reset reloads
@@ -154,22 +168,24 @@ Without a board, `make sim` runs the same command line in your terminal against 
 pod (`src/pod_sim.c`; Ctrl-D or `quit` exits). It also takes commands from a pipe:
 `printf 'rd 0 40\nromcrc 0 1fff 1\n' | _build/host/pod_sim`.
 
-### Status display (Nokia 5110)
+### Status display (3.5" TFT)
 
-A Nokia 5110 LCD on SPI1 shows the connection state and pod status; wiring in
-`docs/hw-spec.md` §2.2 (all on CN7, 3.3 V from CN8). The panel sits behind a driver interface and
-is chosen at build time (`make build DISPLAY_PANEL=pcd8544|st7796|none`; the 3.5" ST7796S TFT:
-`docs/hw-spec.md` §2.4); layering and how to add a
+A 3.5" 480 × 320 ST7796S TFT on SPI1 shows the connection state and pod status; wiring in
+`docs/hw-spec.md` §2.4 (signals on CN7, module VCC from +5 V on CN8). The panel sits behind a
+driver interface and is chosen at build time (`make build DISPLAY_PANEL=st7796|none`, default
+st7796); layering and how to add a
 panel: `docs/display.md`. Between commands the board sends GET_STATUS
 every 0.5 s and redraws (nothing is printed; `stats` counts these sends too). The title bar reads
-CONNECTED, NO POD (time-out), LINK ERROR (bad or error response), LINK OFF (`link off`) or WAITING,
+CONNECTED, NO POD (time-out), LINK ERROR (bad or error response), LINK OFF (`link off`), POD OFF
+(pod power off, or no pod on the USB-C cable in `power auto`), PWR FAULT (load switch fault) or WAITING,
 then `real` or `fake`; below it come the pod type and firmware, mode, clock source, target +5 V,
-and the pod's link error count. While the pod is not answering, the rows show the result, how long
+and the pod's link error count (counted from the end of the last bring-up run, whose fault tests
+make the pod drop 4 commands on purpose; `status` says "since bring-up"). While the pod is not answering, the rows show the result, how long
 since the last answer, the failure count and a hint. The screen is not updated while a long command
-(soak, a waiting test) runs. `lcd` shows the panel, its settings and the poll counts, `lcd help` its options; for the
-5110, `lcd contrast <hex>` (0-7F, default 38, not saved) and `lcd invert on|off`; for the TFT,
-`lcd rotate 0-3`, `lcd bgr on|off`, `lcd invert on|off` and `lcd test` (colour bars). `lcd` in `make sim` draws the same
-screen in the terminal. First run (2026-12-06): the 5110 shows the screen; polling ran at 2 Hz
+(soak, a waiting test) runs. `lcd` shows the panel, its settings and the poll counts, `lcd help` its options:
+`lcd rotate 0-3`, `lcd bgr on|off`, `lcd invert on|off`, `lcd test` (colour bars) and
+`lcd init <kHz>` (restart the panel at a slower SPI clock). `lcd` in `make sim` draws the same
+screen in the terminal. First run (2026-12-06, on the since-retired Nokia 5110): polling ran at 2 Hz
 against the dev-kit pod with no failures, followed `link off` / `link on`, and showed NO POD
 while the kit's FPGA was unconfigured, then CONNECTED again after reprogramming.
 

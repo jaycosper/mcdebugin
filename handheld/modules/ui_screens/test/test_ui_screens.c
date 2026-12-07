@@ -202,7 +202,7 @@ static void test_home_tft(void) {
     TEST_ASSERT(ops > 0 && ops <= 2 * 31);  // only the two link counter rows (31 glyphs each)
 }
 
-// The 84 x 48 5110 gets the compact screens.
+// An 84 x 48 display gets the compact screens.
 static void test_other_sizes(void) {
     setup(480, 320);
     ui_screens_select(&scr, UI_SCREEN_Z80);

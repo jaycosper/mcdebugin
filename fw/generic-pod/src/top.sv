@@ -15,14 +15,28 @@ module top (
     output logic [5:1] o_leds     // LED output
 );
 
-    logic sys_clk, sys_rst_n;
+    logic sys_clk, pll_locked;
     main_pll u_clk (
         .areset(!i_resetn),
         .inclk0(i_clk),
         .c0    (),           // 10 MHz, ADC clock (unused on the dev kit)
         .c1    (sys_clk),    // 125 MHz
-        .locked(sys_rst_n)
+        .locked(pll_locked)
     );
+
+    // reset released synchronously, two sys_clk after lock (as in top_pod). PLL lock is
+    // asynchronous to sys_clk; used directly as the synchronous reset, registers could leave reset
+    // on different clocks.
+    logic [1:0] rst_sync = '0;
+    logic       sys_rst_n;
+    always_ff @(posedge sys_clk or negedge pll_locked) begin
+        if (!pll_locked) begin
+            rst_sync <= '0;
+        end else begin
+            rst_sync <= {rst_sync[0], 1'b1};
+        end
+    end
+    assign sys_rst_n = rst_sync[1];
 
     logic [ 5:1] sw_state = 'h0;
     logic [23:0] counter = 0;  // 24-bit counter;

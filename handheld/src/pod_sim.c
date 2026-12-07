@@ -30,7 +30,7 @@ static pod_client_t client;
 static ui_status_t ui;
 static ui_screens_t screens;
 
-// "lcd": the selected screen as the 84 x 48 Nokia 5110 would show it (two pixel rows per
+// "lcd": the selected screen on an 84 x 48 display (two pixel rows per
 // character, half blocks). "lcd ppm <file>": as the 480 x 320 TFT would show it, as a PPM
 // image. Both after a fresh poll of the fake pod.
 static void write_ppm(cli_t *c, const char *path, const display_fb16_t *fb) {
@@ -221,7 +221,7 @@ int main(void) {
         .extra_help =
             "  pod                            fake pod info\r\n"
             "  screen [home|z80]              select the display screen\r\n"
-            "  lcd [ppm <file>]               screen as on the 5110, or a 480x320 TFT "
+            "  lcd [ppm <file>]               screen at 84x48, or a 480x320 TFT "
             "image\r\n" DEMO_POD_HELP "  quit                           exit (or Ctrl-D)\r\n",
     };
     cli_init(&cli, &io, &cmd);

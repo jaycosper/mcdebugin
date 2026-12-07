@@ -11,8 +11,10 @@
 //   6. round-trip latency of an 8-byte command (ECHO, empty)
 // Tests 1, 2, 4-6 run at boot; then a command line takes over (modules/cli, "help"), with these
 // extra commands: bringup (rerun the tests), soak (test 3), stats (link counters), link (LVDS
-// transceiver enables; on at boot), pod (switch between the real pod on the link and an
-// on-chip fake pod with demo data, src/demo_pod.h, so every command can be tried without a pod).
+// transceiver enables), power (pod power: cable +5 V load switch and USB-C pod detect,
+// modules/pod_power; mode at boot from MCD_POD_POWER, "on" turns the link on too), pod (switch
+// between the real pod on the link and an on-chip fake pod with demo data, src/demo_pod.h, so
+// every command can be tried without a pod).
 // LEDs: green toggles while soak round trips succeed and on each successful command, red latches
 // on any error (cleared by "bringup"), blue = clock from HSI (the ST-LINK 8 MHz MCO was not
 // found). B1 (user button) switches the display screen: home -> z80 -> home.
@@ -31,6 +33,8 @@
 #include "demo_pod.h"
 #include "mcd_version.h"
 #include "pod_bringup.h"
+#include "pod_power.h"
+#include "pod_power_hw.h"
 #include "pod_uart.h"
 #include "screen.h"
 #include "ui_screens.h"
@@ -40,6 +44,11 @@
 #define FAULT_WAIT_US  1000u
 #define LATENCY_ROUNDS 1000u
 #define RANDOM_BATCH   200u
+#define POWER_POLL_US  100000u  // CC and FLT
+
+#ifndef MCD_POD_POWER_BOOT
+#define MCD_POD_POWER_BOOT POD_POWER_MODE_ON
+#endif
 
 static pod_client_t client;
 static display_t *screen;
@@ -49,6 +58,7 @@ static bool using_fake;
 static ui_status_t ui;
 static ui_screens_t screens;
 static uint32_t uptime_s;
+static pod_power_t power;
 
 static const char *pass_fail(bool ok) { return ok ? "PASS" : "FAIL"; }
 
@@ -165,13 +175,26 @@ static void test_latency(void) {
         (unsigned long)(max % CYCLES_PER_US * 100u / CYCLES_PER_US));
 }
 
+// Pod link counters (status, display) count from the end of the last bring-up run: its fault
+// tests make the pod drop 4 commands on purpose.
+static pod_link_base_t link_base;
+
 static void run_suite(void) {
+    if (!using_fake && !power.on) {
+        console_printf("bring-up tests skipped: pod power is off (power %s%s)\r\n",
+                       pod_power_mode_str(power.mode), power.fault ? ", FAULT" : "");
+        return;
+    }
     bsp_led_set(BSP_LED_RED, false);
     test_crc();
     report("[2] ECHO known payloads", pod_bringup_echo_known(&cmd));
     test_faults();
     test_commands();
     test_latency();
+    pod_status_info_t st;
+    if (pod_cmd_get_status(&cmd, &st) == POD_RES_OK) {
+        pod_link_base_set(&link_base, &st);
+    }
 }
 
 static void print_totals(const pod_bringup_stats_t *s) {
@@ -228,6 +251,14 @@ static void soak(uint32_t batches) {
 // link [on|off|tx on|tx off|rx on|rx off]: LVDS transceiver enables
 static void link_command(cli_t *c, int argc, char **argv) {
     bool ok = true;
+    // the pod has no fail-safe bias: its input must stay driven while it is powered
+    bool driver_off = (argc == 2 && strcmp(argv[1], "off") == 0) ||
+                      (argc == 3 && strcmp(argv[1], "tx") == 0 && strcmp(argv[2], "off") == 0);
+    if (driver_off && power.on) {
+        cli_printf(c, "pod is powered: 'power off' first (its link input must stay driven)\r\n");
+        c->errors++;
+        return;
+    }
     if (argc == 2 && strcmp(argv[1], "on") == 0) {
         pod_uart_link_enable(true);
     } else if (argc == 2 && strcmp(argv[1], "off") == 0) {
@@ -252,6 +283,30 @@ static void link_command(cli_t *c, int argc, char **argv) {
                pod_uart_driver_on() ? "on" : "off", pod_uart_receiver_on() ? "on" : "off");
 }
 
+// power [on|off|auto]: pod power mode; shows EN, FLT and the CC lines
+static void power_command(cli_t *c, int argc, char **argv) {
+    pod_power_mode_t mode;
+    if (argc == 2 && pod_power_mode_parse(argv[1], &mode)) {
+        pod_power_set_mode(&power, mode);
+    } else if (argc != 1) {
+        cli_printf(c, "usage: power [on|off|auto]\r\n");
+        c->errors++;
+        return;
+    }
+    if (argc == 1) {
+        pod_power_update(&power);  // fresh CC and FLT readings
+    }
+    cli_printf(c,
+               "pod power %s, mode %s%s; EN (PE13) %s, FLT (PE11) %s; on %lu times, faults %lu\r\n",
+               power.on ? "on" : "off", pod_power_mode_str(power.mode),
+               power.fault ? ", FAULT latched" : "", pod_power_hw_switch_on() ? "high" : "low",
+               power.hw->switch_fault(power.hw->ctx) ? "asserted" : "ok",
+               (unsigned long)power.power_ons, (unsigned long)power.faults);
+    cli_printf(c, "CC1 (PA3) %u mV %s, CC2 (PC0) %u mV %s -> %s\r\n", power.cc_mv[0],
+               pod_cc_str(power.cc[0]), power.cc_mv[1], pod_cc_str(power.cc[1]),
+               power.detected ? "pod detected" : "no pod");
+}
+
 // Point the client at the real pod (USART6 link) or the on-chip fake pod. Client counters restart.
 static void select_pod(bool use_fake) {
     if (use_fake && !using_fake) {
@@ -261,6 +316,9 @@ static void select_pod(bool use_fake) {
     pod_client_init(&client, use_fake ? &fake.transport : pod_uart_transport(), crc_hw_words, NULL);
     pod_cmd_init(&cmd, &client);
     ui_status_init(&ui, &client, use_fake);
+    ui.link_base = &link_base;
+    ui.power = &power;
+    link_base.valid = false;  // another pod: raw counts until the next bring-up run
 }
 
 // pod [real|fake|reset|fault ...]
@@ -376,6 +434,8 @@ static bool app_commands(cli_t *c, int argc, char **argv) {
         print_totals(NULL);
     } else if (strcmp(argv[0], "link") == 0) {
         link_command(c, argc, argv);
+    } else if (strcmp(argv[0], "power") == 0) {
+        power_command(c, argc, argv);
     } else if (strcmp(argv[0], "pod") == 0) {
         pod_command(c, argc, argv);
     } else if (strcmp(argv[0], "rate") == 0) {
@@ -399,6 +459,8 @@ int main(void) {
     bsp_init();
     crc_hw_init();
     pod_uart_init();
+    pod_power_hw_init();
+    pod_power_init(&power, pod_power_hw());
     bsp_led_set(BSP_LED_BLUE, !bsp_clock_from_hse());
 
     console_printf(
@@ -408,7 +470,9 @@ int main(void) {
 
     screen = screen_init();
     ui_screens_init(&screens, MCD_GIT_DIRTY ? MCD_GIT_SHA "+" : MCD_GIT_SHA);
-    pod_uart_link_enable(true);
+    pod_power_set_mode(&power, MCD_POD_POWER_BOOT);  // on: link + switch, then config wait
+    console_printf("pod power %s (mode %s)\r\n", power.on ? "on" : "off",
+                   pod_power_mode_str(power.mode));
     select_pod(false);
     ui_screens_draw(&screens, &ui, screen);
     run_suite();
@@ -426,10 +490,12 @@ int main(void) {
             "  screen [home|z80]              display screen: home (status), z80 (pin monitor)\r\n"
             "  lcd [help | panel options]     display panel: settings, poll counts\r\n"
             "  link [on|off] | link tx|rx on|off   LVDS transceiver enables\r\n"
+            "  power [on|off|auto]            pod power (cable +5 V); auto = USB-C pod detect\r\n"
             "  pod [real|fake]                talk to the real pod (link) or a fake "
             "one\r\n" DEMO_POD_HELP,
     };
     cli_init(&cli, &io, &cmd);
+    cli.link_base = &link_base;
     console_printf("type help for commands\r\n");
     cli_prompt(&cli);
 
@@ -437,6 +503,7 @@ int main(void) {
     unsigned errors_seen = 0;
     uint32_t last_us = bsp_now_us();
     uint32_t uptime_mark_us = 0;  // TIM2 counts from boot
+    uint32_t power_poll_us = bsp_now_us();
     for (;;) {
         // the fake pod's time follows real time while idle (background tests, watchdog kicks)
         uint32_t now_us = bsp_now_us();
@@ -445,6 +512,13 @@ int main(void) {
         }
         if (now_us - last_us >= 1000u) {
             last_us = now_us;
+        }
+        // pod power: CC attach/detach (auto) and load-switch faults
+        if (now_us - power_poll_us >= POWER_POLL_US) {
+            power_poll_us = now_us;
+            if (pod_power_update(&power)) {
+                link_base.valid = false;  // a pod that was powered off restarts its counters
+            }
         }
         // display: poll the pod every 0.5 s between commands (prints nothing), redraw what changed
         if (now_us - uptime_mark_us >= 1000000u) {

@@ -14,6 +14,33 @@ static void setup(void) {
     pod_cmd_init(&cmd, &client);
 }
 
+// Counts since the baseline; a pod restart (counts below the baseline) clears it.
+static void test_link_base(void) {
+    pod_status_info_t st = {0};
+    pod_link_base_t b = {0};
+    st.link_dropped_cmds = 4;
+    pod_link_base_apply(&b, &st);  // not valid: unchanged
+    TEST_ASSERT_EQ_U32(4u, st.link_dropped_cmds);
+    pod_link_base_set(&b, &st);
+    st.link_dropped_cmds = 6;
+    st.link_rx_errors = 1;
+    pod_link_base_apply(&b, &st);
+    TEST_ASSERT_EQ_U32(2u, st.link_dropped_cmds);
+    TEST_ASSERT_EQ_U32(1u, st.link_rx_errors);
+    st.link_dropped_cmds = 1;  // pod restarted: raw counts from now on
+    st.link_rx_errors = 0;
+    pod_link_base_apply(&b, &st);
+    TEST_ASSERT_EQ_U32(1u, st.link_dropped_cmds);
+    TEST_ASSERT_EQ_U32(0u, b.dropped_cmds);
+    pod_link_base_apply(NULL, &st);
+    // the fake pod counts the dropped commands of injected faults in w3 bits 15:8
+    setup();
+    pod.rx_crc_errors = 3;
+    TEST_ASSERT_EQ_INT(POD_RES_OK, pod_cmd_get_status(&cmd, &st));
+    TEST_ASSERT_EQ_U32(3u, st.link_dropped_cmds);
+    TEST_ASSERT_EQ_U32(0u, st.link_rx_errors);
+}
+
 static void test_get_status(void) {
     setup();
     pod_status_info_t st;
@@ -607,6 +634,7 @@ static void test_signature_address_window(void) {
 
 int main(void) {
     RUN_TEST(test_get_status);
+    RUN_TEST(test_link_base);
     RUN_TEST(test_mode);
     RUN_TEST(test_clock);
     RUN_TEST(test_bus_cfg);

@@ -20,15 +20,26 @@ static void poll_details(ui_status_t *u) {
     u->have_idle = pod_cmd_get_idle(&u->cmd, &u->idle) == POD_RES_OK;
 }
 
+// Not polled while the pod is unpowered or the link is off.
+static bool set_idle_state(ui_status_t *u, ui_conn_t c) {
+    bool changed = u->conn != c;
+    u->conn = c;
+    return changed;
+}
+
+static bool idle_state(ui_conn_t c) {
+    return c == UI_CONN_LINK_OFF || c == UI_CONN_POD_OFF || c == UI_CONN_PWR_FAULT;
+}
+
 bool ui_status_poll(ui_status_t *u, uint32_t now_us, bool link_on) {
     u->now_us = now_us;
-    if (!link_on && !u->fake) {
-        bool changed = u->conn != UI_CONN_LINK_OFF;
-        u->conn = UI_CONN_LINK_OFF;
-        return changed;
+    if (!u->fake && u->power != NULL && !u->power->on) {
+        return set_idle_state(u, u->power->fault ? UI_CONN_PWR_FAULT : UI_CONN_POD_OFF);
     }
-    if (u->polls != 0 && u->conn != UI_CONN_LINK_OFF &&
-        now_us - u->last_poll_us < UI_STATUS_POLL_US) {
+    if (!link_on && !u->fake) {
+        return set_idle_state(u, UI_CONN_LINK_OFF);
+    }
+    if (u->polls != 0 && !idle_state(u->conn) && now_us - u->last_poll_us < UI_STATUS_POLL_US) {
         return false;
     }
     u->last_poll_us = now_us;
@@ -38,6 +49,7 @@ bool ui_status_poll(ui_status_t *u, uint32_t now_us, bool link_on) {
     u->pod_err = u->cmd.err;
     if (u->last == POD_RES_OK) {
         u->conn = UI_CONN_OK;
+        pod_link_base_apply(u->link_base, &st);
         u->st = st;
         u->have_status = true;
         u->ever_ok = true;
@@ -56,9 +68,27 @@ const char *ui_conn_str(ui_conn_t c) {
         case UI_CONN_NO_REPLY: return "NO POD";
         case UI_CONN_ERROR: return "LINK ERROR";
         case UI_CONN_LINK_OFF: return "LINK OFF";
+        case UI_CONN_POD_OFF: return "POD OFF";
+        case UI_CONN_PWR_FAULT: return "PWR FAULT";
         case UI_CONN_UNKNOWN: break;
     }
     return "WAITING";
+}
+
+const char *ui_power_str(const ui_status_t *u) {
+    const pod_power_t *p = u->power;
+    if (p == NULL) {
+        return "-";
+    }
+    if (p->fault) {
+        return "FAULT";
+    }
+    switch (p->mode) {
+        case POD_POWER_MODE_ON: return p->on ? "on" : "off";
+        case POD_POWER_MODE_AUTO: return p->on ? "on (auto)" : "off (auto)";
+        case POD_POWER_MODE_OFF: break;
+    }
+    return "off";
 }
 
 static const char *mode_str(uint8_t mode) {
@@ -112,6 +142,25 @@ static void problem_rows(const ui_status_t *u, char lines[UI_STATUS_ROWS][UI_STA
         set_row(lines[3], "'link on'");
         return;
     }
+    if (u->conn == UI_CONN_PWR_FAULT) {
+        set_row(lines[1], "cable +5V");
+        set_row(lines[2], "overcurrent:");
+        set_row(lines[3], "check cable,");
+        set_row(lines[4], "then 'power");
+        set_row(lines[5], "auto'");
+        return;
+    }
+    if (u->conn == UI_CONN_POD_OFF) {
+        if (u->power->mode == POD_POWER_MODE_AUTO) {
+            set_row(lines[1], "no pod on");
+            set_row(lines[2], "the cable:");
+            set_row(lines[3], "plug in pod");
+        } else {
+            set_row(lines[1], "pod power off:");
+            set_row(lines[2], "'power auto'");
+        }
+        return;
+    }
     if (u->conn == UI_CONN_UNKNOWN) {
         return;
     }
@@ -129,7 +178,11 @@ static void problem_rows(const ui_status_t *u, char lines[UI_STATUS_ROWS][UI_STA
     set_row(lines[2], t);
     snprintf(t, sizeof t, "fails %lu", (unsigned long)u->fails);
     set_row(lines[3], t);
-    if (u->conn == UI_CONN_NO_REPLY) {
+    if (u->conn == UI_CONN_NO_REPLY && u->power != NULL && u->power->detected) {
+        // the pod is on CC but silent: a USB 2.0-only (charging) cable has no SuperSpeed pairs
+        set_row(lines[4], "use a full-");
+        set_row(lines[5], "featured cable");
+    } else if (u->conn == UI_CONN_NO_REPLY) {
         set_row(lines[4], "check cable");
         set_row(lines[5], "and pod power");
     }
@@ -154,7 +207,9 @@ static display_color_t title_color(ui_conn_t c) {
         case UI_CONN_OK: return DISPLAY_GREEN;
         case UI_CONN_NO_REPLY:
         case UI_CONN_ERROR: return DISPLAY_RED;
-        case UI_CONN_LINK_OFF: return DISPLAY_YELLOW;
+        case UI_CONN_LINK_OFF:
+        case UI_CONN_POD_OFF: return DISPLAY_YELLOW;
+        case UI_CONN_PWR_FAULT: return DISPLAY_RED;
         case UI_CONN_UNKNOWN: break;
     }
     return DISPLAY_GREY;
