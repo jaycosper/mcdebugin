@@ -2,8 +2,8 @@
 
 Parts to test the link between the STM32 handheld (Nucleo-F429ZI, `mcdebugin-stm32`) and the
 Efinix **Trion T20 BGA256 Development Kit (T20F256C-DK)**, and to build a prototype pod. Every part
-is hand-solderable: through-hole, SOT-23, or SOIC on a SOIC-to-DIP adapter. There are no BGA, DFN
-or QFN parts. Import `bench-bom.csv` into DigiKey's or Mouser's BOM tool for live stock and prices.
+is hand-solderable: through-hole, SOT-23, SOIC on a SOIC-to-DIP adapter, or a ready-made breakout
+board. There are no BGA, DFN or QFN parts. Import `bench-bom.csv` into DigiKey's or Mouser's BOM tool for live stock and prices.
 Stock below is from 2026-12-05 search snapshots, not live pages.
 
 Kit facts are from the Efinix *Trion T20 BGA256 Development Kit User Guide*, T20F256-DK-UG v1.9
@@ -12,10 +12,10 @@ Kit facts are from the Efinix *Trion T20 BGA256 Development Kit User Guide*, T20
 
 ## How the pieces fit
 
-- **The kit stands in for the pod's FPGA.** It has a T20F256C (same Trion family and logic as the
-  pod's T13F169I4, bigger package), an FT2232H for USB programming (no separate cable), a 32 Mbit
+- **The kit stands in for the pod's FPGA.** It has a T20F256C (same Trion T20 die and logic as the
+  pod's T20F169I4, bigger package), an FT2232H for USB programming (no separate cable), a 32 Mbit
   SPI flash, and 50 MHz and 74.25 MHz oscillators. It replaces the pod's oscillator, regulators,
-  SPI flash and programming parts. It doesn't test the T13F169 pin plan.
+  SPI flash and programming parts. It doesn't test the T20F169 pin plan.
 - **Kit headers** (user guide Table 1):
   - **H2**, 36 pins, banks 1D/1E: 31 GPIO; VCCIO set by a shunt on H8.
   - **H4**, 36 pins, banks 1B/1C: 31 GPIO; VCCIO set by a shunt on H7.
@@ -28,7 +28,7 @@ Kit facts are from the Efinix *Trion T20 BGA256 Development Kit User Guide*, T20
     translators.**
 - **The link can now be real LVDS on the FPGA side.** The kit's CON3/CON4 are true LVDS, with
   on-chip 100 Ω receive termination, so no kit-side SN65LVDS180 is needed. Use the same LVDS
-  resources as the T13 pin plan (`efinix/pins_t13f169.csv`):
+  resources as the pod pin plan (`efinix/pins_t20f169.csv`):
   - link RX: `GPIOB_RXP12/RXN12`, CON3 pins 9/7;
   - probe: `GPIOB_RXP10/RXN10`, CON3 pins 19/17;
   - link TX: `GPIOB_TXP09/TXN09`, CON4 pins 23/21.
@@ -41,27 +41,32 @@ Kit facts are from the Efinix *Trion T20 BGA256 Development Kit User Guide*, T20
 - **Step 2, LVDS (section B):** an SN65LVDS180 on the handheld side only, with a Cat5e cable to the
   kit's CON3/CON4 through an RJ45 breakout. The kit side runs the same LVDS blocks as the real pod.
   **Option (section B2):** a full-featured USB-C cable on 24-pin USB-C breakouts instead of RJ45.
-- **Prototype pod (section C):** the five SN74LVC245A and the 74LVC1T45 as designed
-  (`pod-hardware.md`), on perfboard. The board connects to the kit's H4 and H2 with two 36-way
-  ribbons and plugs into the target's Z80 socket through a short ribbon with a DIP-40 plug.
-  - Pin count: 50 kit pins needed (38 target + 11 translator controls + the power comparator). H4
-    and H2 give 62.
-  - Suggested split:
+- **Prototype pod (section C):** the translators, I/O expander, ADC and `/RESET` driver as designed
+  for the T20F169 pod (`pod-hardware.md`, "T20F169 pod board"), on perfboard: six SN74LVC245A
+  (U5 split into the bus-group controls `/MREQ /IORQ /RD /WR` and the always-driven `/M1 /RFSH
+  /HALT /BUSACK`), the 74LVC1T45 for CLK, a TCA9554 expander (same register map as the pod's
+  TCA6408A), an ADS1015 breakout and a 74LVC1G07. The board connects to the kit's H4 and H2 with
+  two 36-way ribbons and plugs into the target's Z80 socket through a short ribbon with a DIP-40
+  plug.
+  - Pin count: 45 kit pins (38 target + 5 translator controls + I2C SCL/SDA). H4 and H2 give 62.
+  - Split (`efinix/pins_t20f256_dk.csv`):
     - H4 (31): A0–A15, D0–D7, /M1 /MREQ /IORQ /RD /WR /RFSH /HALT;
-    - H2: /BUSACK, CLK, /WAIT /INT /NMI /BUSREQ /RESET, DIR ×5, OE_n ×5, CLK DIR, power good; 11 spare.
+    - H2: /BUSACK, CLK, /WAIT /INT /NMI /BUSREQ /RESET, I2C SCL (H2.12) and SDA (H2.13), data DIR
+      and OE_n (H2.14, H2.15), shared bus/control DIR (H2.17), bus OE_n (H2.18), control OE_n
+      (H2.19); H2.20–24 and 25–34 spare.
   - Keep `GPIOL_74` (H2.3, the PLL input) free. `GPIOL_69`/`GPIOL_70` (H2.8/H2.7) are CBSEL
-    straps, as on the T13: use them only for translator-buffered inputs.
-- **Target power:** Trion has no ADC, so a comparator replaces the MAX 10 ADC, as in
-  `efinix/src/top_efx.sv`. Its output goes high when target +5 V is above about 4.5 V. Run the
-  comparator from the kit's 3.3 V (H3 pin 1 or 2):
-  - push-pull output, so an unpowered target reads low;
-  - TL431 reference;
-  - divider: 8.06 kΩ (target +5 V to the + input), 10 kΩ (+ input to GND).
-
-  `top_efx` requires 10 ms of high before it reports power good, so hysteresis is optional (1 MΩ
-  from the output to the + input).
-- **Power:** USB alone (500 mA) should cover the FPGA and the comparator; the translators run from
-  the target. The kit ships without a DC adapter. Add a 5 V supply for CON1 only if needed; get the
+    straps, as on the pod: use them only for translator-buffered inputs.
+- **I2C (I/O expander and ADC):** both from the kit's 3.3 V (H3 pin 1 or 2), 4.7 kΩ pull-ups to
+  3.3 V on SCL and SDA (the Adafruit board has its own 10 kΩ pull-ups too; fine in parallel).
+  - TCA9554 at 0x20 (A2–A0 to GND), pins as on the pod: P0 U6 OE_n (10 kΩ pull-up to VXL), P1 CLK
+    DIR (10 kΩ pull-down), P2 the 74LVC1G07 input (10 kΩ pull-down; its open-drain output to the
+    target `/RESET`), P3–P7 unconnected. Its `/RESET` pin to 3.3 V through 10 kΩ.
+  - ADS1015 at 0x48 (ADDR to GND, the breakout's default), AIN0 from the target +5 V through 20 kΩ
+    with 10 kΩ to GND (5.5 V → 1.83 V; `top_efx` reads ±2.048 V full scale).
+  - `top_efx` needs 10 ms of good readings (≥ 4.5 V) before it enables the translators, as on the
+    pod. **Without the ADC the translators never turn on.**
+- **Power:** USB alone (500 mA) should cover the FPGA, the expander and the ADC; the translators run
+  from the target. The kit ships without a DC adapter. Add a 5 V supply for CON1 only if needed; get the
   jack size from the kit schematic.
 
 ## A. Step 1: direct 3.3 V link
@@ -126,28 +131,30 @@ reply, turn one plug over. Everything else is orientation-proof as wired above.
 
 What the product version would add (`pod-hardware.md` decision 10 option): handheld Rp and pod Rd on
 CC, so the handheld turns on cable +5 V only when it sees a pod (pod detect, and no +5 V into a
-laptop or charger), a second pod LVDS TX, the second handheld probe driver, and low-capacitance ESD
+laptop or charger), a second pod LVDS TX (on the pod: a 1:2 LVDS buffer after the one FPGA TX, so
+no extra FPGA pins), the second handheld probe driver, and low-capacitance ESD
 arrays at both connectors.
 
 ## C. Prototype pod: translators and target interface
 
 | Qty | Part | Package | Notes |
 |-----|------|---------|-------|
-| 6 | TI SN74LVC245ADWR (Mouser: SN74LVC245ADW, tube) | SOIC-20 | U2–U6 + 1 spare |
-| 6 | Chip Quik PA0008 | SOIC-20 → DIP-20 adapter | |
+| 7 | TI SN74LVC245ADWR (Mouser: SN74LVC245ADW, tube) | SOIC-20 | U2–U6 with U5 split in two, + 1 spare |
+| 7 | Chip Quik PA0008 | SOIC-20 → DIP-20 adapter | |
 | 2 | TI SN74LVC1T45DBVR | SOT-23-6 | U7 (CLK) + spare |
-| 2 | Chip Quik PA0085 | SOT-23-6 → DIP-6 adapter | |
+| 4 | Chip Quik PA0085 | SOT-23-6 → DIP-6 adapter | Also takes the SOT-23-5 74LVC1G07 (check the footprint) |
+| 2 | TI SN74LVC1G07DBVR | SOT-23-5 | Open-drain `/RESET` driver (5.5 V tolerant output) + spare |
+| 2 | TI TCA9554DWR | SOIC-16 | I2C I/O expander + spare (PCA9554 register map, as the pod's TCA6408A) |
+| 2 | SOIC-16 → DIP-16 adapter | – | For the TCA9554 |
+| 1 | Adafruit 1083 (ADS1015 breakout) | breakout | Target +5 V measurement |
+| 2 | 20 kΩ 1 % ¼ W (Yageo MFR-25FBF52-20K) | through hole | ADC divider top (10 kΩ bottom from the 10 kΩ stock) |
+| 2 | 4.7 kΩ ¼ W (Yageo MFR-25FBF52-4K7) | through hole | I2C pull-ups |
 | 2 | Microchip MCP1700-3302E/TO | TO-92 | VXL 3.3 V from the target +5 V |
 | 50 | 33 Ω ¼ W (Yageo MFR-25FBF52-33R) | through hole | Series, target side (38 used) |
 | 2 | Bourns 4609X-101-103LF | SIP-9, 8 × 10 kΩ bussed | D0–D7 pull-ups to target +5 V |
 | 2 | Bourns 4606X-101-473LF | SIP-6, 5 × 47 kΩ bussed | /WAIT /INT /NMI /BUSREQ /RESET pull-ups |
-| 10 | 10 kΩ ¼ W | through hole | OE_n pull-ups to VXL (5), CLK DIR pull-down, comparator divider, spares |
+| 10 | 10 kΩ ¼ W | through hole | OE_n pull-ups to VXL (6), CLK DIR and `/RESET` driver pull-downs, ADC divider, expander `/RESET` |
 | 2 | 1 kΩ ¼ W | through hole | VXL bleeder |
-| 2 | Microchip MCP6541-I/P | DIP-8 | Target-power comparator (push-pull, rail-to-rail in) + spare |
-| 2 | TI TL431ACLP | TO-92 | 2.495 V comparator reference + spare |
-| 4 | 8.06 kΩ 1 % ¼ W (Yageo MFR-25FBF52-8K06) | through hole | Comparator divider (4.5 V threshold) |
-| 2 | 330 Ω ¼ W (Yageo MFR-25FBF52-330R) | through hole | TL431 bias from 3.3 V |
-| 2 | 1 MΩ ¼ W (Yageo MFR-25FBF52-1M) | through hole | Optional comparator hysteresis |
 | 17 | 100 nF ceramic, radial (KEMET C320C104K5R5TA) | through hole | One per IC and spares |
 | 4 | 1 µF ceramic, radial (KEMET C330C105K5R5TA) | through hole | MCP1700 input/output |
 | 2 | 10 µF, radial | through hole | Target +5 V and VXL bulk |
@@ -169,14 +176,14 @@ ribbons short.
 | Qty | Part | Notes |
 |-----|------|-------|
 | 1 | Efinix T20F256C-DK (Trion T20 BGA256 Development Kit) | Future Electronics ~$186, 20-week factory lead on 2026-12-05; check DigiKey (regional prices varied) and Mouser |
-| 5 | Efinix T13F169I4 | Pod FPGA, for the real board; ~$9.98 at DigiKey, ~10k in stock (snapshot). Not needed for the bench |
+| 5 | Efinix T20F169I4 | Pod FPGA, for the real board (price and stock not checked yet; the T13F169I4 was ~$9.98 at DigiKey). Not needed for the bench |
 
 ## Ordering
 
 **Order from DigiKey (one cart).** It lists the Chip Quik adapters and the Adam Tech DIP plug, which
 did not turn up at Mouser. The main ICs were in stock there on 2026-12-05. These weren't confirmed
 at either distributor: the Bourns SIPs, the Sullins headers, the 3M 89136-0101 (DigiKey showed an
-8–12 week lead), the MCP6541-I/P and the TL431ACLP. The BOM-tool import will show their status.
+8–12 week lead), and the parts added on 2026-12-06 (TCA9554DWR, SN74LVC1G07DBVR, Adafruit 1083). The BOM-tool import will show their status.
 
 | Part | DigiKey (snapshot) | Mouser (snapshot) |
 |------|--------------------|-------------------|
@@ -185,7 +192,7 @@ at either distributor: the Bourns SIPs, the Sullins headers, the 3M 89136-0101 (
 | SN74LVC1T45DBVR | ~45,000 | listed (595-SN74LVC1T45DBVR), count not found |
 | MCP1700-3302E/TO | 3,379, $0.50 | ~9,700–14,000 (aggregator) |
 | Chip Quik PA0008 | 316, $4.69 | not found |
-| T13F169I4 | ~10k, $9.98 | not checked |
+| T13F169I4 (the earlier pod choice) | ~10k, $9.98 | not checked |
 
 If DigiKey shows the SN74LVC245ADWR on backorder, buy the SN74LVC245ADW (tube) from Mouser. The
 passives, headers and cables are commodity parts; substitute freely.

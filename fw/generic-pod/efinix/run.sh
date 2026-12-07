@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Efinity compile of the pod (top_efx + T80pa) for a Trion T13F169I4 (efinix/README.md).
+# Efinity compile of the pod (top_efx + T80pa) for a Trion T20F169I4 (efinix/README.md).
 # Needs Efinity: either source <efinity>/bin/setup.sh first, or set EFINITY_HOME to the release
 # directory (the one containing bin/efx_run).
 # Extra arguments go to make_project.py and make_peri.py, e.g.  ./run.sh --board t20dk (T20 BGA256
-# Development Kit) or ./run.sh --device T20F169 --name pod_t20
+# Development Kit) or ./run.sh --device T13F169 --name pod_t13 (the smaller part, same pins)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 make -C "$here/.." version >/dev/null
 "$here/fetch_t80.sh"
-name=pod_t13
+name=pod_t20
 for ((i = 1; i <= $#; i++)); do
     j=$((i + 1))
     [ "${!i}" = --board ] && [ "${!j:-}" = t20dk ] && name=pod_t20dk

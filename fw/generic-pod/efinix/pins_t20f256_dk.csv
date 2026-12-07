@@ -41,17 +41,11 @@ i_tgt_busreq_n_in,C5,"input, I/O reg",H2.10
 i_tgt_wait_n_in,C7,"input, I/O reg",H2.7
 i_tgt_int_n_in,D7,"input, I/O reg",H2.8
 i_tgt_reset_n_in,A8,"input, I/O reg",H2.11
-o_xlat_dir[0],B7,output,H2.14
-o_xlat_dir[1],A7,output,H2.15
-o_xlat_dir[2],E5,output,H2.17
-o_xlat_dir[3],B5,output,H2.18
-o_xlat_dir[4],C6,output,H2.19
-o_xlat_oe_n[0],A4,output,H2.20
-o_xlat_oe_n[1],E6,output,H2.21
-o_xlat_oe_n[2],A3,output,H2.22
-o_xlat_oe_n[3],D6,output,H2.23
-o_xlat_oe_n[4],E4,output,H2.24
-i_tgt_pwr_comp,A6,input,H2.12
-o_clk_dir,B6,output,H2.13
+o_xlat_dir_d,B7,output,H2.14
+o_xlat_oe_n_d,A7,output,H2.15
+o_xlat_dir_bus,E5,output,H2.17
+o_xlat_oe_n_bus,B5,output,H2.18
+o_xlat_oe_n_ctl,C6,output,H2.19
 o_led_n,D14,output,LED D3
-o_t80_obs,E13,output,LED D4
+i2c_scl,A6,"inout, open drain",H2.12
+i2c_sda,B6,"inout, open drain",H2.13

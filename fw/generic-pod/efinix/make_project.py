@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Write the Efinity project file pod_t13.xml for the trial (efinix/README.md).
+"""Write the Efinity project file (pod_t20.xml for the pod) for top_efx (efinix/README.md).
 
-Usage: make_project.py [--board t13|t20dk] [--device T13F169] [--grade I4] [--name pod_t13]
+Usage: make_project.py [--board pod|t20dk] [--device T20F169] [--grade I4] [--name pod_t20]
 
---board picks the defaults: t13 = the pod (T13F169, I4, pod_t13); t20dk = the Trion T20 BGA256
+--board picks the defaults: pod = the pod board (T20F169, I4, pod_t20); t20dk = the Trion T20 BGA256
 Development Kit (T20F256, C4, pod_t20dk).
 
 The project format is Efinity's XML (efx:project); checked against the schema shipped with
@@ -17,8 +17,8 @@ here = pathlib.Path(__file__).resolve().parent
 root = here.parent  # fw/generic-pod
 
 ap = argparse.ArgumentParser()
-BOARDS = {"t13": ("T13F169", "I4", "pod_t13"), "t20dk": ("T20F256", "C4", "pod_t20dk")}
-ap.add_argument("--board", choices=BOARDS, default="t13")
+BOARDS = {"pod": ("T20F169", "I4", "pod_t20"), "t20dk": ("T20F256", "C4", "pod_t20dk")}
+ap.add_argument("--board", choices=BOARDS, default="pod")
 ap.add_argument("--device")
 ap.add_argument("--grade")
 ap.add_argument("--name")
@@ -58,7 +58,7 @@ xml = f"""<?xml version="1.0" encoding="UTF-8"?>
     </efx:design_info>
     <efx:constraint_info>
         <efx:sdc_file name={quoteattr(str(here / "interface" / (args.name + ".pt.sdc")))}/>
-        <efx:sdc_file name={quoteattr(str(here / "pod_t13.sdc"))}/>
+        <efx:sdc_file name={quoteattr(str(here / "pod_trion.sdc"))}/>
         <efx:inter_file name=""/>
     </efx:constraint_info>
     <efx:sim_info/>

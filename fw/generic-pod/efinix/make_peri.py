@@ -2,10 +2,11 @@
 """Write the Interface Designer file <name>.peri.xml for top_efx (efinix/README.md).
 
 Run with Efinity's Python (source <efinity>/bin/setup.sh; run.sh does this):
-    make_peri.py [--board t13|t20dk] [--device ...] [--name ...] [--pins pins.csv]
+    make_peri.py [--board pod|t20dk] [--device ...] [--name ...] [--pins pins.csv]
 
 Boards:
-  t13    the pod: T13F169 (pod_t13, pins_t13f169.csv). Pin plan below, from pools of balls.
+  pod    the pod board: T20F169 (pod_t20, pins_t20f169.csv). Pin plan below, from pools of balls.
+         The T13F169 has the same package and die map (--device T13F169).
   t20dk  the Trion T20 BGA256 Development Kit: T20F256 (pod_t20dk, pins_t20f256_dk.csv), wired
          as in docs/bench-bom.md: Z80 bus on header H4, translator controls and CPU inputs on
          H2, LVDS on CON3/CON4, status on user LEDs. Header pins from the kit user guide
@@ -17,9 +18,10 @@ What it sets up (both boards):
     (TX09); no (de)serializer, so the core sees one bit each, as on MAX 10.
   - Every target pin bidirectional (Trion has no core tri-states): <bus>_in / _out / _oe core ports
     with the I/O-cell input, output and OE registers on sys_clk (top_pod's FAST_*_REGISTER).
-  - Translator DIR/OE_n (unregistered pads, fabric registers) and the status pins.
+  - Translator DIR/OE_n (five, unregistered pads from fabric registers), the I2C pair to the I/O
+    expander and ADC (open drain: inout, output tied low, OE pulls the line), and the LED.
 
-Interface Designer's design check must pass (for the T13 it enforces the LVTTL-to-LVDS spacing
+Interface Designer's design check must pass (for the F169 it enforces the LVTTL-to-LVDS spacing
 rule in bank 4). The ball list is written to --pins.
 """
 import argparse
@@ -36,11 +38,11 @@ from api_service.design import DesignAPI  # noqa: E402
 
 here = pathlib.Path(__file__).resolve().parent
 BOARDS = {
-    "t13": ("T13F169", "pod_t13", "pins_t13f169.csv"),
+    "pod": ("T20F169", "pod_t20", "pins_t20f169.csv"),
     "t20dk": ("T20F256", "pod_t20dk", "pins_t20f256_dk.csv"),
 }
 ap = argparse.ArgumentParser()
-ap.add_argument("--board", choices=BOARDS, default="t13")
+ap.add_argument("--board", choices=BOARDS, default="pod")
 ap.add_argument("--device")
 ap.add_argument("--name")
 ap.add_argument("--pins")
@@ -76,7 +78,7 @@ if kit:
 else:
     OSC_PIN, PLL_RES, EXT_CLK = "GPIOL_74", "PLL_TL0", "EXT_CLK0"  # GPIOL_74_PLLIN0
 
-# LVDS pairs at the row ends, so the T13's spacing rule costs as few balls as possible:
+# LVDS pairs at the row ends, so the F169's spacing rule costs as few balls as possible:
 # link RX on RX12, probe on RX10 (the CLK0 pair can only be an LVDS PLL reference),
 # link TX on TX09. Kit: CON3 pins 9/7 (RX12 P/N), 19/17 (RX10), CON4 pins 23/21 (TX09).
 LVDS_RX = {"link_rx": ("GPIOB_RX12", "i_link_rx", "CON3.9/7"), "probe": ("GPIOB_RX10", "i_probe", "CON3.19/17")}
@@ -111,13 +113,11 @@ if kit:
     kit_map["tgt_c[7]"] = ("H2", 4)  # /BUSACK
     for sig, pin in (("i_tgt_clk_in", 5), ("i_tgt_wait_n_in", 7), ("i_tgt_int_n_in", 8),
                      ("i_tgt_nmi_n_in", 9), ("i_tgt_busreq_n_in", 10), ("i_tgt_reset_n_in", 11),
-                     ("i_tgt_pwr_comp", 12), ("o_clk_dir", 13)):
+                     ("i2c_scl", 12), ("i2c_sda", 13), ("o_xlat_dir_d", 14), ("o_xlat_oe_n_d", 15),
+                     ("o_xlat_dir_bus", 17), ("o_xlat_oe_n_bus", 18), ("o_xlat_oe_n_ctl", 19)):
         kit_map[sig] = ("H2", pin)
-    for i, pin in enumerate((14, 15, 17, 18, 19)):
-        kit_map[f"o_xlat_dir[{i}]"] = ("H2", pin)
-    for i, pin in enumerate((20, 21, 22, 23, 24)):
-        kit_map[f"o_xlat_oe_n[{i}]"] = ("H2", pin)
-    LEDS = {"o_led_n": ("GPIOR_104", "LED D3"), "o_t80_obs": ("GPIOR_105", "LED D4")}
+    # H2.20-24 are free since the expander took the slow signals
+    LEDS = {"o_led_n": ("GPIOR_104", "LED D3")}
 
     def place(_category, sig):
         if sig in LEDS:
@@ -171,8 +171,9 @@ else:
     ORDER = {
         "bus": ("b4_out", "side"),
         "tgt_in": ("b4_in", "strap", "side"),
+        "clk": ("side",),  # output-capable, in case the pod ever drives the target CLK
         "out": ("side",),
-        "in": ("b4_in", "side"),
+        "io": ("side",),
     }
 
     def place(category, _sig):
@@ -246,38 +247,36 @@ for bus, width in (("tgt_a", 16), ("tgt_d", 8), ("tgt_c", 8)):
         d.assign_pkg_pin(m, bl)
         pins.append((f"{bus}[{bit}]", bl, "inout, I/O regs", conn))
 
-# Target inputs (CLK and the Z80 inputs): input register only. CLK first, so it gets a bank-4 ball.
+# Target inputs (CLK and the Z80 inputs): input register only. CLK goes on a side-bank ball, which
+# can also drive (requirements.md section 9 item 12); bank 4A has no output budget left.
 for sig in ("clk", "nmi_n", "busreq_n", "wait_n", "int_n", "reset_n"):
     port = f"i_tgt_{sig}_in"
     g = d.create_input_gpio(f"tgt_{sig}")
     d.set_property(g, {"IN_PIN": port, "IN_REG": "REG", "IN_CLK_PIN": SYS_CLK})
-    bl, conn = place("tgt_in", port)
+    bl, conn = place("clk" if sig == "clk" else "tgt_in", port)
     d.assign_pkg_pin(g, bl)
     pins.append((port, bl, "input, I/O reg", conn))
 
 # Translator control: unregistered pads, driven by top_efx's fabric registers, whose power-up
 # value is "translators off" (OE_n high). The GPIO output registers power up at 0, which would
 # enable the translators until sys_clk runs.
-for bus, port in (("xlat_dir", "o_xlat_dir"), ("xlat_oe_n", "o_xlat_oe_n")):
-    g = d.create_output_gpio(bus, 4, 0)
-    d.set_property(g, {"OUT_PIN": port})
-    for bit, m in enumerate(d.get_bus_gpio(g)):
-        bl, conn = place("out", f"{port}[{bit}]")
-        d.assign_pkg_pin(m, bl)
-        pins.append((f"{port}[{bit}]", bl, "output", conn))
-
-# Unregistered single pins
-for name, mode in (
-    ("i_tgt_pwr_comp", "in"),
-    ("o_clk_dir", "out"),
-    ("o_led_n", "out"),
-    ("o_t80_obs", "out"),
-):
-    g = d.create_output_gpio(name) if mode == "out" else d.create_input_gpio(name)
-    d.set_property(g, {"OUT_PIN": name} if mode == "out" else {"IN_PIN": name})
-    bl, conn = place(mode, name)
+# Groups: data (DIR, OE_n), bus = A0-A15 + /MREQ /IORQ /RD /WR (OE_n), control = /M1 /RFSH /HALT
+# /BUSACK (OE_n), one DIR shared by bus and control. U6 (CPU inputs): OE_n on the I/O expander.
+for name in ("o_xlat_dir_d", "o_xlat_oe_n_d", "o_xlat_dir_bus", "o_xlat_oe_n_bus", "o_xlat_oe_n_ctl",
+             "o_led_n"):
+    g = d.create_output_gpio(name)
+    d.set_property(g, {"OUT_PIN": name})
+    bl, conn = place("out", name)
     d.assign_pkg_pin(g, bl)
-    pins.append((name, bl, "output" if mode == "out" else "input", conn))
+    pins.append((name, bl, "output", conn))
+
+# I2C (I/O expander, ADC): open drain with board pull-ups; no I/O registers
+for name in ("i2c_scl", "i2c_sda"):
+    g = d.create_inout_gpio(name)
+    d.set_property(g, {"IN_PIN": f"i_{name}_in", "OUT_PIN": f"o_{name}_out", "OE_PIN": f"o_{name}_oe"})
+    bl, conn = place("io", name)
+    d.assign_pkg_pin(g, bl)
+    pins.append((name, bl, "inout, open drain", conn))
 
 ok = d.check_design()
 d.save()
