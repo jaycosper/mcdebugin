@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "mcdebugin") (type "KiCad") (uri "${KIPRJMOD}/lib/mcdebugin.kicad_sym") (options "") (descr "McDebugin project symbols"))
+)
