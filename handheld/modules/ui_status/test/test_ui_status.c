@@ -1,3 +1,5 @@
+#include <string.h>
+
 #include "crc32_mpeg2.h"
 #include "fake_pod.h"
 #include "mcd_test.h"
@@ -92,6 +94,63 @@ static void test_link_off(void) {
 }
 
 // Title bar is drawn inverted (ink background) on a monochrome display; rows 1-5 are not.
+// Pod power states: the model reads pod_power_t's fields only, so set them directly.
+static void test_pod_power_states(void) {
+    static pod_power_t pw;
+    memset(&pw, 0, sizeof pw);
+    setup(false);
+    ui.power = &pw;
+    pw.mode = POD_POWER_MODE_AUTO;
+    TEST_ASSERT(ui_status_poll(&ui, 0, true));
+    TEST_ASSERT_EQ_INT(UI_CONN_POD_OFF, ui.conn);
+    TEST_ASSERT_EQ_INT(0, ui.polls);  // not polled while unpowered
+    ui_status_lines(&ui, lines);
+    TEST_ROW(0, "POD OFF   real");
+    TEST_ROW(1, "no pod on");
+    TEST_ASSERT(strcmp(ui_power_str(&ui), "off (auto)") == 0);
+    TEST_ASSERT(!ui_status_poll(&ui, 1000, true));  // no change
+
+    pw.mode = POD_POWER_MODE_OFF;
+    ui_status_lines(&ui, lines);
+    TEST_ROW(1, "pod power off:");
+    TEST_ROW(2, "'power auto'");
+
+    pw.fault = true;
+    TEST_ASSERT(ui_status_poll(&ui, 2000, true));
+    TEST_ASSERT_EQ_INT(UI_CONN_PWR_FAULT, ui.conn);
+    ui_status_lines(&ui, lines);
+    TEST_ROW(0, "PWR FAULT real");
+    TEST_ROW(1, "cable +5V");
+    TEST_ASSERT(strcmp(ui_power_str(&ui), "FAULT") == 0);
+
+    // powered and detected: polls straight away
+    pw.fault = false;
+    pw.mode = POD_POWER_MODE_AUTO;
+    pw.on = true;
+    pw.detected = true;
+    TEST_ASSERT(ui_status_poll(&ui, 3000, true));
+    TEST_ASSERT_EQ_INT(UI_CONN_OK, ui.conn);
+    TEST_ASSERT(strcmp(ui_power_str(&ui), "on (auto)") == 0);
+
+    // detected but silent: most likely a USB 2.0-only cable
+    pod.drop_responses = 1000;
+    TEST_ASSERT(ui_status_poll(&ui, 3000 + UI_STATUS_POLL_US, true));
+    TEST_ASSERT_EQ_INT(UI_CONN_NO_REPLY, ui.conn);
+    ui_status_lines(&ui, lines);
+    TEST_ROW(4, "use a full-");
+    TEST_ROW(5, "featured cable");
+}
+
+// The fake pod ignores pod power.
+static void test_pod_power_ignored_for_fake(void) {
+    static pod_power_t pw;
+    memset(&pw, 0, sizeof pw);
+    setup(true);
+    ui.power = &pw;
+    TEST_ASSERT(ui_status_poll(&ui, 0, false));
+    TEST_ASSERT_EQ_INT(UI_CONN_OK, ui.conn);
+}
+
 static void test_draw_mono(void) {
     setup(false);
     ui_status_poll(&ui, 0, true);
@@ -183,6 +242,8 @@ int main(void) {
     RUN_TEST(test_no_reply_then_back);
     RUN_TEST(test_never_answered);
     RUN_TEST(test_link_off);
+    RUN_TEST(test_pod_power_states);
+    RUN_TEST(test_pod_power_ignored_for_fake);
     RUN_TEST(test_draw_mono);
     RUN_TEST(test_draw_scaled);
     RUN_TEST(test_draw_margins);

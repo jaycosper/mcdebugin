@@ -35,6 +35,7 @@ Modules:
 | `pod_cmd` | typed v0.2 commands (status, mode, idle, pins, clock, bus config, READ/WRITE/FILL, tests and loops, pin short test, signatures, ECHO), error responses |
 | `cli` | debug command line: status, mode, clock, bus, rd/wr/fill, ramtest, romcrc, loops, idle, pins, pst, sig, echo |
 | `pod_bringup` | bring-up tests (§7): CRC vectors, ECHO, random round trips, fault recovery, command checks |
+| `pod_power` | pod power: cable +5 V load switch, USB-C pod detect on CC (Rp/Rd), power-up/down order, fault latch |
 | `display` | display interface (`display_t`: fill, 1-bit blit, flush), 5x7 font text, 1-bit page framebuffer, panel bus type |
 | `st7796` | 3.5" ST7796S TFT driver (480 × 320, RGB565, direct drawing) on a `display_bus_t` |
 | `ui_status` | display model: polls the pod every 0.5 s (status, clock, pins ×8, test, idle); compact status screen |
@@ -61,7 +62,8 @@ make clean                # rm _build;  make distclean also removes .deps (fetch
 ```
 
 Options: `GENERATOR="Unix Makefiles"` (default Ninja), `ARM_TOOLCHAIN_DIR=<dir with
-arm-none-eabi-gcc>`, `SANITIZE=OFF`, `PROBE=jlink|stlink`, `JLINK_SERIAL=<sn>`. They are cached in
+arm-none-eabi-gcc>`, `SANITIZE=OFF`, `PROBE=jlink|stlink`, `JLINK_SERIAL=<sn>`,
+`DISPLAY_PANEL=st7796|none`, `POD_POWER=on|auto` (pod power mode at boot). They are cached in
 the build tree until `make clean` (`make flash PROBE=...` updates the cache).
 
 Flashing: this board's on-board probe runs **SEGGER J-Link OB** firmware (USB `1366:0105`), so the
@@ -90,6 +92,9 @@ the PLL against TIM2. First run on this board (2026-12-01): 180000000 cycles/s, 
 | Pod link TX (USART6_TX) | PG14 | CN10 D1 |
 | Pod link RX (USART6_RX, pull-up) | PG9 | CN10 D0 |
 | Console (USART3, 115200 8N1) | PD8/PD9 | ST-LINK virtual COM port |
+| Pod power: load switch EN (10 kΩ pull-down) | PE13 | CN10 D3 |
+| Pod power: load switch FLT (pull-up, low = fault) | PE11 | CN10 D5 |
+| Pod detect: CC1 / CC2 (ADC1, 56 kΩ Rp to 3.3 V each) | PA3 / PC0 | CN9 A0 / A1 |
 
 USART6 runs at exactly 10 Mbit/s (`OVER8 = 1`, PCLK2 = 90 MHz). The pod dev kit (EK-10M08E144)
 takes the link as a 3.3 V UART on its Arduino header: Nucleo D1 (PG14) → kit D0, kit D1 → Nucleo
@@ -104,6 +109,15 @@ then report FAIL, because the loopback echoes the bad messages and has no comman
 First loopback run on this board (2026-12-05, b472cd7): tests 1, 2 and 6 pass (8-byte ECHO
 round trip 14.56 µs average), 4 and 5 fail as expected, and `soak` ran 26,000 random ECHOs with no
 errors.
+
+Pod power (`modules/pod_power`, `docs/hw-spec.md` §1.8): the image switches the cable +5 V
+through a load switch and keeps the link driver on whenever the pod is powered (the pod has no
+LVDS fail-safe). `power on` (the default at boot, `POD_POWER=on`) powers it regardless of the
+cable, which suits the bench: the dev kit has its own supply and no CC wiring. `power auto`
+(`POD_POWER=auto`) powers it only while a pod's Rd shows on a USB-C CC line; it needs the two 56 kΩ
+Rp resistors (floating CC pins read about 1 V, which looks like a pod). `power off` turns it off;
+`link off` is refused while the pod is powered. A load-switch fault turns the power off until the
+next `power` mode command. The bring-up tests are skipped while the pod is off.
 
 `make flash` (the `handheld` image) prints:
 1. CRC unit against the spec's test vectors and against the software CRC
@@ -135,6 +149,7 @@ for decimal); a bus address is `[io:|m1:]addr[!]` (`!` = same address every cycl
 > romcrc 0 1fff 3         window; then: sig (HP 4-character form, stable/unstable)
 > sig
 > bringup | soak | stats | link [on|off] | rate [pins|status|echo]
+> power auto            pod power: auto (USB-C pod detect), on, off; "power" shows EN, FLT, CC
 > screen z80            display: Z80 pin monitor (screen home: status)
 > lcd test              TFT colour bars (lcd rotate/bgr/invert/init)
 > pod fake              switch to the on-chip fake pod (demo data); pod real switches back
@@ -161,7 +176,8 @@ driver interface and is chosen at build time (`make build DISPLAY_PANEL=st7796|n
 st7796); layering and how to add a
 panel: `docs/display.md`. Between commands the board sends GET_STATUS
 every 0.5 s and redraws (nothing is printed; `stats` counts these sends too). The title bar reads
-CONNECTED, NO POD (time-out), LINK ERROR (bad or error response), LINK OFF (`link off`) or WAITING,
+CONNECTED, NO POD (time-out), LINK ERROR (bad or error response), LINK OFF (`link off`), POD OFF
+(pod power off, or no pod on the USB-C cable in `power auto`), PWR FAULT (load switch fault) or WAITING,
 then `real` or `fake`; below it come the pod type and firmware, mode, clock source, target +5 V,
 and the pod's link error count (counted from the end of the last bring-up run, whose fault tests
 make the pod drop 4 commands on purpose; `status` says "since bring-up"). While the pod is not answering, the rows show the result, how long

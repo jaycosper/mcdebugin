@@ -8,7 +8,8 @@
 #   SANITIZE=OFF               host build without sanitizers
 #   PROBE=jlink|stlink         on-board probe firmware for flash targets (default jlink)
 #   JLINK_SERIAL=<sn>          pick one J-Link when several are connected
-#   DISPLAY_PANEL=st7796|none          display panel in the firmware (default st7796, docs/display.md)
+#   DISPLAY_PANEL=st7796|none  display panel in the firmware (default st7796, docs/display.md)
+#   POD_POWER=on|auto          pod power mode at boot (default on; auto = USB-C pod detect on CC)
 
 HOST_DIR   := _build/host
 TARGET_DIR := _build/target
@@ -17,7 +18,8 @@ GENERATOR  ?= Ninja
 HOST_ARGS   := $(if $(SANITIZE),-DMCD_SANITIZE=$(SANITIZE))
 PROBE_ARGS  := $(if $(PROBE),-DMCD_PROBE=$(PROBE)) \
                $(if $(JLINK_SERIAL),-DMCD_JLINK_SERIAL=$(JLINK_SERIAL)) \
-               $(if $(DISPLAY_PANEL),-DMCD_DISPLAY=$(DISPLAY_PANEL))
+               $(if $(DISPLAY_PANEL),-DMCD_DISPLAY=$(DISPLAY_PANEL)) \
+               $(if $(POD_POWER),-DMCD_POD_POWER=$(POD_POWER))
 TARGET_ARGS := -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/scripts/toolchain-arm-none-eabi.cmake \
                $(if $(ARM_TOOLCHAIN_DIR),-DARM_TOOLCHAIN_DIR=$(ARM_TOOLCHAIN_DIR)) $(PROBE_ARGS)
 

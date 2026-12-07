@@ -21,22 +21,26 @@
 
 #include "display.h"
 #include "pod_cmd.h"
+#include "pod_power.h"
 
 #define UI_STATUS_POLL_US 500000u
 #define UI_STATUS_ROWS    6
 #define UI_STATUS_COLS    14
 
 typedef enum {
-    UI_CONN_UNKNOWN,   // not polled yet
-    UI_CONN_OK,        // last GET_STATUS answered
-    UI_CONN_NO_REPLY,  // time-out: no pod, cable or pod power
-    UI_CONN_ERROR,     // answered, but with an error or a bad response
-    UI_CONN_LINK_OFF,  // LVDS transceivers off: not polled
+    UI_CONN_UNKNOWN,    // not polled yet
+    UI_CONN_OK,         // last GET_STATUS answered
+    UI_CONN_NO_REPLY,   // time-out: no pod, cable or pod power
+    UI_CONN_ERROR,      // answered, but with an error or a bad response
+    UI_CONN_LINK_OFF,   // LVDS transceivers off: not polled
+    UI_CONN_POD_OFF,    // pod power off (no pod on CC in auto, or "power off"): not polled
+    UI_CONN_PWR_FAULT,  // load switch fault (cable +5 V overcurrent): not polled
 } ui_conn_t;
 
 typedef struct {
     pod_cmd_t cmd;  // own command state, so polls leave the command line's last error alone
     pod_link_base_t *link_base;  // optional, set after init: st link counts are since it
+    const pod_power_t *power;    // optional, set after init: pod power state (real pod only)
     bool fake;                   // talking to the on-chip fake pod
     ui_conn_t conn;
     pod_result_t last;  // result of the last poll
@@ -73,6 +77,8 @@ bool ui_status_poll(ui_status_t *u, uint32_t now_us, bool link_on);
 // Text of the screen, rows of exactly UI_STATUS_COLS characters (space padded).
 void ui_status_lines(const ui_status_t *u, char lines[UI_STATUS_ROWS][UI_STATUS_COLS + 1]);
 const char *ui_conn_str(ui_conn_t c);
+// Pod power in a few characters ("on", "off", "FAULT"; "-" without u->power), with the mode.
+const char *ui_power_str(const ui_status_t *u);
 // Draw the rows that changed since the last call (everything on the first call, after
 // ui_status_invalidate() or when the display size changed) and flush the display.
 void ui_status_draw(ui_status_t *u, display_t *d);

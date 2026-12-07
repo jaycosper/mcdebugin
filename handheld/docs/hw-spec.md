@@ -111,8 +111,9 @@ SN65LVDS180 pins (D/PW package):
     switch. `false` reverses the order.
   - The `handheld` image enables the link at boot. The console command `link [on|off]` /
     `link tx|rx on|off` switches the enables and shows their state.
-  - Planned: tie the driver to pod power (§1.8): the driver is on whenever the cable +5 V is
-    on, and off otherwise.
+  - Pod power (§1.8, `modules/pod_power`) switches the transceiver with the cable +5 V: on
+    before the load switch, off after it. `link off` / `link tx off` are refused while the pod is
+    powered.
 - **Polarity:** keep + to + across the cable. If a pair is swapped, the UART sees inverted data
   (a constant break). The pod FPGA could invert in logic, but the fix belongs in the wiring.
 - **Pod side** (`fw/generic-pod/docs/pod-hardware.md` decision 9): the FPGA's bank 3 LVDS I/O at
@@ -175,9 +176,9 @@ Loopback test of the STM32 alone, no kit: jumper PG14 → PG9 (README "Nucleo-F4
   - Fit the X3 footprint: 8 MHz, 8 pF, 20 ppm (NX3225GD-8.000M recommended), with C37/C38, SB8
     and SB9 ON, SB149 OFF. The firmware then needs HSE crystal mode (HSEBYP off), which is not
     implemented yet.
-- **Pod detect:** with switched pod power (§1.8), detection is a GET_STATUS after power-up. The
-  handheld keeps the driver on while the pod is powered, whether or not one answers. A load-switch
-  fault (short or overcurrent on the cable) shows on FLT. No separate detect signal is needed.
+- **Pod detect:** with the USB-C cable option, the pod's Rd on CC (§1.8); with the JST GH cable,
+  a GET_STATUS after power-up. The handheld keeps the driver on while the pod is powered, whether
+  or not one answers. A load-switch fault (short or overcurrent on the cable) shows on FLT.
 
 ### 1.8 Pod power and cable
 
@@ -192,25 +193,55 @@ signature edges.
 
 The DE pull-down alone cannot meet this rule if the cable +5 V is always on: from reset until
 `pod_uart_init()`, and during any `link off`, the pod would be powered with its input floating.
-So the handheld switches the pod's power (Proposed 2026-12-05):
+So the handheld switches the pod's power (Proposed 2026-12-05; pins and firmware done 2026-12-06):
 
 - **Load switch** on the cable +5 V, for example TI TPS2553 (active-high EN, resistor-set current
   limit, open-drain FLT; check its limit range and reverse-current behaviour in the datasheet
   before committing). Set the limit from the pod power
   budget (§1.7), at most 1 A (the GH contact rating). The limit also protects the handheld against
   a damaged cable or pod.
-- **EN on an STM32 GPIO with a 10 kΩ pull-down**, so pod power is off from reset, like DE. The
-  Nucleo pin is not chosen yet: PE13 (Zio D3, CN10, next to D2/D4) is the candidate, to be
-  checked against UM1974 Table 17. FLT goes to a GPIO with the internal pull-up.
-- **Order:** power on = RE on, DE on (TX idles high), then EN on; then wait for the pod's
-  configuration (MAX 10 internal flash, a few ms; measure on the dev kit), then GET_STATUS. Power off
-  = EN off, wait for the cable +5 V to decay, then DE off. With this order, an undriven pod input
-  is never powered.
-- **Firmware** (not implemented): `pod_power(on)` in the BSP, with the order above. The
-  `link off` command must then also turn the pod off, or refuse while it is powered.
+- **EN on PE13 (Zio D3, CN10 pin 10) with a 10 kΩ pull-down**, so pod power is off from reset,
+  like DE. **FLT on PE11 (Zio D5, CN10 pin 6)** with the internal pull-up (low = fault). Both are
+  TIM1 pins with no on-board function in UM1974 rev 11 Table 17 (and not in Table 11, Ethernet).
+- **Order:** power on = RE on, DE on (TX idles high), then EN on; then wait 200 ms for the pod's
+  FPGA configuration (`POD_POWER_CONFIG_WAIT_US`; to be measured on the pod board), then
+  GET_STATUS. Power off = EN off, wait 50 ms for the cable +5 V to decay, then DE off. With this
+  order, an undriven pod input is never powered.
+- **Firmware** (done 2026-12-06): `modules/pod_power` (portable, unit-tested order, detection and
+  fault latch) over `bsp/nucleo_f429zi/src/pod_power_hw.c`. Console: `power [on|off|auto]`;
+  `power` alone shows EN, FLT and both CC voltages. Modes: `on` powers the pod regardless of CC
+  (bench default, `POD_POWER=on`), `auto` only while a pod is detected on CC (below), `off`. A
+  fault on FLT while on turns the power off and latches until the next `power` command; the status
+  screen shows PWR FAULT. `link off` is refused while the pod is powered. Not yet tried with a
+  real load switch: on the Nucleo, EN and FLT go nowhere until one is wired.
 
-Cable connector (proposed by the pod design, decision 10): 10-pin JST GH, 1.25 mm, latching, 1 m.
-The handheld end uses the same pinout:
+**USB-C cable option (on trial from 2026-12-06).** The bench is moving to the USB-C cable of
+`fw/generic-pod/docs/pod-hardware.md` decision 10 (bench parts and wiring:
+`fw/generic-pod/docs/bench-bom.md` §B2). The handheld end then adds pod detection on CC:
+
+- **Rp 56 kΩ from each of CC1 and CC2 to 3.3 V** at the handheld connector (USB Type-C "default
+  power" source). CC1 → **PA3** (Zio A0, CN9 pin 1, ADC1_IN3), CC2 → **PC0** (Zio A1, CN9 pin 3,
+  ADC1_IN10); neither is shared with Ethernet in UM1974 Table 11. The pod has Rd 5.1 kΩ to GND on
+  both CC pins; through a cable only one CC line arrives, the other is open or Ra (~1 kΩ, a
+  powered-down e-marker).
+- **Thresholds** (`pod_cc_classify()`): < 150 mV Ra, 150–1600 mV Rd (a pod), > 1600 mV open.
+  With tolerances (Rp ±20 %, Rd ±10 %, 3.3 V ±5 %) Rd reads 200–386 mV (275 mV nominal) and Ra at
+  most 90 mV. A pod is present while either line reads Rd, debounced over two 100 ms readings.
+  The ADC samples 480 cycles (21 µs) for the 56 kΩ source; 4 samples are averaged.
+- **No +5 V into a charger or laptop:** they show Rp, not Rd, so `auto` never turns the switch
+  on. A phone (a USB sink, Rd) would be powered, at the default USB current that 56 kΩ advertises.
+- **Wrong cable:** a USB 2.0-only (charging) cable carries CC but no SuperSpeed pairs, so the pod
+  is detected and powered but never answers; the status screen then says "use a full-featured
+  cable".
+- **Without Rp** (the Nucleo as it is) PA3/PC0 float at about 1 V, which classifies as Rd: use
+  `power on` until the resistors are fitted.
+- Pin use at the handheld's USB-C receptacle follows bench-bom §B2 (handheld end column): link
+  handheld → pod on D+/D− (SN65LVDS180 Y/Z), pod → handheld on RX1± (SN65LVDS180 A/B, 100 Ω
+  across; 100 Ω across RX2±), probe on TX1± and TX2± (two drivers, not built), VBUS = load switch
+  output (not connected on the bench, where both boards have their own supply), GND.
+
+Cable connector with the JST GH option (pod design decision 10): 10-pin JST GH, 1.25 mm, latching,
+1 m. The handheld end uses the same pinout:
 
 | Pin | Signal | Handheld side | Pin | Signal | Handheld side |
 |-----|--------|---------------|-----|--------|---------------|

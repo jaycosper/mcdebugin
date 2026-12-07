@@ -167,7 +167,9 @@ static display_color_t conn_color(ui_conn_t c) {
         case UI_CONN_OK: return DISPLAY_GREEN;
         case UI_CONN_NO_REPLY:
         case UI_CONN_ERROR: return DISPLAY_RED;
-        case UI_CONN_LINK_OFF: return DISPLAY_YELLOW;
+        case UI_CONN_LINK_OFF:
+        case UI_CONN_POD_OFF: return DISPLAY_YELLOW;
+        case UI_CONN_PWR_FAULT: return DISPLAY_RED;
         case UI_CONN_UNKNOWN: break;
     }
     return DISPLAY_GREY;
@@ -179,6 +181,8 @@ static const char *badge_text(const ui_status_t *m) {
         case UI_CONN_NO_REPLY: return "NO POD";
         case UI_CONN_ERROR: return "LINK ERR";
         case UI_CONN_LINK_OFF: return "LINK OFF";
+        case UI_CONN_POD_OFF: return "POD OFF";
+        case UI_CONN_PWR_FAULT: return "PWR FAULT";
         case UI_CONN_UNKNOWN: break;
     }
     return "WAIT";
@@ -393,7 +397,7 @@ static void z80_draw_small(ui_screens_t *s, const ui_status_t *m, display_t *d) 
     if (s->full) {
         display_clear(d, COL_PAPER);
     }
-    static const char *const kShort[] = {"WAIT", "OK", "NOPOD", "ERR", "OFF"};
+    static const char *const kShort[] = {"WAIT", "OK", "NOPOD", "ERR", "OFF", "PWROFF", "PWRFLT"};
     const display_color_t bc = conn_color(m->conn);
     field(s, d, 0, 0, 0, 14, 1, DISPLAY_WHITE, bc, "Z80 %10s",
           m->conn == UI_CONN_OK && m->fake ? "FAKE" : kShort[m->conn]);
@@ -530,8 +534,9 @@ static void home_draw_tft(ui_screens_t *s, const ui_status_t *m, display_t *d) {
     }
 
     const pod_client_stats_t *cs = &m->cmd.client->stats;
-    home_row(s, d, 14, "LINK", scale, "%s, sent %lu, retries %lu", m->fake ? "fake" : "real",
-             (unsigned long)cs->sends, (unsigned long)cs->retries);
+    home_row(s, d, 14, "LINK", scale, "%s, pod power %s, sent %lu, retries %lu",
+             m->fake ? "fake" : "real", ui_power_str(m), (unsigned long)cs->sends,
+             (unsigned long)cs->retries);
     home_row(s, d, 15, NULL, scale, "crc %lu frm %lu tmo %lu, polls %lu/%lu",
              (unsigned long)cs->rx_crc, (unsigned long)cs->rx_framing, (unsigned long)cs->timeouts,
              (unsigned long)m->polls, (unsigned long)m->fails);
