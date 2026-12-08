@@ -15,6 +15,7 @@ set(MODULE_SIM_SOURCES
     ${MODULES_DIR}/msg_encoder/src/msg_encoder.sv
     ${MODULES_DIR}/pod_protocol/src/pod_protocol.sv
     ${MODULES_DIR}/tgt_clock/src/tgt_clock.sv
+    ${MODULES_DIR}/tgt_sample/src/tgt_sample.sv
     ${MODULES_DIR}/z80_bus/src/z80_bus.sv
     ${MODULES_DIR}/pod_cmd/src/pod_cmd.sv
     ${MODULES_DIR}/pod_test/src/pod_test.sv
@@ -22,6 +23,9 @@ set(MODULE_SIM_SOURCES
     ${MODULES_DIR}/pod_sig/src/pod_sig.sv
     ${MODULES_DIR}/pin_test/src/pin_test.sv
     ${MODULES_DIR}/tgt_xlat/src/tgt_xlat.sv
+    ${MODULES_DIR}/run_ctl/src/run_ctl.sv
+    ${MODULES_DIR}/cpu_z80/src/cpu_z80.sv
+    ${T80_VERILOG}
 )
 # # module-specific lint options
 set(MODULE_SVLINT_OPTIONS )

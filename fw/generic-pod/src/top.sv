@@ -98,6 +98,10 @@ module top (
         .o_rd_n        (),
         .o_wr_n        (),
         .o_rfsh_n      (),
+        .o_halt_n      (),
+        .o_busak_n     (),
+        .o_bus_float   (),
+        .o_tgt_reset   (),
         .i_data        (8'hFF),
         .i_wait_n      (1'b1),
         .i_pad_addr    (16'hFFFF),      // no target socket on the dev kit

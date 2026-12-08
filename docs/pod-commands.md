@@ -1,8 +1,8 @@
-# Pod Command Set (v0.3)
+# Pod Command Set (v0.4)
 
-Complete encoding of every handheld → pod command and its response, for the handheld (STM32) firmware. It covers the commands in `requirements.md` §7 except emulation. Message framing, line timing and link-level error handling are in `docs/pod-link-protocol.md`. Constants are mirrored in `fw/common/pod_link.h` (C, handheld) and `fw/generic-pod/inc/protocol_pkg.sv` (pod).
+Complete encoding of every handheld → pod command and its response, for the handheld (STM32) firmware. It covers the commands in `requirements.md` §7 and RUN (emulation) mode. Message framing, line timing and link-level error handling are in `docs/pod-link-protocol.md`. Constants are mirrored in `fw/common/pod_link.h` (C, handheld) and `fw/generic-pod/inc/protocol_pkg.sv` (pod).
 
-All commands below are implemented in the pod firmware (`fw/generic-pod/modules/pod_cmd` and the modules it drives) and tested end to end by `sim-pod_core`. The pod reports firmware 0.3.0 in `GET_STATUS`. v0.3 changes only `GET_PINS` (activity words w3–w5, 6 response words instead of 3). Codes `0x40`–`0x4F` (emulation, breakpoints) are reserved and answer `ERR_UNKNOWN_CMD`; `SET_MODE` RUN answers `ERR_NOT_IMPL`.
+All commands below are implemented in the pod firmware (`fw/generic-pod/modules/pod_cmd` and the modules it drives) and tested end to end by `sim-pod_core`. The pod reports firmware 0.4.0 in `GET_STATUS`. v0.4 adds RUN mode: `SET_MODE` RUN with its options and errors, `GET_RUN_STATUS` (`0x40`) and `GET_CPU_REGS` (`0x41`) (§4a; design in `fw/generic-pod/docs/emulation.md`). Codes `0x42`–`0x4F` (trace, breakpoints) are reserved and answer `ERR_UNKNOWN_CMD`. v0.3 changed `GET_PINS` (activity words w3–w5).
 
 ## 1. Packets
 
@@ -60,8 +60,8 @@ In the tables below, **w0, w1, …** are payload words (word 1 of the packet is 
 | 3 | `ERR_BAD_PARAM` | Field out of range; detail = payload word index |
 | 4 | `ERR_WRONG_MODE` | Not allowed in the current mode (bus commands, tests and the pin test need TEST) |
 | 5 | `ERR_BUSY` | A background test or loop is running; stop it first (`STOP_TEST`) |
-| 6 | `ERR_NOT_IMPL` | Valid request not supported by this firmware (`SET_MODE` RUN) |
-| 7 | `ERR_NO_POWER` | Target supply not good (`PIN_SHORT_TEST`, before or during the test) |
+| 6 | `ERR_NOT_IMPL` | Valid request not supported by this firmware (none in v0.4) |
+| 7 | `ERR_NO_POWER` | Target supply not good (`PIN_SHORT_TEST`, before or during the test; `SET_MODE` RUN) |
 
 ### Common fields
 
@@ -97,7 +97,7 @@ Addresses wrap from `0xFFFF` to `0x0000`. I/O cycles put the full 16-bit address
 
 ## 3. Command summary
 
-Modes: T = TEST, S = STOP, R = RUN (not implemented). *Busy*: what happens while a background test runs. *Time* is the pod's processing time, excluding the link; size the handheld time-out from it plus ~50 µs.
+Modes: T = TEST, S = STOP, R = RUN. *Busy*: what happens while a background test runs. *Time* is the pod's processing time, excluding the link; size the handheld time-out from it plus ~50 µs.
 
 | Code | Name | Cmd words | Rsp words | Modes | While busy | Retry | Time |
 |------|------|-----------|-----------|-------|------------|-------|------|
@@ -125,6 +125,8 @@ Modes: T = TEST, S = STOP, R = RUN (not implemented). *Busy*: what happens while
 | `0x30` | `PIN_SHORT_TEST` | 0 | 4 | T | `BUSY` | safe | ~35 µs |
 | `0x38` | `SIG_CONFIG` | 3 | 0 | all | OK | no⁵ | µs |
 | `0x39` | `GET_SIGNATURE` | 0 | 4 | all | OK | safe | µs |
+| `0x40` | `GET_RUN_STATUS` | 0 | 8 | all | OK | safe | µs |
+| `0x41` | `GET_CPU_REGS` | 0 | 7 | all | OK | safe | µs |
 | `0x7F` | `ECHO` | 0–64 | same | all | OK | safe | µs |
 
 1. Restarts the watchdog period timer and clears the kick counter.
@@ -168,11 +170,18 @@ Command: no payload. Response, 4 words:
 | | Word | Bits | Field |
 |---|------|------|-------|
 | `SET_MODE` command | w0 | 3:0 | Mode: 0 TEST (default), 1 RUN, 2 STOP |
+| | | 7:4 | 0 |
+| | | 8 | RUN: pull the target `/RESET` low for 100–101 ms first (resets the whole board; Trion pod only) |
+| | | 9 | RUN: `OUT (C),0` writes `0xFF` (CMOS Z84C00) instead of `0x00` (NMOS) |
+| | | 31:10 | 0 |
 | `GET_MODE` / `SET_MODE` response | w0 | 3:0 | Mode now in effect |
 
 - **TEST:** the pod runs bus cycles only for commands, tests and the idle behaviours.
 - **STOP:** no bus activity at all; bus commands, tests and the pin test → `WRONG_MODE`.
-- **RUN** → `NOT_IMPL`; modes above 2 → `BAD_PARAM` 0; any change while a test runs → `BUSY`.
+- **RUN:** the pod is the board's Z80 (§4a). Bus commands, tests and the pin test → `WRONG_MODE`.
+- Errors: modes above 2 or a nonzero reserved bit → `BAD_PARAM` 0; any change while a test runs → `BUSY`; RUN with target power not good → `NO_POWER`. A missing target clock is not an error: the CPU waits for it. RUN while already in RUN changes nothing (options included); to restart, go to TEST first.
+- Bits 8–9 are used only when entering RUN; they are ignored for TEST and STOP.
+- Leaving RUN (to TEST or STOP) takes effect at the end of the CPU's current machine cycle (§4a). Until then bus commands, tests and the pin test answer `BUSY`; retry after a few µs, or after up to the wait limit (`SET_BUS`) in target clocks when the board holds `/WAIT` low.
 
 ### `GET_IDLE` (0x04), `SET_IDLE` (0x05)
 
@@ -232,6 +241,72 @@ Each line's state for display: **Toggling** if its activity bit is set, otherwis
 | w5 | 6:0 | Activity of the w2 lines (CLK is always active while the target clock runs); 31:7 = 0 |
 
 Address and CPU outputs are driven by the pod in TEST mode, so they read back the pod's own levels (the last cycle's address, controls inactive). The data bus and CPU inputs show the target. With target power off (`GET_STATUS` w2 bit 11 = 0) the translators are disabled and the values are undefined. To find stuck or shorted outputs, use `PIN_SHORT_TEST`.
+
+## 4a. RUN mode (emulation)
+
+In RUN the pod runs the board's own code at the target clock, T-state for T-state, with a Z80 core (T80) in the FPGA: the board works as if a Z80 were in the socket. Sequence on `SET_MODE` RUN:
+
+1. Any bus cycle in progress finishes; the idle behaviours stop.
+2. The clock source is forced to Target (the `SET_CLOCK_CFG` setting comes back on leaving RUN).
+3. Option bit 8: the target `/RESET` is pulled low for 100–101 ms.
+4. The CPU is held in reset until the target `/RESET` has been high for 3 target clocks, then starts at address 0. While the target `/RESET` is low (reset button, watchdog) the CPU is held in reset again, as a real one.
+5. The CPU runs until the next `SET_MODE` TEST or STOP. It stops at the end of a machine cycle (bus quiet), so no cycle is cut short. If the board holds `/WAIT` low, or the clock stops, it is cut after the wait limit (`SET_BUS`; 65536 target clocks with no limit) or at once (no clock). The pins then go back to the TEST idle state. Counters and registers stay readable until the next RUN. A later RUN always starts from reset (no resume).
+
+`/BUSREQ` is honoured: on a grant the pod stops driving A0–A15, `/MREQ`, `/IORQ`, `/RD`, `/WR` and D0–D7, then pulls `/BUSACK` low (Trion pod; the MAX 10 pod board can't release only those lines). `/INT`, `/NMI`, `/WAIT` work as on a Z80. `GET_STATUS`, `GET_CLOCK` and `GET_PINS` work as in the other modes; `GET_PINS` shows the running board.
+
+### `GET_RUN_STATUS` (0x40)
+
+Command: no payload. Any mode (after Stop it shows the last RUN). Counters start at 0 when RUN is entered. Response, 8 words:
+
+| Word | Bits | Field |
+|------|------|-------|
+| w0 | 0 | Running |
+| | 1 | CPU in reset (entering RUN, `/RESET` pulse, target `/RESET` low) |
+| | 2 | Target `/RESET` low now |
+| | 3 | Halted (`/HALT` low) |
+| | 4 | Bus granted (`/BUSACK` low) |
+| | 5 | Target `/WAIT` low now |
+| | 6 | No target clock |
+| | 7 | Stopped: a RUN ended; counters and registers are frozen |
+| | 8 | The Stop cut a machine cycle short (`/WAIT` held low, or no clock) |
+| | 9 | Target `/RESET` pulse in progress (option bit 8) |
+| | 15:10 | 0 |
+| | 31:16 | Target `/RESET`s seen while running (wraps); a count that keeps rising means a reset loop (watchdog) |
+| w1 | 15:0 | Address of the last opcode fetch (`/M1` with `/MREQ`); 31:16 0 |
+| w2 | 31:0 | Opcode fetches, prefix bytes included (wraps) |
+| w3 | 31:0 | Bus cycles: memory, I/O and interrupt acknowledge, without refresh (wraps) |
+| w4 | 15:0 | Interrupt acknowledges (`/M1` with `/IORQ`; wraps) |
+| | 31:16 | `/NMI` falling edges while running (wraps) |
+| w5 | 31:0 | Wait states requested by the board (`/WAIT` low at T2/Tw; wraps) |
+| w6 | 15:0 | Target clock losses while in RUN (wraps) |
+| | 31:16 | Target clock glitches while in RUN (wraps) |
+| w7 | 31:0 | Time in RUN, ms (including reset) |
+
+A running board shows the fetch counter moving and w1 changing; a stuck one shows w1 frozen, halted, endless waits (w5 rising fast) or resets.
+
+### `GET_CPU_REGS` (0x41)
+
+Command: no payload. Any mode. Snapshot of the CPU registers, taken at every opcode fetch (prefix bytes included, so the snapshot can be mid-instruction after `CB`/`DD`/`ED`/`FD`) and at Stop. Layout for pod type 1 (Z80), 7 words; 16-bit pairs as H:L (`AF` = A in 15:8, F in 7:0):
+
+| Word | Bits | Field |
+|------|------|-------|
+| w0 | 15:0 / 31:16 | `AF` / `AF'` |
+| w1 | 15:0 / 31:16 | `BC` / `BC'` |
+| w2 | 15:0 / 31:16 | `DE` / `DE'` |
+| w3 | 15:0 / 31:16 | `HL` / `HL'` |
+| w4 | 15:0 / 31:16 | `IX` / `IY` |
+| w5 | 15:0 / 31:16 | `SP` / `PC` |
+| w6 | 7:0 | `I` |
+| | 15:8 | `R` |
+| | 17:16 | Interrupt mode |
+| | 18 | IFF1 |
+| | 19 | IFF2 |
+| | 23:20 | 0 |
+| | 24 | Valid: a snapshot was taken in the current or last RUN |
+| | 25 | Taken at Stop |
+| | 31:26 | 0 |
+
+Taken at an opcode fetch, `PC` is the fetch address (w1 of `GET_RUN_STATUS`) and the other registers hold the results of the instructions before it.
 
 ## 5. Clock (`docs/clocking.md`)
 
@@ -490,7 +565,7 @@ Command: 0–64 words, anything. Response: the same words. Works in every mode, 
 
 ## 11. Open
 
-- Emulation control and breakpoints (`0x40`–`0x4F`, `SET_MODE` RUN).
+- Emulation: trace buffer (`GET_TRACE`, `0x42`, phase 2) and breakpoints (`0x43`–`0x4F`).
 - Watchdog kicks during long background tests (§4 `SET_IDLE`): currently none.
 - Check signature bit order and display against a real HP 5004A / service-manual signature (manual-compatible mode).
 - Whether `FILL` should become a background operation if long fills hit handheld time-out limits.

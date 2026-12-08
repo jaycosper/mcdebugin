@@ -134,6 +134,7 @@ module top_pod
     logic [ 7:0] core_data;
     logic        core_data_oe;
     logic core_m1_n, core_mreq_n, core_iorq_n, core_rd_n, core_wr_n, core_rfsh_n;
+    logic core_halt_n, core_busak_n, core_bus_float;
     logic link_active;
     logic pt_active, pt_drive;
     logic [31:0] pt_value;
@@ -158,6 +159,10 @@ module top_pod
         .o_rd_n(core_rd_n),
         .o_wr_n(core_wr_n),
         .o_rfsh_n(core_rfsh_n),
+        .o_halt_n(core_halt_n),
+        .o_busak_n(core_busak_n),
+        .o_bus_float(core_bus_float),
+        .o_tgt_reset(),  // no /RESET driver on this board
         .i_data(io_tgt_d),
         .i_wait_n(io_tgt_wait_n),
         .i_pad_addr(io_tgt_a),
@@ -191,14 +196,17 @@ module top_pod
     // ────────────────────────────────────────────────
     // Test mode: address and CPU outputs driven, CPU inputs read, data driven only for writes.
     // The pin test turns the four output groups (data, address, CPU outputs) together.
+    // RUN, bus granted: U5 carries all CPU outputs under one OE_n on this board, so the address
+    // and CPU output groups all turn to "read" and /BUSACK is not seen by the target (pull-up):
+    // /BUSREQ needs the split control group of the Trion pod (docs/emulation.md section 4).
     logic [4:0] xlat_drive, xlat_dir, xlat_oe_n, xlat_pad_oe;
 
     always_comb begin
         xlat_drive           = '0;
         xlat_drive[lpG_DATA] = pt_active ? pt_drive : core_data_oe;
-        xlat_drive[lpG_ALO]  = pt_active ? pt_drive : 1'b1;
-        xlat_drive[lpG_AHI]  = pt_active ? pt_drive : 1'b1;
-        xlat_drive[lpG_COUT] = pt_active ? pt_drive : 1'b1;
+        xlat_drive[lpG_ALO]  = pt_active ? pt_drive : !core_bus_float;
+        xlat_drive[lpG_AHI]  = pt_active ? pt_drive : !core_bus_float;
+        xlat_drive[lpG_COUT] = pt_active ? pt_drive : !core_bus_float;
         xlat_drive[lpG_CIN]  = 1'b0;
     end
 
@@ -226,10 +234,17 @@ module top_pod
     logic [7:0] c_q = '1, c_oe_q = '0;  // {/BUSACK, /HALT, /RFSH, /WR, /RD, /IORQ, /MREQ, /M1}
     logic [4:0] xdir_q = '0, xoe_n_q = '1;
 
-    // /HALT and /BUSACK are driven inactive in test mode
+    // /HALT and /BUSACK: inactive in test mode, from the CPU core in RUN
     logic [7:0] core_ctrl;
     assign core_ctrl = {
-        1'b1, 1'b1, core_rfsh_n, core_wr_n, core_rd_n, core_iorq_n, core_mreq_n, core_m1_n
+        core_busak_n,
+        core_halt_n,
+        core_rfsh_n,
+        core_wr_n,
+        core_rd_n,
+        core_iorq_n,
+        core_mreq_n,
+        core_m1_n
     };
 
     always_ff @(posedge sys_clk) begin

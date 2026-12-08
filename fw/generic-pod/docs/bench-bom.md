@@ -59,8 +59,9 @@ Kit facts are from the Efinix *Trion T20 BGA256 Development Kit User Guide*, T20
 - **I2C (I/O expander and ADC):** both from the kit's 3.3 V (H3 pin 1 or 2), 4.7 kΩ pull-ups to
   3.3 V on SCL and SDA (the Adafruit board has its own 10 kΩ pull-ups too; fine in parallel).
   - TCA9554 at 0x20 (A2–A0 to GND), pins as on the pod: P0 U6 OE_n (10 kΩ pull-up to VXL), P1 CLK
-    DIR (10 kΩ pull-down), P2 the 74LVC1G07 input (10 kΩ pull-down; its open-drain output to the
-    target `/RESET`), P3–P7 unconnected. Its `/RESET` pin to 3.3 V through 10 kΩ.
+    DIR (10 kΩ pull-down), P2 the 74LVC1G07 input (10 kΩ pull-up to 3.3 V: the buffer is
+    non-inverting, P2 = 0 pulls `/RESET` low; its open-drain output to the target `/RESET`), P3–P7
+    unconnected. Its `/RESET` pin to 3.3 V through 10 kΩ.
   - ADS1015 at 0x48 (ADDR to GND, the breakout's default), AIN0 from the target +5 V through 20 kΩ
     with 10 kΩ to GND (5.5 V → 1.83 V; `top_efx` reads ±2.048 V full scale).
   - `top_efx` needs 10 ms of good readings (≥ 4.5 V) before it enables the translators, as on the

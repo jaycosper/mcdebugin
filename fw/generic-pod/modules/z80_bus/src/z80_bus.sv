@@ -22,17 +22,12 @@
 // Outputs are decoded from registers that change on the cycle after a clock enable; the top
 // level registers them again in the I/O cells.
 //
-// Input sampling: i_data and i_wait_n are registered every i_clk into a short history. An
-// enable reaches this module a fixed number of clocks after the target edge, so the history
-// entry pSAMPLE_TAP is read: with tgt_clock's latency, tap 3 is the last sample taken before
-// the target clock edge (setup side, never after the edge). See the timing note in
-// docs/clocking.md §8.
+// Input sampling: i_data_s and i_wait_n_s come from tgt_sample, which keeps the input history
+// and hands over the last sample taken before the target clock edge (docs/clocking.md §8). The
+// same samples feed the CPU core in RUN mode.
 module z80_bus
     import protocol_pkg::*;
-#(
-    parameter int pHIST_DEPTH = 6,
-    parameter int pSAMPLE_TAP = 3
-) (
+(
     input wire i_clk,
     input wire i_rst_n,
 
@@ -76,25 +71,14 @@ module z80_bus
     output logic        o_rd_n,
     output logic        o_wr_n,
     output logic        o_rfsh_n,
-    input  wire  [ 7:0] i_data,
-    input  wire         i_wait_n
+    input  wire  [ 7:0] i_data_s,   // from tgt_sample: value just before the target edge
+    input  wire         i_wait_n_s
 );
 
-    // ────────────────────────────────────────────────
-    // Input sample history
-    // ────────────────────────────────────────────────
-    // {wait_n, data}; [0] is the I/O cell register. Kept in flip-flops: Quartus would otherwise
-    // map the history to an M9K shift register, which takes the pins without I/O-cell registers.
-    (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *)
-    logic [pHIST_DEPTH-1:0][8:0] hist;
-    logic [            7:0]      data_s;
-    logic                        wait_s;
-
-    always_ff @(posedge i_clk) begin
-        hist <= {hist[pHIST_DEPTH-2:0], {i_wait_n, i_data}};
-    end
-    assign data_s = hist[pSAMPLE_TAP][7:0];
-    assign wait_s = hist[pSAMPLE_TAP][8];
+    logic [7:0] data_s;
+    logic       wait_s;
+    assign data_s = i_data_s;
+    assign wait_s = i_wait_n_s;
 
     // ────────────────────────────────────────────────
     // Cycle state

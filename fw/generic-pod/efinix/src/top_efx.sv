@@ -1,9 +1,8 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
-// Top level for the Efinix Trion pod, T20F169I4 (efinix/README.md): the pod of top_pod.sv, plus a
-// T80pa core. Pins, PLL, LVDS and I/O registers are in the Interface Designer file from
-// make_peri.py.
+// Top level for the Efinix Trion pod, T20F169I4 (efinix/README.md): the pod of top_pod.sv. Pins,
+// PLL, LVDS and I/O registers are in the Interface Designer file from make_peri.py.
 //
 // What differs from top_pod.sv, because Trion's core has no tri-states and no ADC:
 //   - Every target pin is three core ports, <name>_in / _out / _oe. The Interface Designer joins
@@ -17,16 +16,17 @@
 //     20k/10k divider; pod_hk reads it every 1 ms and tgt_power averages it, as with the MAX 10
 //     ADC. pod_hk also drives the I2C I/O expander (TCA6408A) that carries the slow board
 //     signals, to save FPGA pins (docs/pod-hardware.md):
-//       P0 U6 OE_n (CPU inputs), P1 CLK translator DIR, P2 /RESET open-drain driver,
-//       P3-P6 spare (inputs), P7 T80 sizing observation (until emulation mode exists)
+//       P0 U6 OE_n (CPU inputs), P1 CLK translator DIR, P2 /RESET open-drain driver input
+//       (74LVC1G07, non-inverting: 0 pulls the target /RESET low; 10k pull-up keeps it off until
+//       the expander is configured), P3-P7 spare (inputs)
 //   - Translators (U5 split for /BUSREQ, docs/emulation.md section 4), five fast pins:
 //       data group: DIR + OE_n; bus group (A0-A15, /MREQ /IORQ /RD /WR): OE_n; always-driven
 //       control group (/M1 /RFSH /HALT /BUSACK): OE_n; one DIR shared by the bus and control
 //       groups (they only ever turn around together, for the pin test). U6 DIR is tied to
 //       "read" on the board.
-//   - T80pa (MiSTer, VHDL) runs from sys_clk with its own rise/fall enables (every 16 clocks);
-//     it is not wired into pod_core yet (emulation mode doesn't exist), so its bus outputs are
-//     folded into expander bit 7 only to keep synthesis from removing it.
+//   - RUN mode: pod_core's T80pa (cpu_z80) drives the pins. On a bus grant the bus group turns to
+//     "read" (the pod stops driving A0-A15 /MREQ /IORQ /RD /WR) before /BUSACK goes low; the
+//     control group stays driven.
 module top_efx
     import protocol_pkg::*, version_pkg::*;
 (
@@ -104,7 +104,7 @@ module top_efx
     logic [15:0] tgt_mv;
 
     pod_hk #(
-        .pEXP_OUT_MASK(8'h87)
+        .pEXP_OUT_MASK(8'h07)
     ) u_pod_hk (
         .i_clk      (sys_clk),
         .i_rst_n    (sys_rst_n),
@@ -150,6 +150,7 @@ module top_efx
     logic [ 7:0] core_data;
     logic        core_data_oe;
     logic core_m1_n, core_mreq_n, core_iorq_n, core_rd_n, core_wr_n, core_rfsh_n;
+    logic core_halt_n, core_busak_n, core_bus_float, core_tgt_reset;
     logic link_active;
     logic pt_active, pt_drive;
     logic [31:0] pt_value;
@@ -174,6 +175,10 @@ module top_efx
         .o_rd_n        (core_rd_n),
         .o_wr_n        (core_wr_n),
         .o_rfsh_n      (core_rfsh_n),
+        .o_halt_n      (core_halt_n),
+        .o_busak_n     (core_busak_n),
+        .o_bus_float   (core_bus_float),
+        .o_tgt_reset   (core_tgt_reset),
         .i_data        (i_tgt_d_in),
         .i_wait_n      (i_tgt_wait_n_in),
         .i_pad_addr    (i_tgt_a_in),
@@ -203,7 +208,7 @@ module top_efx
     always_comb begin
         xlat_drive           = '0;
         xlat_drive[lpG_DATA] = pt_active ? pt_drive : core_data_oe;
-        xlat_drive[lpG_BUS]  = pt_active ? pt_drive : 1'b1;
+        xlat_drive[lpG_BUS]  = pt_active ? pt_drive : !core_bus_float;
         xlat_drive[lpG_CTL]  = pt_active ? pt_drive : 1'b1;
         xlat_drive[lpG_CIN]  = 1'b0;
     end
@@ -231,7 +236,14 @@ module top_efx
 
     logic [7:0] core_ctrl;
     assign core_ctrl = {
-        1'b1, 1'b1, core_rfsh_n, core_wr_n, core_rd_n, core_iorq_n, core_mreq_n, core_m1_n
+        core_busak_n,
+        core_halt_n,
+        core_rfsh_n,
+        core_wr_n,
+        core_rd_n,
+        core_iorq_n,
+        core_mreq_n,
+        core_m1_n
     };
 
     always_ff @(posedge sys_clk) begin
@@ -255,70 +267,8 @@ module top_efx
     assign o_xlat_oe_n_ctl = xoe_n_q[lpG_CTL];
     assign o_led_n         = !link_active;
 
-    // Expander: P0 U6 OE_n, P1 CLK DIR (read), P2 /RESET driver (off), P7 T80 observation
-    logic t80_obs;
-    assign exp_out = {t80_obs, 4'b0000, 1'b0, 1'b0, xlat_oe_n[lpG_CIN]};
-
-    // ────────────────────────────────────────────────
-    // T80pa, for sizing only
-    // ────────────────────────────────────────────────
-    logic [3:0] ce_div;
-    logic ce_p, ce_n;
-    always_ff @(posedge sys_clk) begin
-        if (!sys_rst_n) begin
-            ce_div <= '0;
-            ce_p   <= 1'b0;
-            ce_n   <= 1'b0;
-        end else begin
-            ce_div <= ce_div + 1'b1;
-            ce_p   <= ce_div == 4'd0;
-            ce_n   <= ce_div == 4'd8;
-        end
-    end
-
-    logic [15:0] t80_a;
-    logic [ 7:0] t80_do;
-    logic t80_m1_n, t80_mreq_n, t80_iorq_n, t80_rd_n, t80_wr_n, t80_rfsh_n, t80_halt_n;
-    logic t80_busak_n;
-
-    T80pa #(
-        .Mode(0)
-    ) u_t80 (
-        .RESET_n (sys_rst_n & i_tgt_reset_n_in),
-        .CLK     (sys_clk),
-        .CEN_p   (ce_p),
-        .CEN_n   (ce_n),
-        .WAIT_n  (i_tgt_wait_n_in),
-        .INT_n   (i_tgt_int_n_in),
-        .NMI_n   (i_tgt_nmi_n_in),
-        .BUSRQ_n (i_tgt_busreq_n_in),
-        .M1_n    (t80_m1_n),
-        .MREQ_n  (t80_mreq_n),
-        .IORQ_n  (t80_iorq_n),
-        .RD_n    (t80_rd_n),
-        .WR_n    (t80_wr_n),
-        .RFSH_n  (t80_rfsh_n),
-        .HALT_n  (t80_halt_n),
-        .BUSAK_n (t80_busak_n),
-        .OUT0    (1'b0),
-        .A       (t80_a),
-        .DI      (i_tgt_d_in),
-        .DO      (t80_do),
-        .REG     (),
-        .DIRSet  (1'b0),
-        .DIR     ('0),
-        .SS_WZ_o (),
-        .SS_NMI_o(),
-        .SS_WZ_i (16'd0),
-        .SS_NMI_i(1'b0),
-        .SS_MC_o (),
-        .SS_TS_o ()
-    );
-
-    always_ff @(posedge sys_clk) begin
-        t80_obs <= ^{t80_a, t80_do, t80_m1_n, t80_mreq_n, t80_iorq_n, t80_rd_n, t80_wr_n,
-                     t80_rfsh_n, t80_halt_n, t80_busak_n};
-    end
+    // Expander: P0 U6 OE_n, P1 CLK DIR (read), P2 /RESET driver (0 = pull /RESET low)
+    assign exp_out = {5'b00000, !core_tgt_reset, 1'b0, xlat_oe_n[lpG_CIN]};
 
 endmodule
 

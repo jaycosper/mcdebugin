@@ -123,6 +123,8 @@ package protocol_pkg;
         CMD_PIN_SHORT_TEST  = 8'h30,
         CMD_SIG_CONFIG      = 8'h38,
         CMD_GET_SIGNATURE   = 8'h39,
+        CMD_GET_RUN_STATUS  = 8'h40,
+        CMD_GET_CPU_REGS    = 8'h41,
         CMD_ECHO            = 8'h7F
     } cmd_code_t;
 
@@ -135,7 +137,7 @@ package protocol_pkg;
         ERR_WRONG_MODE  = 8'd4,
         ERR_BUSY        = 8'd5,
         ERR_NOT_IMPL    = 8'd6,
-        ERR_NO_POWER    = 8'd7   // target supply not good (PIN_SHORT_TEST)
+        ERR_NO_POWER    = 8'd7   // target supply not good (PIN_SHORT_TEST, SET_MODE RUN)
     } err_code_t;
 
     typedef enum logic [3:0] {

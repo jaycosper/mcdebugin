@@ -14,6 +14,10 @@
 // whose cycle it was, and the cycle in flight is known (pod_sig samples only test cycles).
 // pin_test takes over the target pins (through the top level) while the bus is idle.
 //
+// RUN mode (docs/emulation.md): run_ctl hands the target pins from z80_bus to cpu_z80 (T80pa) while
+// the bus engine is idle, forces the Target clock source and gates the core's enables. Both bus
+// masters read the target inputs through one tgt_sample history.
+//
 // All in the i_clk (sys_clk) domain. Target pins are as seen by the FPGA core: the top level adds
 // the I/O cell registers, tri-state and level translation.
 module pod_core
@@ -22,7 +26,8 @@ module pod_core
     parameter int pCLK_HZ             = 125_000_000,
     parameter int pBAUD               = 10_000_000,
     parameter int pACTIVE_HOLD_CYCLES = 2 ** 26,
-    parameter int pPIN_ACT_CYCLES     = pCLK_HZ       // GET_PINS activity window (1 s)
+    parameter int pPIN_ACT_CYCLES     = pCLK_HZ,      // GET_PINS activity window (1 s)
+    parameter int pRUN_RESET_MS       = 100           // RUN option: board /RESET pulse
 ) (
     input wire i_clk,
     input wire i_rst_n,
@@ -49,6 +54,10 @@ module pod_core
     output logic        o_rd_n,
     output logic        o_wr_n,
     output logic        o_rfsh_n,
+    output logic        o_halt_n,
+    output logic        o_busak_n,
+    output logic        o_bus_float,  // RUN, bus granted: release A0-A15 /MREQ /IORQ /RD /WR
+    output logic        o_tgt_reset,  // RUN option: pull the target /RESET low
     input  wire  [ 7:0] i_data,
     input  wire         i_wait_n,
 
@@ -65,7 +74,7 @@ module pod_core
     output logic        o_pt_active,
     output logic        o_pt_drive,   // groups D, A lo, A hi, CPU out: 1 = drive, 0 = read
     output logic [31:0] o_pt_value,   // {ctrl, D, A}
-    input  wire  [ 3:0] i_xlat_ready, // those four groups on in the requested direction
+    input  wire  [ 3:0] i_xlat_ready, // groups D, A lo, A hi, CPU out on in the requested direction
 
     // status
     output logic      o_link_active,
@@ -115,9 +124,20 @@ module pod_core
     clk_src_t        clk_src;
     logic     [31:0] nco_step;
     logic     [23:0] loss_timeout;
-    logic clk_clear, ce_rise, ce_fall, tgt_lost, meas_valid, bus_busy;
-    logic [15:0] glitch_count;
-    logic [ 7:0] loss_count;
+    logic clk_clear, ce_rise, ce_fall, tgt_lost, meas_valid, bus_busy, glitch;
+    logic run_active;  // run_ctl not idle
+    // RUN mode (run_ctl, cpu_z80)
+    logic run_pulse_reset, run_out0_cmos, sel_cpu, core_rst_n, run_ce_rise, run_ce_fall;
+    logic [ 7:0][31:0] run_w;
+    logic [ 6:0][31:0] regs_w;
+    logic [15:0]       c_addr;
+    logic [ 7:0]       c_data;
+    logic c_data_oe, c_m1_n, c_mreq_n, c_iorq_n, c_rd_n, c_wr_n, c_rfsh_n, c_halt_n, c_busak_n;
+    logic c_bus_float, c_core_busak_n;
+    logic [  2:0] c_tstate;
+    logic [211:0] c_reg;
+    logic [ 15:0] glitch_count;
+    logic [  7:0] loss_count;
     logic [23:0] period_avg, high_avg, low_avg, period_min, period_max;
 
     tgt_clock #(
@@ -126,7 +146,7 @@ module pod_core
         .i_clk         (i_clk),
         .i_rst_n       (i_rst_n),
         .i_tgt_clk     (i_tgt_clk),
-        .i_src_sel     (clk_src),
+        .i_src_sel     (run_active ? CLK_SRC_TARGET : clk_src),
         .i_nco_step    (nco_step),
         .i_loss_timeout(loss_timeout),
         .i_bus_idle    (!bus_busy),
@@ -137,7 +157,7 @@ module pod_core
         .o_tgt_level   (tgt_level),
         .o_tgt_present (o_tgt_present),
         .o_tgt_lost    (tgt_lost),
-        .o_glitch      (),
+        .o_glitch      (glitch),
         .o_glitch_count(glitch_count),
         .o_loss_count  (loss_count),
         .o_meas_valid  (meas_valid),
@@ -152,7 +172,7 @@ module pod_core
     // ────────────────────────────────────────────────
     // Bus engine
     // ────────────────────────────────────────────────
-    logic req_valid, req_ready, done, wait_timeout, clk_lost;
+    logic req_valid, req_ready, req_ready_raw, done, wait_timeout, clk_lost;
     bus_op_t req_op;
     logic [15:0] req_addr, max_waits, waits;
     logic [7:0] req_wdata, ireg, rdata;
@@ -205,7 +225,23 @@ module pod_core
     logic pt_done, pt_aborted;
     logic [31:0] pt_low, pt_high, pt_first_read;
     logic [7:0] pt_nfail, pt_first_k;
-    logic pt_start;
+    logic       pt_start;
+
+    // Target inputs sampled just before each target edge (shared by the bus masters)
+    logic [7:0] data_s;
+    logic wait_n_s, int_n_s, nmi_n_s, reset_n_s, busreq_n_s;
+    tgt_sample #(
+        .pWIDTH(13)
+    ) u_tgt_sample (
+        .i_clk (i_clk),
+        .i_pins({i_busreq_n, i_reset_n, i_nmi_n, i_int_n, i_wait_n, i_data}),
+        .o_tap ({busreq_n_s, reset_n_s, nmi_n_s, int_n_s, wait_n_s, data_s})
+    );
+
+    // z80_bus pin outputs (muxed with the CPU core below)
+    logic [15:0] b_addr;
+    logic [ 7:0] b_data;
+    logic b_data_oe, b_m1_n, b_mreq_n, b_iorq_n, b_rd_n, b_wr_n, b_rfsh_n;
 
     z80_bus u_z80_bus (
         .i_clk         (i_clk),
@@ -214,7 +250,7 @@ module pod_core
         .i_ce_fall     (ce_fall),
         .i_clk_lost    (tgt_lost),
         .i_req_valid   (req_valid),
-        .o_req_ready   (req_ready),
+        .o_req_ready   (req_ready_raw),
         .i_req_op      (req_op),
         .i_req_addr    (req_addr),
         .i_req_wdata   (req_wdata),
@@ -230,17 +266,17 @@ module pod_core
         .o_rreg        (),
         .o_sample      (bus_sample),
         .o_cyc_addr    (cyc_addr),
-        .o_addr        (o_addr),
-        .o_data        (o_data),
-        .o_data_oe     (o_data_oe),
-        .o_m1_n        (o_m1_n),
-        .o_mreq_n      (o_mreq_n),
-        .o_iorq_n      (o_iorq_n),
-        .o_rd_n        (o_rd_n),
-        .o_wr_n        (o_wr_n),
-        .o_rfsh_n      (o_rfsh_n),
-        .i_data        (i_data),
-        .i_wait_n      (i_wait_n)
+        .o_addr        (b_addr),
+        .o_data        (b_data),
+        .o_data_oe     (b_data_oe),
+        .o_m1_n        (b_m1_n),
+        .o_mreq_n      (b_mreq_n),
+        .o_iorq_n      (b_iorq_n),
+        .o_rd_n        (b_rd_n),
+        .o_wr_n        (b_wr_n),
+        .o_rfsh_n      (b_rfsh_n),
+        .i_data_s      (data_s),
+        .i_wait_n_s    (wait_n_s)
     );
 
     // ────────────────────────────────────────────────
@@ -351,6 +387,11 @@ module pod_core
         .i_pt_w2           ({16'd0, pt_first_k, pt_nfail}),
         .i_pt_w3           (pt_first_read),
         .i_bus_busy        (bus_busy),
+        .o_run_pulse_reset (run_pulse_reset),
+        .o_run_out0_cmos   (run_out0_cmos),
+        .i_run_busy        (run_active),
+        .i_run_w           (run_w),
+        .i_regs_w          (regs_w),
         .o_active          (cmd_active),
         .o_mode            (o_mode)
     );
@@ -411,25 +452,32 @@ module pod_core
 
     assign sel = test_busy ? OWN_TEST : cmd_active ? OWN_CMD : OWN_IDLE;
 
+    // no new bus cycles while RUN owns the pins (pod_cmd answers bus commands WRONG_MODE / BUSY,
+    // SET_MODE answers BUSY while a test runs; this covers the clocks around the mode change)
+    logic req_valid_m;
+
+    assign req_valid = req_valid_m && !run_active;
+    assign req_ready = req_ready_raw && !run_active;
+
     always_comb begin
         case (sel)
             OWN_TEST: begin
-                req_valid = t_req_valid;
-                req_op    = t_req_op;
-                req_addr  = t_req_addr;
-                req_wdata = t_req_wdata;
+                req_valid_m = t_req_valid;
+                req_op      = t_req_op;
+                req_addr    = t_req_addr;
+                req_wdata   = t_req_wdata;
             end
             OWN_CMD: begin
-                req_valid = c_req_valid;
-                req_op    = c_req_op;
-                req_addr  = c_req_addr;
-                req_wdata = c_req_wdata;
+                req_valid_m = c_req_valid;
+                req_op      = c_req_op;
+                req_addr    = c_req_addr;
+                req_wdata   = c_req_wdata;
             end
             default: begin
-                req_valid = w_req_valid;
-                req_op    = w_req_op;
-                req_addr  = w_req_addr;
-                req_wdata = w_req_wdata;
+                req_valid_m = w_req_valid;
+                req_op      = w_req_op;
+                req_addr    = w_req_addr;
+                req_wdata   = w_req_wdata;
             end
         endcase
     end
@@ -461,7 +509,8 @@ module pod_core
     // Idle behaviours
     // ────────────────────────────────────────────────
 
-    assign idle_allow = (o_mode == MODE_TEST) && !cmd_active && !test_busy && !pt_busy;
+    assign
+        idle_allow = (o_mode == MODE_TEST) && !cmd_active && !test_busy && !pt_busy && !run_active;
 
     pod_idle #(
         .pCLK_HZ(pCLK_HZ)
@@ -508,6 +557,111 @@ module pod_core
         .o_w2        (sig_w2),
         .o_w3        (sig_w3)
     );
+
+    // ────────────────────────────────────────────────
+    // RUN mode: CPU core and its control
+    // ────────────────────────────────────────────────
+
+    run_ctl #(
+        .pCLK_HZ        (pCLK_HZ),
+        .pRESET_PULSE_MS(pRUN_RESET_MS)
+    ) u_run_ctl (
+        .i_clk        (i_clk),
+        .i_rst_n      (i_rst_n),
+        .i_run        (o_mode == MODE_RUN),
+        .i_pulse_reset(run_pulse_reset),
+        .i_bus_idle   (!bus_busy),
+        .i_ce_rise    (ce_rise),
+        .i_ce_fall    (ce_fall),
+        .i_tgt_present(o_tgt_present),
+        .i_tgt_lost   (tgt_lost),
+        .i_glitch     (glitch),
+        .i_max_waits  (max_waits),
+        .i_reset_n_s  (reset_n_s),
+        .i_wait_n_s   (wait_n_s),
+        .i_nmi_n_s    (nmi_n_s),
+        .i_addr       (c_addr),
+        .i_m1_n       (c_m1_n),
+        .i_mreq_n     (c_mreq_n),
+        .i_iorq_n     (c_iorq_n),
+        .i_rd_n       (c_rd_n),
+        .i_wr_n       (c_wr_n),
+        .i_rfsh_n     (c_rfsh_n),
+        .i_halt_n     (c_halt_n),
+        .i_busak_n    (c_core_busak_n),
+        .i_tstate     (c_tstate),
+        .i_reg        (c_reg),
+        .o_active     (run_active),
+        .o_sel_cpu    (sel_cpu),
+        .o_core_rst_n (core_rst_n),
+        .o_ce_rise    (run_ce_rise),
+        .o_ce_fall    (run_ce_fall),
+        .o_tgt_reset  (o_tgt_reset),
+        .o_run_w      (run_w),
+        .o_regs_w     (regs_w)
+    );
+
+    cpu_z80 u_cpu_z80 (
+        .i_clk         (i_clk),
+        .i_rst_n       (i_rst_n),
+        .i_core_rst_n  (core_rst_n),
+        .i_ce_rise     (run_ce_rise),
+        .i_ce_fall     (run_ce_fall),
+        .i_out0_cmos   (run_out0_cmos),
+        .i_data_s      (data_s),
+        .i_wait_n_s    (wait_n_s),
+        .i_int_n_s     (int_n_s),
+        .i_nmi_n_s     (nmi_n_s),
+        .i_busreq_n_s  (busreq_n_s),
+        .o_addr        (c_addr),
+        .o_data        (c_data),
+        .o_data_oe     (c_data_oe),
+        .o_m1_n        (c_m1_n),
+        .o_mreq_n      (c_mreq_n),
+        .o_iorq_n      (c_iorq_n),
+        .o_rd_n        (c_rd_n),
+        .o_wr_n        (c_wr_n),
+        .o_rfsh_n      (c_rfsh_n),
+        .o_halt_n      (c_halt_n),
+        .o_busak_n     (c_busak_n),
+        .o_bus_float   (c_bus_float),
+        .i_bus_released(c_bus_float && i_xlat_ready[1] && i_xlat_ready[2]),
+        .o_core_busak_n(c_core_busak_n),
+        .o_mcycle      (),
+        .o_tstate      (c_tstate),
+        .o_reg         (c_reg)
+    );
+
+    // Pin mux: run_ctl switches only while z80_bus is idle and at the end of a CPU machine cycle
+    always_comb begin
+        if (sel_cpu) begin
+            o_addr      = c_addr;
+            o_data      = c_data;
+            o_data_oe   = c_data_oe;
+            o_m1_n      = c_m1_n;
+            o_mreq_n    = c_mreq_n;
+            o_iorq_n    = c_iorq_n;
+            o_rd_n      = c_rd_n;
+            o_wr_n      = c_wr_n;
+            o_rfsh_n    = c_rfsh_n;
+            o_halt_n    = c_halt_n;
+            o_busak_n   = c_busak_n;
+            o_bus_float = c_bus_float;
+        end else begin
+            o_addr      = b_addr;
+            o_data      = b_data;
+            o_data_oe   = b_data_oe;
+            o_m1_n      = b_m1_n;
+            o_mreq_n    = b_mreq_n;
+            o_iorq_n    = b_iorq_n;
+            o_rd_n      = b_rd_n;
+            o_wr_n      = b_wr_n;
+            o_rfsh_n    = b_rfsh_n;
+            o_halt_n    = 1'b1;
+            o_busak_n   = 1'b1;
+            o_bus_float = 1'b0;
+        end
+    end
 
     // ────────────────────────────────────────────────
     // Pin levels (GET_PINS) and pin test

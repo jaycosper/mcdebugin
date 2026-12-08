@@ -44,7 +44,7 @@ enum pod_err {
     POD_ERR_WRONG_MODE  = 4,
     POD_ERR_BUSY        = 5,
     POD_ERR_NOT_IMPL    = 6,
-    POD_ERR_NO_POWER    = 7,   /* target supply not good (PIN_SHORT_TEST) */
+    POD_ERR_NO_POWER    = 7,   /* target supply not good (PIN_SHORT_TEST, SET_MODE RUN) */
 };
 #define POD_ERR_CODE(w)   ((uint8_t)(w))
 #define POD_ERR_DETAIL(w) ((uint8_t)((w) >> 8))
@@ -76,12 +76,18 @@ enum pod_cmd {
     POD_CMD_PIN_SHORT_TEST  = 0x30,
     POD_CMD_SIG_CONFIG      = 0x38,
     POD_CMD_GET_SIGNATURE   = 0x39,
+    POD_CMD_GET_RUN_STATUS  = 0x40,
+    POD_CMD_GET_CPU_REGS    = 0x41,
     POD_CMD_ECHO            = 0x7F,
 };
 
 /* ---- Common fields ------------------------------------------------------- */
 
 enum pod_mode  { POD_MODE_TEST = 0, POD_MODE_RUN = 1, POD_MODE_STOP = 2 };
+
+/* SET_MODE w0 options (RUN; other bits 0) */
+#define POD_MODE_PULSE_RESET  (1u << 8)   /* pull the target /RESET low ~100 ms first */
+#define POD_MODE_OUT0_CMOS    (1u << 9)   /* OUT (C),0 writes 0xFF (CMOS Z84C00), else 0x00 */
 enum pod_space { POD_SPACE_MEM = 0, POD_SPACE_IO = 1, POD_SPACE_M1 = 2 };
 enum pod_clk_src { POD_CLK_AUTO = 0, POD_CLK_TARGET = 1, POD_CLK_INTERNAL = 2 };
 
@@ -190,6 +196,32 @@ static inline uint32_t pod_pst_pattern(unsigned k)
 #define POD_SIG_OVERRUN    (1u << 19)
 #define POD_SIG_ENABLED    (1u << 20)
 #define POD_SIG_OPEN       (1u << 21)
+
+/* GET_RUN_STATUS w0 (w1 last fetch address, w2 fetches, w3 bus cycles, w4 INT acks [15:0] and
+ * NMI requests [31:16], w5 wait states, w6 clock stops [15:0] and glitches [31:16], w7 ms) */
+#define POD_RUN_RUNNING      (1u << 0)
+#define POD_RUN_IN_RESET     (1u << 1)   /* core held in reset (entering, /RESET pulse, /RESET low) */
+#define POD_RUN_TGT_RESET    (1u << 2)   /* target /RESET low now */
+#define POD_RUN_HALTED       (1u << 3)
+#define POD_RUN_BUS_GRANTED  (1u << 4)   /* /BUSREQ honoured, /BUSACK low */
+#define POD_RUN_WAITING      (1u << 5)   /* target /WAIT low now */
+#define POD_RUN_NO_CLOCK     (1u << 6)
+#define POD_RUN_STOPPED      (1u << 7)   /* a RUN ended; counters and registers frozen */
+#define POD_RUN_CUT          (1u << 8)   /* ... by cutting a machine cycle (/WAIT, no clock) */
+#define POD_RUN_PULSING      (1u << 9)   /* board /RESET pulse in progress */
+#define POD_RUN_RESETS(w0)   ((uint16_t)((w0) >> 16))   /* target /RESETs during RUN */
+
+/* GET_CPU_REGS (Z80): w0 {AF', AF}, w1 {BC', BC}, w2 {DE', DE}, w3 {HL', HL}, w4 {IY, IX},
+ * w5 {PC, SP}, w6 below. Taken at every opcode fetch (prefix bytes too) and at Stop. */
+#define POD_REG_LO(w)        ((uint16_t)(w))
+#define POD_REG_HI(w)        ((uint16_t)((w) >> 16))
+#define POD_REGS_I(w6)       ((uint8_t)(w6))
+#define POD_REGS_R(w6)       ((uint8_t)((w6) >> 8))
+#define POD_REGS_IM(w6)      (((w6) >> 16) & 3u)
+#define POD_REGS_IFF1        (1u << 18)
+#define POD_REGS_IFF2        (1u << 19)
+#define POD_REGS_VALID       (1u << 24)
+#define POD_REGS_AT_STOP     (1u << 25)
 
 /* HP 5004A LFSR step (x^16 + x^12 + x^9 + x^7 + 1), for checks on the handheld */
 static inline uint16_t pod_sig_step(uint16_t q, unsigned bit)
