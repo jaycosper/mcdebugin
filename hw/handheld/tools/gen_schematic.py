@@ -139,7 +139,7 @@ class Sheet:
 
     # ---- parts ----
     def part(self, lib, name, x, y, conns, value=None, fp=None, ref=None, props=None,
-             default=None, rot=0, dnp=False):
+             default=None, rot=0, dnp=False, fields=None):
         """Place a part; conns maps pin number (or pin name) -> net, 'NC', or a power net."""
         x, y = snap(x), snap(y)
         sym = LIBS.get(lib, name)
@@ -188,7 +188,12 @@ class Sheet:
             raise SystemExit(f'{ref} {name}: unknown pins {sorted(extra)}')
         # field placement
         two_pin_vertical = len(pins) == 2 and abs(pins[0]['x'] - pins[1]['x']) < 0.01 and rot == 0
-        if two_pin_vertical:
+        hide_val = False
+        if fields == 'below':  # reference under the part, value hidden
+            ref_at = (snap((min(xs) + max(xs)) / 2), snap(max(ys) + 2.54), None)
+            val_at = (ref_at[0], ref_at[1] + 2.54, None)
+            hide_val = True
+        elif two_pin_vertical:
             ref_at = (x + 2.54, y - 1.27, 'left')
             val_at = (x + 2.54, y + 1.27, 'left')
         else:
@@ -197,10 +202,12 @@ class Sheet:
             down = any((p['a'] + rot) % 360 == 90 for p in pins)  # pins on the bottom edge
             val_at = (body[0], snap(body[3] + (11.43 if down else 1.27)), 'left top')
         self._instance(lib, name, x, y, rot, ref, value, fp, props or {}, pins,
-                       ref_at=ref_at, val_at=val_at, dnp=dnp)
+                       ref_at=ref_at, val_at=val_at, dnp=dnp, hide_val=hide_val)
         return ref
 
     def connect(self, net, px, py, outward):
+        if net == '=':  # the caller places another pin on this one
+            return
         if net == 'NC':
             self.no_connect(px, py)
             return
@@ -324,7 +331,7 @@ MCU_PINS = {
     # pod link (same pins as the Nucleo bench setup: handheld/docs/hw-spec.md §1.5, §1.8)
     'PG14': 'LINK_TXD', 'PG9': 'LINK_RXD', 'PF15': 'LINK_DE', 'PF14': 'LINK_RE_N',
     'PE13': 'POD_PWR_EN', 'PE11': 'POD_PWR_FLT_N', 'PA3': 'POD_CC1', 'PC0': 'POD_CC2',
-    'PA0': 'PROBE_LVL',
+    'PA0': 'PROBE_HI', 'PA1': 'PROBE_LO',
     # display (SPI1, hw-spec §2.2)
     'PA5': 'LCD_SCK', 'PB5': 'LCD_MOSI', 'PD14': 'LCD_CS_N', 'PD15': 'LCD_DC', 'PF12': 'LCD_RST_N',
     # console (USART3)
@@ -335,8 +342,9 @@ MCU_PINS = {
     # keypad 5 x 5
     'PE2': 'KP_ROW0', 'PE3': 'KP_ROW1', 'PE4': 'KP_ROW2', 'PE5': 'KP_ROW3', 'PE6': 'KP_ROW4',
     'PF0': 'KP_COL0', 'PF1': 'KP_COL1', 'PF2': 'KP_COL2', 'PF3': 'KP_COL3', 'PF4': 'KP_COL4',
-    # LEDs, button (Nucleo pins kept: LD1 green PB0, LD2 blue PB7, LD3 red PB14, B1 PC13)
-    'PB0': 'LED_GRN', 'PB7': 'LED_BLU', 'PB14': 'LED_RED', 'PC13': 'BTN_USER',
+    # status LEDs (requirements 4.2; the Nucleo LD1-3 pins PB0/PB7/PB14 reused, plus PG2), button
+    'PB0': 'LED_LINK', 'PB7': 'LED_CLK', 'PB14': 'LED_TGT_PWR', 'PG2': 'LED_SD',
+    'PC13': 'BTN_USER',
     # debug, clock, boot
     'PA13': 'SWDIO', 'PA14': 'SWCLK', 'PB3': 'SWO', 'PH0': 'OSC_IN', 'PH1': 'OSC_OUT',
     'PB2': 'BOOT1',
@@ -347,7 +355,8 @@ def mcu_sheet(s):
     s.text('STM32F429ZIT6 (as on the Nucleo-F429ZI; final part to be chosen)\n\n'
            'Pin assignment keeps the Nucleo bench pins, so the BSP carries over\n'
            '(handheld/bsp/nucleo_f429zi). New: microSD on SDIO, keypad 5x5 on PE2-6/PF0-4,\n'
-           'probe level on PA0 (TIM5_CH1, logic-probe counting), card detect PD3.\n'
+           'probe comparators on PA0/PA1 (TIM5_CH1/CH2: logic probe, pulse counting), card detect PD3,\n'
+           'status LEDs PB0/PB7/PB14/PG2.\n'
            'Decoupling per AN4488: 100 nF per VDD pin + 4.7 uF; VCAP 2.2 uF each; VDDA filtered.\n'
            'HSE 8 MHz crystal (NX3225GD-8M, CL 8 pF): firmware needs HSE crystal mode (Nucleo used HSI).\n'
            'Unused I/O pins carry no-connect flags; free for reassignment.',
@@ -398,7 +407,10 @@ def mcu_sheet(s):
     s.R(G * 26, y + G * 2, 'BTN_USER', 'GND', '10k')
     # LEDs
     y = G * 118
-    for i, (net, col) in enumerate((('LED_GRN', 'green'), ('LED_BLU', 'blue'), ('LED_RED', 'red'))):
+    s.text('Status LEDs (requirements 4.2): pod link, target clock lock, target power, SD access.\n'
+           'Unit power LED: power sheet.', G * 10, y - G * 6)
+    for i, (net, col) in enumerate((('LED_LINK', 'green'), ('LED_CLK', 'green'),
+                                    ('LED_TGT_PWR', 'green'), ('LED_SD', 'yellow'))):
         x = G * (10 + 14 * i)
         s.R(x, y, net, net + '_A', '1k')
         s.part('Device', 'LED', x + G * 6, y + G * 8, {'2': net + '_A', '1': 'GND'}, col,
@@ -421,7 +433,7 @@ def podlink_sheet(s):
     s.text('Pod link: USB-C cable (on trial; fw/generic-pod/docs/bench-bom.md B2)\n\n'
            'Handheld -> pod link on D+/D- (SN65LVDS180 driver Y/Z). Pod -> handheld on RX1 (its receiver A/B,\n'
            '100 R across); 100 R across RX2 (a flipped plug moves the pod TX there; the pod drives TX1 and TX2).\n'
-           'Probe level -> pod on TX1 and TX2 (SN65LVDS047, both driven, so plug orientation does not matter).\n'
+           'Probe level (PROBE_HI, probe sheet) -> pod on TX1 and TX2 (SN65LVDS047, both driven, so plug orientation does not matter).\n'
            'Rule (hw-spec 1.8): LVDS drivers on whenever cable +5 V is on. The SN65LVDS047 is enabled by LINK_DE\n'
            'with the link driver, so the firmware order (DE on, then EN; EN off, then DE off) covers both.\n'
            'Pod detect: Rp 56k on CC1/CC2 to 3.3 V, read by ADC (pod Rd 5.1k -> ~275 mV).\n'
@@ -451,7 +463,7 @@ def podlink_sheet(s):
     # probe drivers
     y = G * 36
     s.part('Interface', 'SN65LVDS047PW', G * 110, y,
-           {'EN': 'LINK_DE', '~{EN}': 'GND', 'DIN1': 'PROBE_LVL', 'DIN2': 'PROBE_LVL',
+           {'EN': 'LINK_DE', '~{EN}': 'GND', 'DIN1': 'PROBE_HI', 'DIN2': 'PROBE_HI',
             'DIN3': 'GND', 'DIN4': 'GND', 'VCC': '+3V3', 'GND': 'GND',
             'DOUT1+': 'PROBE1_P', 'DOUT1-': 'PROBE1_N', 'DOUT2+': 'PROBE2_P',
             'DOUT2-': 'PROBE2_N', 'DOUT3+': 'NC', 'DOUT3-': 'NC', 'DOUT4+': 'NC', 'DOUT4-': 'NC'})
@@ -483,18 +495,19 @@ def podlink_sheet(s):
 
 
 def ui_sheet(s):
-    s.text('User interface: display, microSD, keypad, probe input\n\n'
-           'Display header: 3.5" ST7796S SPI module (bench, hw-spec 2.4): VCC 5 V (module LDO), BL on 3.3 V,\n'
-           'SDO unused. Product display still open (hw-spec 2.3).\n'
-           'microSD on SDIO 4-bit, 47k pull-ups. Keypad header: 5x5 matrix (requirements 4.3),\n'
-           'rows driven, columns with MCU pull-ups. Probe header: front end (not designed yet):\n'
-           'PROBE_LVL 3.3 V logic level, to the LVDS probe drivers and PA0.',
+    s.text('Display and microSD\n\n'
+           'Display: AITRIP 3.5" 480 x 320 TFT, ST7796S, SPI (requirements 4.1), on its 9-pin 0.1" header:\n'
+           '1 GND, 2 VCC (+5 V: the module has a 3.3 V LDO), 3 SCL (SPI clock), 4 SDA (MOSI), 5 RST,\n'
+           '6 DC, 7 CS, 8 BL (backlight, on 3.3 V = always on), 9 SDA-0 (MISO, unused).\n'
+           'The module\'s touch controller is not used (no touch control required).\n'
+           'microSD on SDIO 4-bit, 47k pull-ups, card detect to PD3.',
            G * 6, G * 6)
     y = G * 40
     s.part('Connector_Generic', 'Conn_01x09', G * 20, y,
            {'1': 'GND', '2': '+5V', '3': 'LCD_SCK', '4': 'LCD_MOSI', '5': 'LCD_RST_N',
-            '6': 'LCD_DC', '7': 'LCD_CS_N', '8': '+3V3', '9': 'NC'}, 'ST7796 TFT',
-           'Connector_PinHeader_2.54mm:PinHeader_1x09_P2.54mm_Vertical')
+            '6': 'LCD_DC', '7': 'LCD_CS_N', '8': '+3V3', '9': 'NC'}, 'AITRIP 3.5in ST7796S',
+           'Connector_PinHeader_2.54mm:PinHeader_1x09_P2.54mm_Vertical',
+           props={'Description': 'Display header: GND, VCC(+5V), SCL, SDA, RST, DC, CS, BL, SDA-0'})
     s.part('Connector', 'Micro_SD_Card_Det1', G * 70, y,
            {'DAT2': 'SD_D2', 'DAT3/CD': 'SD_D3', 'CMD': 'SD_CMD', 'VDD': '+3V3', 'CLK': 'SD_CLK',
             'VSS': 'GND', 'DAT0': 'SD_D0', 'DAT1': 'SD_D1', 'DET': 'SD_DET_N', 'SH': 'GND'},
@@ -503,14 +516,80 @@ def ui_sheet(s):
         s.R(G * (50 + 5 * i), y + G * 26, '+3V3', net, '47k')
     s.C(G * 84, y + G * 26, '+3V3', 'GND', '100n')
     s.C(G * 89, y + G * 26, '+3V3', 'GND', '10u', 'Capacitor_SMD:C_0805_2012Metric')
-    s.part('Connector_Generic', 'Conn_02x05_Odd_Even', G * 120, y,
-           {'1': 'KP_ROW0', '3': 'KP_ROW1', '5': 'KP_ROW2', '7': 'KP_ROW3', '9': 'KP_ROW4',
-            '2': 'KP_COL0', '4': 'KP_COL1', '6': 'KP_COL2', '8': 'KP_COL3', '10': 'KP_COL4'},
-           'KEYPAD', 'Connector_PinHeader_2.54mm:PinHeader_2x05_P2.54mm_Vertical')
-    s.part('Connector_Generic', 'Conn_01x03', G * 150, y,
-           {'1': 'PROBE_LVL', '2': 'GND', '3': '+3V3'}, 'PROBE',
-           'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical')
-    s.R(G * 140, y + G * 14, 'PROBE_LVL', 'GND', '100k')
+
+
+# Keypad (requirements 4.3). Matrix position = (row, column); hex digit n sits at (n / 4, n % 4).
+KEYPAD = [
+    ['0', '1', '2', '3', 'F1'],
+    ['4', '5', '6', '7', 'F2'],
+    ['8', '9', 'A', 'B', 'F3'],
+    ['C', 'D', 'E', 'F', 'F4'],
+    ['a0', 'a1', 'a2', 'ESC', 'ENTER'],
+]
+KEY_FP = {'0': 'Button_Switch_Keyboard:SW_Cherry_MX_2.00u_PCB',
+          'ENTER': 'Button_Switch_Keyboard:SW_Cherry_MX_2.00u_Vertical_PCB'}
+
+
+def keypad_sheet(s):
+    s.text('Keypad: 25 keys, 5 x 5 matrix (requirements 4.3), not charlieplexed\n\n'
+           'Rows KP_ROW0-4 (PE2-PE6): outputs, driven low one at a time (open-drain).\n'
+           'Columns KP_COL0-4 (PF0-PF4): inputs with the MCU pull-ups. A pressed key pulls its column\n'
+           'low through its diode; one diode per key, so any number of keys can be held without ghosting.\n'
+           'Key at (row r, column c): hex digit n at r = n / 4, c = n % 4; F1-F4 in column 4; row 4 =\n'
+           'a0, a1, a2, ESC, ENTER. a0-a2 assignment open (CLEAR, STATUS/CONTROL, MORE, RUN, STOP).\n'
+           'Front-panel layout (requirements 4.3):   F1 F2 F3 F4 / D E F a0 / A B C a1 / 7 8 9 a2 /\n'
+           '4 5 6 ENTER / 1 2 3 ENTER / 0 0 ESC ENTER  (0 double width, ENTER 3 rows tall).\n'
+           'Switches: Cherry MX footprints (mechanical preferred); 0 = 2u, ENTER = 2u vertical\n'
+           '(3 rows tall needs a custom stabiliser or a 2u key: to decide with the case).',
+           G * 6, G * 6)
+    x0, y0 = G * 14, G * 40
+    for r, row in enumerate(KEYPAD):
+        for c, key in enumerate(row):
+            cx, cy = x0 + G * 26 * c, y0 + G * 12 * r
+            s.part('Switch', 'SW_Push', cx, cy, {'1': f'KP_COL{c}', '2': '='}, key,
+                   KEY_FP.get(key, 'Button_Switch_Keyboard:SW_Cherry_MX_1.00u_PCB'),
+                   props={'Description': f'Key {key}: row {r}, column {c}'})
+            s.part('Diode', '1N4148WS', cx + 5.08 + 3.81, cy, {'A': '=', 'K': f'KP_ROW{r}'},
+                   rot=180, fields='below')
+
+
+def probe_sheet(s):
+    s.text('Probe front end (requirements 4.2, 8.1): BNC, TTL thresholds, floating detection\n\n'
+           'Tip -> 1M (with C comp) -> node PROBE_X, biased by 2.37M to 3.3 V and 1.74M to GND:\n'
+           '  PROBE_X = 0.50 x Vtip + 0.70 V; open tip -> 1.40 V (= a 1.40 V input, between thresholds).\n'
+           '  Input about 2 Mohm (scope probe compatible); 5 V input -> 3.2 V; BAT54S clamps to the rails.\n'
+           'Thresholds from a divider: VTH_H 1.71 V (tip 2.03 V, TTL high), VTH_L 1.11 V (tip 0.81 V, TTL low).\n'
+           'TLV3501 (4.5 ns, rail-to-rail input, 6 mV hysteresis), on 3.3 V:\n'
+           '  PROBE_HI = tip above 2.0 V, PROBE_LO = tip below 0.8 V, both low = floating / invalid.\n'
+           'PROBE_HI is the level sent to the pod (signature analysis) and goes to PA0 (TIM5_CH1);\n'
+           'PROBE_LO goes to PA1 (TIM5_CH2): logic probe high/low/pulsing/floating and edge counts.\n'
+           'C comp: trim on the bench (square wave, like a scope probe). Pulse injection: not in v1.\n'
+           'Option: thresholds from the MCU DAC (PA4) for CMOS families.',
+           G * 6, G * 6)
+    y = G * 50
+    s.part('Connector', 'Conn_Coaxial', G * 12, y, {'1': 'PROBE_TIP', '2': 'GND'}, 'PROBE (BNC)',
+           'Connector_Coaxial:BNC_Amphenol_031-6575_Horizontal')
+    s.R(G * 24, y, 'PROBE_TIP', 'PROBE_X', '1M', props={'Description': '1%'})
+    s.C(G * 30, y, 'PROBE_TIP', 'PROBE_X', '22p', props={'Description': 'C0G; trim'})
+    s.R(G * 38, y, '+3V3', 'PROBE_X', '2.37M', props={'Description': '1%'})
+    s.R(G * 44, y, 'PROBE_X', 'GND', '1.74M', props={'Description': '1%'})
+    s.C(G * 50, y, 'PROBE_X', 'GND', '8.2p', props={'Description': 'C0G; with stray, trim'})
+    s.part('Diode', 'BAT54S', G * 62, y, {'A': 'GND', 'K': '+3V3', 'COM': 'PROBE_X'})
+    # thresholds
+    y = G * 72
+    s.R(G * 12, y, '+3V3', 'VTH_H', '15.8k', props={'Description': '1%'})
+    s.R(G * 18, y, 'VTH_H', 'VTH_L', '6.04k', props={'Description': '1%'})
+    s.R(G * 24, y, 'VTH_L', 'GND', '11k', props={'Description': '1%'})
+    s.C(G * 30, y, 'VTH_H', 'GND', '100n')
+    s.C(G * 36, y, 'VTH_L', 'GND', '100n')
+    # comparators
+    y = G * 55
+    s.part('Comparator', 'TLV3501AIDBV', G * 90, y,
+           {'+': 'PROBE_X', '-': 'VTH_H', 'V+': '+3V3', 'V-': 'GND', 'SHDN': 'GND', '5': 'PROBE_HI'})
+    s.part('Comparator', 'TLV3501AIDBV', G * 90, y + G * 20,
+           {'+': 'VTH_L', '-': 'PROBE_X', 'V+': '+3V3', 'V-': 'GND', 'SHDN': 'GND', '5': 'PROBE_LO'})
+    s.C(G * 104, y, '+3V3', 'GND', '100n')
+    s.C(G * 104, y + G * 20, '+3V3', 'GND', '100n')
 
 
 # ---------------------------------------------------------------------------------------------
@@ -531,7 +610,7 @@ def emit_labels(s, global_nets):
 
 
 def title_block(title, page_comments):
-    tb = ['title_block', ['title', Q(title)], ['date', Q('2026-12-06')], ['rev', Q('0.1')],
+    tb = ['title_block', ['title', Q(title)], ['date', Q('2026-12-07')], ['rev', Q('0.2')],
           ['company', Q('McDebugin')]]
     for i, c in enumerate(page_comments, 1):
         tb.append(['comment', i, Q(c)])
@@ -563,9 +642,12 @@ def main():
         Sheet('Power', 'power.kicad_sch', 2, 'A3', 'Handheld: power'),
         Sheet('MCU', 'mcu.kicad_sch', 3, 'A2', 'Handheld: MCU'),
         Sheet('Pod link', 'pod_link.kicad_sch', 4, 'A3', 'Handheld: pod link (USB-C)'),
-        Sheet('UI', 'ui.kicad_sch', 5, 'A3', 'Handheld: display, microSD, keypad, probe'),
+        Sheet('UI', 'ui.kicad_sch', 5, 'A3', 'Handheld: display, microSD'),
+        Sheet('Keypad', 'keypad.kicad_sch', 6, 'A3', 'Handheld: keypad'),
+        Sheet('Probe', 'probe.kicad_sch', 7, 'A3', 'Handheld: probe front end'),
     ]
-    for s, fn in zip(sheets, (power_sheet, mcu_sheet, podlink_sheet, ui_sheet)):
+    for s, fn in zip(sheets, (power_sheet, mcu_sheet, podlink_sheet, ui_sheet, keypad_sheet,
+                              probe_sheet)):
         fn(s)
     # nets used on more than one sheet become global labels
     seen = {}
@@ -580,14 +662,14 @@ def main():
     # root sheet
     root = Sheet('root', 'handheld.kicad_sch', 1, 'A4', 'McDebugin handheld, bench board')
     root.file_uuid = ROOT_UUID
-    root.text('McDebugin handheld, bench board, rev 0.1 (draft, 2026-12-06)\n\n'
+    root.text('McDebugin handheld, bench board, rev 0.2 (draft, 2026-12-07)\n\n'
               'First schematic of the handheld without the Nucleo: STM32F429ZIT6 (same part as the\n'
               'Nucleo-F429ZI, final MCU to be chosen) with the pod link on a USB-C cable.\n'
               'Generated by tools/gen_schematic.py; edit in KiCad from here on. Notes: README.md.',
               G * 6, G * 6)
     blocks = []
     for i, s in enumerate(sheets):
-        x, y, w, h = G * (8 + 26 * i), G * 30, G * 20, G * 14
+        x, y, w, h = G * (8 + 26 * (i % 3)), G * (26 + 22 * (i // 3)), G * 20, G * 14
         blocks.append(['sheet', ['at', x, y], ['size', w, h], ['exclude_from_sim', 'no'],
                        ['in_bom', 'yes'], ['on_board', 'yes'], ['dnp', 'no'],
                        ['fields_autoplaced', 'yes'],

@@ -108,7 +108,7 @@ Handheld controls:
 | Specification | Value | Notes |
 |---------------|-------|-------|
 | Size | Approximately 100 mm W x 250 mm L x 50 mm T | - |
-| Display | Less than 3" | https://www.adafruit.com/product/4694 https://www.adafruit.com/product/2674 https://www.adafruit.com/product/1774 https://www.adafruit.com/product/198 |
+| Display | 3.5" 480 x 320 colour TFT, ST7796S controller on SPI: AITRIP 3.5" TFT module with iron frame (sold as "AITRIP 2PCS 3.5 Inches 480x320 TFT Touch Screen ... SPI ST7796S Driver for Arduino") | Connects on its 9-pin 0.1" single-row header, pins 1-9: GND, VCC (+5 V), SCL (SPI clock), SDA (SPI data in), RST, DC, CS, BL (backlight), SDA-0 (SPI data out, unused). Touch not used. Decided 2026-12-07 (was "less than 3 in"); wiring `handheld/docs/hw-spec.md` §2.4 |
 
 ## 4.2 Interfaces
 

@@ -257,7 +257,7 @@ Cable connector with the JST GH option (pod design decision 10): 10-pin JST GH, 
 
 | Item | Choice | Status |
 |------|--------|--------|
-| Product display | about 3.5" 480 × 320 colour TFT; 8-bit colour (256 colours) is enough: the UI is mostly text and status, little rich graphics. Controller and interface: §2.3 | Open (2026-12-06) |
+| Product display | AITRIP 3.5" 480 × 320 ST7796S SPI TFT module (iron frame) on its 9-pin header (§2.4); the same module type as the bench display. Touch not used | Decided 2026-12-07 (`requirements.md` §4.1) |
 | Bench display | 3.5" 480 × 320 ST7796S SPI TFT module (§2.4) | Working 2026-12-06; default build |
 | Bus | SPI1 transmit-only on CN7, mode 0, 11.25 MHz (§2.2) | Decided |
 
@@ -293,7 +293,7 @@ its driver was removed and is in git history.)
 - These pins do not conflict with the pod link (CN10: PG9, PG14, PF14, PF15) or the proposed
   cable power enable (PE13).
 
-### 2.3 Product display: options (open)
+### 2.3 Product display: options (decided 2026-12-07: A, the AITRIP ST7796S SPI module)
 
 Requirement as of 2026-12-06: about 3.5", 480 × 320, colour, mostly text and status screens
 (like the 9010A's display, with more room). 8-bit colour (256 colours, or a palette of a few
@@ -328,7 +328,7 @@ Notes:
 ### 2.4 ST7796S 3.5" TFT wiring (bench)
 
 Working 2026-12-06 with the default firmware settings (landscape, BGR, inversion off; colour bars
-correct). Module: 3.5" ST7796 SPI TFT with a 9-pin header (Amazon B0HD5XT3Q2). Its silkscreen uses
+correct). Module: 3.5" ST7796 SPI TFT with a 9-pin header (Amazon B0HD5XT3Q2); the product module is the AITRIP 3.5" ST7796S with iron frame, same 9-pin header (pins 1-9: GND, VCC +5 V, SCL, SDA, RST, DC, CS, BL, SDA-0). Its silkscreen uses
 I2C-style names for the SPI pins. Bus pins: §2.2. `make flash` builds for this panel by default.
 
 | Module pin (silkscreen order) | Signal | STM32 | Nucleo pin |

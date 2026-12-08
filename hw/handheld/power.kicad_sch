@@ -6,8 +6,8 @@
 	(paper "A3")
 	(title_block
 		(title "Handheld: power")
-		(date "2026-12-06")
-		(rev "0.1")
+		(date "2026-12-07")
+		(rev "0.2")
 		(company "McDebugin")
 	)
 	(lib_symbols
