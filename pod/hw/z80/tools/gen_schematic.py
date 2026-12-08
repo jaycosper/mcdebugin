@@ -2,7 +2,8 @@
 """Bootstrap generator for the Z80 pod schematic (KiCad 10).
 
 Writes z80-pod.kicad_sch (root) and its sub-sheets from the netlist below. Parts come from KiCad's
-own libraries (embedded in the schematic, as KiCad does) and lib/z80pod.kicad_sym (make_lib.py).
+own libraries (embedded in the schematic, as KiCad does) and the FPGA symbol in
+lib/snapmagic/ (import_fpga_sym.py).
 Each pin gets a short wire and a net label (or a power symbol or a no-connect flag), so the sheets
 are netlist-style: correct and ERC-checked, but not laid out for reading. Tidy them in the editor.
 
@@ -15,8 +16,10 @@ version was made.
 
     KICAD_SYMBOL_DIR=<kicad>/share/kicad/symbols python3 tools/gen_schematic.py
 """
+import csv
 import math
 import os
+import re
 import sys
 import uuid
 
@@ -103,9 +106,9 @@ class Sheet:
 
     def _instance(self, lib, name, x, y, rot, ref, value, fp, props, pins, in_bom=True,
                   ref_at=None, val_at=None, hide_ref=False, hide_val=False, dnp=False,
-                  val_angle=0):
+                  val_angle=0, unit=1):
         lib_id = self._libsym(lib, name)
-        node = ['symbol', ['lib_id', Q(lib_id)], ['at', x, y, rot], ['unit', 1],
+        node = ['symbol', ['lib_id', Q(lib_id)], ['at', x, y, rot], ['unit', unit],
                 ['exclude_from_sim', 'no'], ['in_bom', 'yes' if in_bom else 'no'],
                 ['on_board', 'yes'], ['dnp', 'yes' if dnp else 'no'], ['uuid', Q(self.u())]]
         rx, ry, rj = ref_at
@@ -120,7 +123,7 @@ class Sheet:
         for p in pins:
             node.append(['pin', Q(p['num']), ['uuid', Q(self.u())]])
         node.append(['instances', ['project', Q(PROJECT),
-                                   ['path', Q(self.path), ['reference', Q(ref)], ['unit', 1]]]])
+                                   ['path', Q(self.path), ['reference', Q(ref)], ['unit', unit]]]])
         self.items.append(node)
 
     def power(self, net, x, y, outward):
@@ -142,11 +145,12 @@ class Sheet:
 
     # ---- parts ----
     def part(self, lib, name, x, y, conns, value=None, fp=None, ref=None, props=None,
-             default=None, rot=0, dnp=False):
-        """Place a part; conns maps pin number (or pin name) -> net, 'NC', or a power net."""
+             default=None, rot=0, dnp=False, unit=1):
+        """Place a part (one unit of it); conns maps pin number (or pin name) -> net, 'NC', or a
+        power net."""
         x, y = snap(x), snap(y)
         sym = LIBS.get(lib, name)
-        pins = sym['pins']
+        pins = [p for p in sym['pins'] if p['unit'] in (0, unit)]
         prefix = sym['props'].get('Reference', 'U')
         ref = ref or REFS.next(prefix)
         value = value or sym['props'].get('Value', name)
@@ -195,12 +199,28 @@ class Sheet:
             ref_at = (x + 2.54, y - 1.27, 'left')
             val_at = (x + 2.54, y + 1.27, 'left')
         else:
-            body = body_box(sym, x, y, rot) or (min(xs), min(ys), max(xs), max(ys))
+            body = body_box(sym, x, y, rot, unit) or (min(xs), min(ys), max(xs), max(ys))
             ref_at = (body[0], snap(body[1] - 1.27), 'left bottom')
             down = any((p['a'] + rot) % 360 == 90 for p in pins)  # pins on the bottom edge
             val_at = (body[0], snap(body[3] + (11.43 if down else 1.27)), 'left top')
         self._instance(lib, name, x, y, rot, ref, value, fp, props or {}, pins,
-                       ref_at=ref_at, val_at=val_at, dnp=dnp)
+                       ref_at=ref_at, val_at=val_at, dnp=dnp, unit=unit)
+        return ref
+
+    def part_units(self, lib, name, places, conns, value=None, default=None):
+        """Place every unit of a multi-unit part; places maps unit -> (x, y), conns as in part()."""
+        sym = LIBS.get(lib, name)
+        units = sorted({p['unit'] for p in sym['pins']} - {0})
+        assert sorted(places) == units, (sorted(places), units)
+        unknown = set(conns) - {k for p in sym['pins'] for k in (p['num'], p['name'])}
+        if unknown:
+            raise SystemExit(f'{name}: unknown pins {sorted(unknown)}')
+        ref = None
+        for u in units:
+            keys = {k for p in sym['pins'] if p['unit'] == u for k in (p['num'], p['name'])}
+            x, y = places[u]
+            ref = self.part(lib, name, x, y, {k: v for k, v in conns.items() if k in keys},
+                            value, ref=ref, default=default, unit=u)
         return ref
 
     def connect(self, net, px, py, outward):
@@ -272,13 +292,16 @@ class Sheet:
         self.connect(net, x, y, 270)
 
 
-def body_box(sym, x, y, rot):
-    """Bounding box (sheet coords) of the symbol's rectangles, rot 0 only."""
+def body_box(sym, x, y, rot, unit=1):
+    """Bounding box (sheet coords) of the unit's rectangles, rot 0 only."""
     if rot:
         return None
     bx = []
-    for unit in find(sym['node'], 'symbol'):
-        for r in find(unit, 'rectangle'):
+    for node in find(sym['node'], 'symbol'):
+        m = re.match(r'.*_(\d+)_\d+$', node[1])
+        if m and int(m.group(1)) not in (0, unit):
+            continue
+        for r in find(node, 'rectangle'):
             s, e = find1(r, 'start'), find1(r, 'end')
             bx.append((float(s[1]), float(s[2]), float(e[1]), float(e[2])))
     if not bx:
@@ -354,7 +377,8 @@ for n, b in zip(C_SIGS + IN_SIGS, C_BALLS + IN_BALLS):
 
 
 def fpga_sheet(s):
-    s.text('FPGA: Efinix Trion T20F169I4 (pod/docs/pod-hardware.md, efinix/README.md)\n\n'
+    s.text('FPGA: Efinix Trion T20F169I4 (pod/docs/pod-hardware.md, efinix/README.md)\n'
+           'Symbol: SnapMagic T20F169C3, renamed (C3/C4/I3/I4 share one ball map).\n\n'
            'Balls follow pod/fw/efinix/pins_t20f169.csv. Unused balls carry no-connect flags.\n'
            'Supplies (T20 data sheet v6.0 tables 66, 69): VCC 1.2 V; VCCA_TL/TR/BR 1.2 V filtered (+1V2A);\n'
            'unused MIPI: VCC12A_MIPI_TX/RX and VCC25A_MIPI to VCC (1.2 V), MIPI signal balls open;\n'
@@ -369,15 +393,25 @@ def fpga_sheet(s):
            'Second LVDS TX (N6/M6, TX08) for USB-C TX2: o_link_tx2, same data as K6/L6. The LVDS spacing\n'
            'rule then blocks TX06 (K5/L5), so A10/A11 are on side-bank balls J12/H13.',
            G * 6, G * 6)
-    conns = dict(FPGA_PINS)
-    conns.update({'VCC': '+1V2', 'VCC12A_MIPI0_TX': '+1V2', 'VCC12A_MIPI0_RX': '+1V2',
+    by_pad = {'VCC': '+1V2', 'VCC12A_MIPI0_TX': '+1V2', 'VCC12A_MIPI0_RX': '+1V2',
                   'VCC12A_MIPI1_TX': '+1V2', 'VCC12A_MIPI1_RX': '+1V2', 'VCC25A_MIPI0': '+1V2',
                   'VCC25A_MIPI1': '+1V2', 'VCCA_TL': '+1V2A', 'VCCA_TR': '+1V2A',
-                  'VCCA_BR': '+1V2A', 'GND': 'GND', 'GNDA_MIPI': 'GND'})
+              'VCCA_BR': '+1V2A', 'GND': 'GND', 'GNDA_MIPI': 'GND'}
     for p in ('VCCIO1A', 'VCCIO1B_1C_1D', 'VCCIO1E', 'VCCIO3A_3B', 'VCCIO3C_3D_3E', 'VCCIO4A',
               'VCCIO4B'):
-        conns[p] = '+3V3'
-    s.part('z80pod', 'T20F169', G * 125, G * 90, conns, 'T20F169I4', default='NC')
+        by_pad[p] = '+3V3'
+    # SnapMagic numbers repeated supply pins (GND_1__3), so connect supplies by ball
+    conns = dict(FPGA_PINS)
+    with open(os.path.join(OUT, 'lib', 'T20F169_balls.csv')) as f:
+        for b in csv.DictReader(f):
+            if b['pad'] in by_pad:
+                conns[b['ball']] = by_pad[b['pad']]
+    # units: 1 supplies, 2/3/4 bank 1 (4 = configuration, JTAG), 5/9 bank 3, 6/10 bank 4 (LVDS),
+    # 7/8 MIPI (unused)
+    s.part_units('snapmagic', 'T20F169I4', {
+        1: (G * 95, G * 45), 4: (G * 95, G * 100), 2: (G * 95, G * 125), 3: (G * 95, G * 150),
+        10: (G * 150, G * 30), 6: (G * 150, G * 62), 5: (G * 150, G * 92), 9: (G * 150, G * 117),
+        7: (G * 205, G * 30), 8: (G * 205, G * 65)}, conns, 'T20F169I4', default='NC')
     # configuration pull-ups (AN006: 10k), TEST_N, CBUS
     y = G * 52
     pulls = ['CRESET_N', 'CDONE', 'CFG_SS_N', 'TEST_N', 'CBUS0', 'RESET_N_F', 'TCK', 'TMS', 'TDI',
@@ -680,7 +714,9 @@ def main():
         sys.exit('set KICAD_SYMBOL_DIR to KiCad 10 share/kicad/symbols')
     libs = {n[:-len('.kicad_symdir')]: os.path.join(symdir, n) for n in os.listdir(symdir)
             if n.endswith('.kicad_symdir')}
-    libs['z80pod'] = os.path.join(OUT, 'lib', 'z80pod.kicad_sym')
+    libs['snapmagic'] = os.path.join(OUT, 'lib', 'snapmagic', 'T20F169I4.kicad_sym')
+    if not os.path.exists(libs['snapmagic']):
+        sys.exit('lib/snapmagic/T20F169I4.kicad_sym missing: see tools/import_fpga_sym.py')
     LIBS = SymbolLib(libs)
 
     sheets = [
