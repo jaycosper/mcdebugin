@@ -1,6 +1,6 @@
-// Screens of the handheld, drawn from the ui_status model on any display_t.
+// Screens of the console, drawn from the ui_status model on any display_t.
 //
-//   home  everything at a glance: link, pod, target power and clock, bus, test, idle, handheld
+//   home  everything at a glance: link, pod, target power and clock, bus, test, idle, console
 //   z80   Z80 monitor: a 40-pin DIP outline with the state of every pin (H high, L low, an
 //         up-down arrow for a line seen toggling, ? unknown), clock, link badge, VCC, mode, bus
 //         and the connected pod (name, HW and FW version)
@@ -40,8 +40,8 @@ typedef struct {
 
 typedef struct {
     ui_screen_t screen;
-    const char *handheld_version;  // shown on home, e.g. the git id
-    uint32_t uptime_s;             // set by the caller before drawing
+    const char *console_version;  // shown on home, e.g. the git id
+    uint32_t uptime_s;            // set by the caller before drawing
     // drawing state
     bool full;  // next draw redraws everything
     int shown_width;
@@ -50,7 +50,7 @@ typedef struct {
     uint8_t pin_shown[40];  // state drawn per pin (ui_pin_kind_t, 0xFF = not drawn)
 } ui_screens_t;
 
-void ui_screens_init(ui_screens_t *s, const char *handheld_version);
+void ui_screens_init(ui_screens_t *s, const char *console_version);
 void ui_screens_select(ui_screens_t *s, ui_screen_t screen);
 // The next screen, wrapping around (home -> z80 -> home): the screen button.
 void ui_screens_next(ui_screens_t *s);

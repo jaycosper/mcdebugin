@@ -1,4 +1,4 @@
-// Host simulator: the handheld's debug command line (modules/cli) in a terminal, talking to the
+// Host simulator: the console's debug command line (modules/cli) in a terminal, talking to the
 // demo fake pod (src/demo_pod.h) instead of the LVDS link. "make sim" builds and runs it.
 //
 // On a terminal, input is read a key at a time without echo (the command line echoes, like on
@@ -228,7 +228,7 @@ int main(void) {
 
     raw_tty();
     printf(
-        "McDebugin handheld command line - host simulator with a fake pod (demo data).\r\n"
+        "McDebugin console command line - host simulator with a fake pod (demo data).\r\n"
         "type help for commands, quit to exit\r\n");
     cli_prompt(&cli);
     while (!quit) {

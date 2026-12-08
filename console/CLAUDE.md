@@ -2,12 +2,12 @@
 
 The McDebugin console (formerly "handheld"), the link master: STM32 firmware in `fw/`, KiCad board in `hw/`, design docs in `docs/`. See `fw/README.md` for layout, build commands and bring-up. Link spec: `../protocol/pod-link-protocol.md`; command set: `../protocol/pod-commands.md`. Where they and the pod sources (`../pod/fw/`) disagree, the pod sources are authoritative.
 
-Protocol constants come from `../protocol/pod_link.h` (owned by the pod side; the `pod_defs` CMake target). Include it; never copy constants from it or redefine them. The handheld's own names avoid it: results are `pod_result_t`/`POD_RES_*`, whereas `POD_ERR_*` are the pod's error codes from that header.
+Protocol constants come from `../protocol/pod_link.h` (owned by the pod side; the `pod_defs` CMake target). Include it; never copy constants from it or redefine them. The console's own names avoid it: results are `pod_result_t`/`POD_RES_*`, whereas `POD_ERR_*` are the pod's error codes from that header.
 
 ## Working rules
 
 - Another agent owns `../pod/` and works in a separate worktree. From here, treat `../pod/`, `../protocol/` and `../docs/` (including `docs/requirements.md`) as read-only. Report protocol changes to the user instead of editing them.
-- Branches: both agents start short feature branches from `origin/main`, one per PR; the pod agent works in the main checkout, console work in this worktree. Pick up pod changes with `git fetch origin` and start the next branch from `origin/main`. PRs into main are rebase-merged, so commit IDs change: never merge an old pre-rebase branch back in, as that brings the old commits back. The repository was reorganised on 2026-12-08 (`handheld/` -> `console/fw/`, `hw/handheld/` -> `console/hw/`): do not rebase branches from before that across it; start fresh from `origin/main`.
+- Branches: both agents start short feature branches from `origin/main`, one per PR; the pod agent works in the main checkout, console work in this worktree. Pick up pod changes with `git fetch origin` and start the next branch from `origin/main`. PRs into main are rebase-merged, so commit IDs change: never merge an old pre-rebase branch back in, as that brings the old commits back. The repository was reorganised on 2026-12-08 (`handheld/` -> `console/fw/`, `hw/handheld/` -> `console/hw/`; names renamed to "console" afterwards, including `console.elf` and `console.kicad_pro`): do not rebase branches from before that across it; start fresh from `origin/main`.
 - Stage explicit paths (`git add console/...`), never `-A` or `-a`.
 
 ## Commands (from `console/fw/`)
@@ -15,8 +15,8 @@ Protocol constants come from `../protocol/pod_link.h` (owned by the pod side; th
 ```sh
 make test                 # host unit tests (CTest, ASan/UBSan)
 make test-<module>        # one module
-make build                # firmware: _build/target/handheld.elf (link bring-up), blinky.elf (LED hello world)
-make flash                # JLinkExe via the on-board J-Link OB (handheld); make flash-blinky; PROBE=stlink -> OpenOCD
+make build                # firmware: _build/target/console.elf (link bring-up), blinky.elf (LED hello world)
+make flash                # JLinkExe via the on-board J-Link OB (console); make flash-blinky; PROBE=stlink -> OpenOCD
 make precheck             # format-check + lint + test
 ```
 

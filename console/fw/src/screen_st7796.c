@@ -1,6 +1,6 @@
 // MCD_DISPLAY=st7796: 3.5" 480 x 320 ST7796S TFT module on the board's SPI display bus
-// (bsp lcd_spi.h; wiring in console/docs/hw-spec.md §2.4). SPI at 11.25 MHz (90 MHz / 8, the fastest
-// step under the controller's ~15 MHz).
+// (bsp lcd_spi.h; wiring in console/docs/hw-spec.md §2.4). SPI at 11.25 MHz (90 MHz / 8, the
+// fastest step under the controller's ~15 MHz).
 #include <stdlib.h>
 #include <string.h>
 

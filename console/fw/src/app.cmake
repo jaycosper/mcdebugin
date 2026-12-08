@@ -3,9 +3,9 @@
 #   MCD_PROBE=jlink   (default) probe running SEGGER J-Link OB firmware, JLinkExe
 #   MCD_PROBE=stlink  probe running ST-LINK firmware, OpenOCD
 # MCD_JLINK_SERIAL selects one J-Link when several are connected.
-#   handheld  pod link bring-up tests, then the debug command line (main.c)
+#   console  pod link bring-up tests, then the debug command line (main.c)
 #   blinky    LED/console hello world, no link hardware needed (blinky.c)
-# 'flash' programs handheld.
+# 'flash' programs console.
 
 set(MCD_PROBE jlink CACHE STRING "Debug probe for flash targets: jlink or stlink")
 set_property(CACHE MCD_PROBE PROPERTY STRINGS jlink stlink)
@@ -104,16 +104,16 @@ if(NOT MCD_POD_POWER MATCHES "^(on|auto)$")
 endif()
 message(STATUS "Pod power at boot: ${MCD_POD_POWER}")
 
-# The handheld image also carries the fake pod (test/support/fake_pod.c) for "pod fake".
-add_firmware(handheld ${PROJECT_TOP_DIR}/src/main.c ${PROJECT_TOP_DIR}/src/demo_pod.c
+# The console image also carries the fake pod (test/support/fake_pod.c) for "pod fake".
+add_firmware(console ${PROJECT_TOP_DIR}/src/main.c ${PROJECT_TOP_DIR}/src/demo_pod.c
              ${PROJECT_TOP_DIR}/src/screen_${MCD_DISPLAY}.c ${TEST_DIR}/support/fake_pod.c)
-target_include_directories(handheld PRIVATE ${PROJECT_TOP_DIR}/src ${TEST_DIR}/support)
+target_include_directories(console PRIVATE ${PROJECT_TOP_DIR}/src ${TEST_DIR}/support)
 string(TOUPPER ${MCD_POD_POWER} MCD_POD_POWER_UPPER)
-target_compile_definitions(handheld PRIVATE MCD_POD_POWER_BOOT=POD_POWER_MODE_${MCD_POD_POWER_UPPER})
-target_link_libraries(handheld PRIVATE cli pod_bringup pod_cmd pod_client pod_msg crc32_mpeg2
+target_compile_definitions(console PRIVATE MCD_POD_POWER_BOOT=POD_POWER_MODE_${MCD_POD_POWER_UPPER})
+target_link_libraries(console PRIVATE cli pod_bringup pod_cmd pod_client pod_msg crc32_mpeg2
                       pod_power ui_screens ui_status display ${MCD_DISPLAY_LIBS_${MCD_DISPLAY}})
 
 add_firmware(blinky ${PROJECT_TOP_DIR}/src/blinky.c)
 
 add_custom_target(flash)
-add_dependencies(flash flash-handheld)
+add_dependencies(flash flash-console)

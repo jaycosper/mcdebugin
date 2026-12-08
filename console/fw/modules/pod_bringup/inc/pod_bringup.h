@@ -1,4 +1,5 @@
-// Link bring-up tests (protocol/pod-link-protocol.md §7) against the pod's firmware (v0.1 and later).
+// Link bring-up tests (protocol/pod-link-protocol.md §7) against the pod's firmware (v0.1 and
+// later).
 //
 // Echo tests use the ECHO command (0x7F), which returns any 0..64-word payload unchanged. The
 // command checks expect the EK-10M08E144 dev kit with no target attached (no target clock,

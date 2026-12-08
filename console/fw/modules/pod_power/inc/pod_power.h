@@ -7,12 +7,12 @@
 //   power off = load switch off, wait for the cable +5 V to decay, then the transceiver off.
 // An undriven pod input is then never powered.
 //
-// Pod detection (USB-C cable): the handheld pulls CC1 and CC2 up with Rp (56 kΩ to 3.3 V, USB
+// Pod detection (USB-C cable): the console pulls CC1 and CC2 up with Rp (56 kΩ to 3.3 V, USB
 // "default power"); the pod pulls both down with Rd (5.1 kΩ). Through a cable only one CC line
 // arrives; the other is open, or Ra (~1 kΩ) from an e-marked cable. Each line reads as
 //   < 150 mV  Ra     150-1600 mV  Rd (a pod)     > 1600 mV  open
 // and a pod is present while either line reads Rd. A charger or a laptop shows no Rd, so the
-// handheld never drives +5 V into one. A phone or other USB sink does show Rd; 56 kΩ advertises
+// console never drives +5 V into one. A phone or other USB sink does show Rd; 56 kΩ advertises
 // default USB power, which is safe for those.
 //
 // Modes:

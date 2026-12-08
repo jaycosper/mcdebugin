@@ -1,4 +1,4 @@
-// Handheld firmware, link bring-up build (protocol/pod-link-protocol.md §7, pod firmware v0.2).
+// Console firmware, link bring-up build (protocol/pod-link-protocol.md §7, pod firmware v0.2).
 //
 // Runs the bring-up tests against the pod and reports on the ST-LINK virtual COM port
 // (115200 8N1):
@@ -463,10 +463,9 @@ int main(void) {
     pod_power_init(&power, pod_power_hw());
     bsp_led_set(BSP_LED_BLUE, !bsp_clock_from_hse());
 
-    console_printf(
-        "\r\nMcDebugin handheld %s%s - pod link bring-up, USART6 %lu bit/s, clock %s\r\n",
-        MCD_GIT_SHA, MCD_GIT_DIRTY ? "-dirty" : "", (unsigned long)POD_UART_BAUD,
-        bsp_clock_from_hse() ? "HSE" : "HSI (no ST-LINK MCO)");
+    console_printf("\r\nMcDebugin console %s%s - pod link bring-up, USART6 %lu bit/s, clock %s\r\n",
+                   MCD_GIT_SHA, MCD_GIT_DIRTY ? "-dirty" : "", (unsigned long)POD_UART_BAUD,
+                   bsp_clock_from_hse() ? "HSE" : "HSI (no ST-LINK MCO)");
 
     screen = screen_init();
     ui_screens_init(&screens, MCD_GIT_DIRTY ? MCD_GIT_SHA "+" : MCD_GIT_SHA);

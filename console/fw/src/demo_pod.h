@@ -1,5 +1,5 @@
 // Demo pod: fake_pod (test/support/fake_pod.h) preloaded with recognisable data, so every command
-// line command can be tried without a pod. Used by the handheld image ("pod fake") and by the
+// line command can be tried without a pod. Used by the console image ("pod fake") and by the
 // host simulator (src/pod_sim.c, "make sim").
 //
 // Contents after demo_pod_init():

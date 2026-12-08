@@ -1,4 +1,4 @@
-# Handheld (STM32) firmware. Wraps two CMake + Ninja build trees:
+# Console (STM32) firmware. Wraps two CMake + Ninja build trees:
 #   _build/host    native gcc: unit tests (with address/UB sanitizers)
 #   _build/target  arm-none-eabi-gcc: firmware for the board in scripts/toolchain-arm-none-eabi.cmake
 #
@@ -50,13 +50,13 @@ sim: init-host
 	@cmake --build $(HOST_DIR) --target pod_sim
 	@$(HOST_DIR)/pod_sim
 
-# Firmware: _build/target/{handheld,blinky}.elf/.bin/.hex
+# Firmware: _build/target/{console,blinky}.elf/.bin/.hex
 build: init-target
 	@$(if $(strip $(PROBE_ARGS)),cmake -S . -B $(TARGET_DIR) $(PROBE_ARGS) >/dev/null &&) \
 		cmake --build $(TARGET_DIR)
 
 # Program through the Nucleo's on-board probe (J-Link OB by default, PROBE=stlink for OpenOCD):
-# flash = handheld, flash-blinky = hello world. PROBE/JLINK_SERIAL/DISPLAY_PANEL given here (or to
+# flash = console, flash-blinky = hello world. PROBE/JLINK_SERIAL/DISPLAY_PANEL given here (or to
 # build) update the cache.
 flash: init-target
 	@$(if $(strip $(PROBE_ARGS)),cmake -S . -B $(TARGET_DIR) $(PROBE_ARGS) >/dev/null &&) \
@@ -88,7 +88,7 @@ help:
 	@echo "make test           build + run all unit tests (host)"
 	@echo "make test-<module>  one module's unit tests, e.g. make test-pod_client"
 	@echo "make sim            command line against a fake pod, in this terminal (host)"
-	@echo "make build          firmware -> _build/target/{handheld,blinky}.elf (arm-none-eabi-gcc)"
+	@echo "make build          firmware -> _build/target/{console,blinky}.elf (arm-none-eabi-gcc)"
 	@echo "make flash          build and program the link bring-up image (J-Link; PROBE=stlink: openocd)"
 	@echo "make flash-blinky   build and program the LED/console hello world"
 	@echo "make format         clang-format in place;  make format-check  to only check"

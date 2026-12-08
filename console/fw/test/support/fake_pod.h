@@ -1,6 +1,6 @@
 // Host model of the pod behind a pod_transport_t (protocol/pod-link-protocol.md §4, §7 and
-// protocol/pod-commands.md v0.2). Each send() is one idle-terminated frame. The fake validates it the
-// way the pod does (silently dropping bad ones) and answers like the v0.2 command dispatcher:
+// protocol/pod-commands.md v0.2). Each send() is one idle-terminated frame. The fake validates it
+// the way the pod does (silently dropping bad ones) and answers like the v0.2 command dispatcher:
 // ECHO, status/mode/clock/bus get and set, READ/WRITE/FILL on a 64 KB memory and I/O space
 // (0xFF until written; no target clock, so BS reports INTERNAL), the background tests and loops
 // (RAM test, ROM CRC, read/write loop, as pod_test.sv), idle watchdog kicks (pod_idle.sv; the
@@ -115,7 +115,7 @@ typedef struct {
     uint16_t last_addr;  // address of the last bus cycle (GET_PINS: the pod drives it)
     uint32_t pin_act;    // GET_PINS activity since the last GET_PINS (lines; inputs never change)
 
-    // probe level from the handheld (signature analysis, GET_PINS w2 bit 6)
+    // probe level from the console (signature analysis, GET_PINS w2 bit 6)
     uint8_t probe_src;  // enum fake_probe_src
     uint8_t probe_bit;  // FAKE_PROBE_DATA / _ADDR: which bit of the bus cycle
 
@@ -152,7 +152,7 @@ typedef struct {
 
 void fake_pod_init(fake_pod_t *p);
 
-// Queue an arbitrary frame for the handheld to receive (ready immediately).
+// Queue an arbitrary frame for the console to receive (ready immediately).
 void fake_pod_inject_frame(fake_pod_t *p, const uint32_t *words, size_t nbytes);
 
 // Run the test engine for n bus cycles now (no time passes). Tests use this to finish a

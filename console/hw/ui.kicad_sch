@@ -5,7 +5,7 @@
 	(uuid "37b17056-2bec-5e8c-b77d-613a95cdd828")
 	(paper "A3")
 	(title_block
-		(title "Handheld: display, microSD")
+		(title "Console: display, microSD")
 		(date "2026-12-07")
 		(rev "0.2")
 		(company "McDebugin")
@@ -2298,7 +2298,7 @@
 			(uuid "3e212729-594f-5dce-bb9b-0bdda975e567")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "#PWR121")
 					(unit 1)
@@ -2379,7 +2379,7 @@
 			(uuid "0fc5921e-10f6-53af-bcb4-e4648d2a0306")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "C32")
 					(unit 1)
@@ -2457,7 +2457,7 @@
 			(uuid "759b171e-520a-5c87-a1fb-9c79cef1d2af")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "#PWR109")
 					(unit 1)
@@ -2534,7 +2534,7 @@
 			(uuid "71b87ee0-4bf5-557e-a4d3-ebbbffc6c15e")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "#PWR119")
 					(unit 1)
@@ -2611,7 +2611,7 @@
 			(uuid "e7fea811-6860-52bd-83bf-619ae07c057e")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "#PWR120")
 					(unit 1)
@@ -2692,7 +2692,7 @@
 			(uuid "887f76a3-5772-5d80-bd7d-1d132b086b60")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "R21")
 					(unit 1)
@@ -2769,7 +2769,7 @@
 			(uuid "e2a07bf1-4517-52d0-a74c-064af4404ce4")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "#PWR117")
 					(unit 1)
@@ -2846,7 +2846,7 @@
 			(uuid "50be0ff7-5822-539f-8824-5e851b3f253e")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "#PWR114")
 					(unit 1)
@@ -2924,7 +2924,7 @@
 			(uuid "d6cdce2f-c17a-5cbe-a460-8188192a998b")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "#PWR108")
 					(unit 1)
@@ -3001,7 +3001,7 @@
 			(uuid "a79b8dbc-54fb-5b5a-b7f2-eb102a5c7c2e")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "#PWR115")
 					(unit 1)
@@ -3079,7 +3079,7 @@
 			(uuid "83e31157-1a1a-5f16-98e9-3ef60a1cd6a5")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "#PWR110")
 					(unit 1)
@@ -3181,7 +3181,7 @@
 			(uuid "123a46f2-ca48-5274-aa14-209677ba62e9")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "J5")
 					(unit 1)
@@ -3258,7 +3258,7 @@
 			(uuid "894616a9-f0d2-5f8c-866b-b58527bd4082")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "#PWR112")
 					(unit 1)
@@ -3335,7 +3335,7 @@
 			(uuid "997aa969-f767-5bbd-821d-5d3f20267ab4")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "#PWR116")
 					(unit 1)
@@ -3416,7 +3416,7 @@
 			(uuid "2c04acd8-e9e8-55b9-8096-856435eebdd3")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "C31")
 					(unit 1)
@@ -3497,7 +3497,7 @@
 			(uuid "5fc5f578-7e45-5147-ad3e-d1f4deb2d294")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "R24")
 					(unit 1)
@@ -3578,7 +3578,7 @@
 			(uuid "594ffe6c-2bd4-5324-b7ec-9f26eafcaad0")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "R25")
 					(unit 1)
@@ -3659,7 +3659,7 @@
 			(uuid "0b54cb76-40d2-5493-9d82-31f4376b42a6")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "R23")
 					(unit 1)
@@ -3737,7 +3737,7 @@
 			(uuid "6f2c406c-66c5-56a3-a937-36f01abcbbd4")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "#PWR111")
 					(unit 1)
@@ -3818,7 +3818,7 @@
 			(uuid "5d89386a-610f-55d4-bca6-b351994c6205")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "R20")
 					(unit 1)
@@ -3896,7 +3896,7 @@
 			(uuid "95f53fe3-4251-5c58-bb94-40749dc72181")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "#PWR106")
 					(unit 1)
@@ -3974,7 +3974,7 @@
 			(uuid "f8b185b3-27bc-5908-921f-c2b33f991874")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "#PWR107")
 					(unit 1)
@@ -4079,7 +4079,7 @@
 			(uuid "7565bca0-658c-55bf-ace7-5c8af294bbdc")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "J6")
 					(unit 1)
@@ -4156,7 +4156,7 @@
 			(uuid "b097174b-e908-5566-ae8a-1655eea97169")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "#PWR113")
 					(unit 1)
@@ -4237,7 +4237,7 @@
 			(uuid "6deb6edb-2894-5115-8aa1-8f1038a9cf1e")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "R22")
 					(unit 1)
@@ -4314,7 +4314,7 @@
 			(uuid "d8f730b7-2886-5c54-839b-6cd070fcc911")
 		)
 		(instances
-			(project "handheld"
+			(project "console"
 				(path "/a5bdc7fd-a71e-5897-a5fb-360fe4f2c31c/aeb4de43-e136-5a33-acbd-163c1cb61672"
 					(reference "#PWR118")
 					(unit 1)
