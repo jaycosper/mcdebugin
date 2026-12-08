@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "z80pod") (type "KiCad") (uri "${KIPRJMOD}/lib/z80pod.kicad_sym") (options "") (descr "McDebugin Z80 pod project symbols"))
+)
