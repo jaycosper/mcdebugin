@@ -60,7 +60,8 @@ them. Top level `efinix/src/top_efx.sv`, pin plan `efinix/pins_t20f169.csv` (gen
   12) stays possible in hardware. Not planned for v1.
 - **Second link TX (USB-C option, decision 10):** the FPGA's free bank-4 pair TX08 (N6/M6), with
   the same data as K6/L6. This replaces the 1:2 LVDS buffer planned earlier, saving an IC between
-  the DIP rows. Firmware still to add (`make_peri.py`, `top_efx.sv`).
+  the DIP rows. `o_link_tx2` in `top_efx.sv`; A10/A11 move to J12/H13 because the pair blocks the
+  TX06 balls.
 - **Schematic:** `hw/z80-pod/` (KiCad 10, revision 0.1 draft, 2026-12-07). Its README lists the
   T20 supply and configuration connections from the T20 data sheet v6.0 and AN 006:
   - 1.2 V for VCC, VCCA and the unused MIPI supplies, and 3.3 V for all VCCIO, so no 2.5 V rail;

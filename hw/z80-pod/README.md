@@ -86,10 +86,10 @@ Checked at revision 0.1:
     of its TX pairs.
   - The pod drives TX1 and TX2 with the same link data.
   - CC1 and CC2 each have Rd 5.1 kΩ.
-- **Second link TX from the FPGA instead of a 1:2 LVDS buffer.** Bank-4 pair TX08 (N6/M6) is
-  free in the pin plan, so no buffer IC is needed; board space between the DIP rows is the tight
-  resource. **Firmware to do:** add the second LVDS TX in `efinix/make_peri.py`/`top_efx.sv`,
-  carrying the same data as K6/L6.
+- **Second link TX from the FPGA instead of a 1:2 LVDS buffer.** Bank-4 pair TX08 (N6/M6),
+  `o_link_tx2`, carries the same data as K6/L6, so no buffer IC is needed; board space between the
+  DIP rows is the tight resource. The LVDS spacing rule then blocks the TX06 balls (K5/L5), so A10
+  and A11 moved to side-bank balls J12/H13 (firmware PR "link TX2").
 - **Translators:** SN74LVC245A in VQFN-20 (RGY).
   - The bus group is three parts: A0–A7, A8–A15, and `/MREQ /IORQ /RD /WR`.
   - The control group (`/M1 /RFSH /HALT /BUSACK`) has its own part with its own OE_n.
