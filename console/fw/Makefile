@@ -1,0 +1,98 @@
+# Handheld (STM32) firmware. Wraps two CMake + Ninja build trees:
+#   _build/host    native gcc: unit tests (with address/UB sanitizers)
+#   _build/target  arm-none-eabi-gcc: firmware for the board in scripts/toolchain-arm-none-eabi.cmake
+#
+# Options (cached in the build tree until 'make clean'):
+#   GENERATOR=Ninja            CMake generator ("Unix Makefiles" works too)
+#   ARM_TOOLCHAIN_DIR=<bin>    where arm-none-eabi-gcc lives, if not on PATH
+#   SANITIZE=OFF               host build without sanitizers
+#   PROBE=jlink|stlink         on-board probe firmware for flash targets (default jlink)
+#   JLINK_SERIAL=<sn>          pick one J-Link when several are connected
+#   DISPLAY_PANEL=st7796|none  display panel in the firmware (default st7796, console/docs/display.md)
+#   POD_POWER=on|auto          pod power mode at boot (default on; auto = USB-C pod detect on CC)
+
+HOST_DIR   := _build/host
+TARGET_DIR := _build/target
+GENERATOR  ?= Ninja
+
+HOST_ARGS   := $(if $(SANITIZE),-DMCD_SANITIZE=$(SANITIZE))
+PROBE_ARGS  := $(if $(PROBE),-DMCD_PROBE=$(PROBE)) \
+               $(if $(JLINK_SERIAL),-DMCD_JLINK_SERIAL=$(JLINK_SERIAL)) \
+               $(if $(DISPLAY_PANEL),-DMCD_DISPLAY=$(DISPLAY_PANEL)) \
+               $(if $(POD_POWER),-DMCD_POD_POWER=$(POD_POWER))
+TARGET_ARGS := -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/scripts/toolchain-arm-none-eabi.cmake \
+               $(if $(ARM_TOOLCHAIN_DIR),-DARM_TOOLCHAIN_DIR=$(ARM_TOOLCHAIN_DIR)) $(PROBE_ARGS)
+
+.PHONY: all init-host init-target test sim build flash format format-check lint precheck clean distclean help
+
+all: test build
+
+# Configure once (a failed configure is removed so it is retried); afterwards the generated build reruns CMake itself when a .cmake file changes.
+init-host:
+	@test -f $(HOST_DIR)/CMakeCache.txt || cmake -S . -B $(HOST_DIR) -G "$(GENERATOR)" $(HOST_ARGS) \
+		|| { rm -rf $(HOST_DIR); exit 1; }
+
+init-target:
+	@test -f $(TARGET_DIR)/CMakeCache.txt || cmake -S . -B $(TARGET_DIR) -G "$(GENERATOR)" $(TARGET_ARGS) \
+		|| { rm -rf $(TARGET_DIR); exit 1; }
+
+# Build and run every module's unit tests
+test: init-host
+	@cmake --build $(HOST_DIR) --target unit-tests
+	@ctest --test-dir $(HOST_DIR) --output-on-failure
+
+# One module's unit tests, e.g. make test-pod_client
+test-%: init-host
+	@cmake --build $(HOST_DIR) --target test-$*
+
+# Command line against a fake pod with demo data, in this terminal (no board needed)
+sim: init-host
+	@cmake --build $(HOST_DIR) --target pod_sim
+	@$(HOST_DIR)/pod_sim
+
+# Firmware: _build/target/{handheld,blinky}.elf/.bin/.hex
+build: init-target
+	@$(if $(strip $(PROBE_ARGS)),cmake -S . -B $(TARGET_DIR) $(PROBE_ARGS) >/dev/null &&) \
+		cmake --build $(TARGET_DIR)
+
+# Program through the Nucleo's on-board probe (J-Link OB by default, PROBE=stlink for OpenOCD):
+# flash = handheld, flash-blinky = hello world. PROBE/JLINK_SERIAL/DISPLAY_PANEL given here (or to
+# build) update the cache.
+flash: init-target
+	@$(if $(strip $(PROBE_ARGS)),cmake -S . -B $(TARGET_DIR) $(PROBE_ARGS) >/dev/null &&) \
+		cmake --build $(TARGET_DIR) --target flash
+
+flash-%: init-target
+	@$(if $(strip $(PROBE_ARGS)),cmake -S . -B $(TARGET_DIR) $(PROBE_ARGS) >/dev/null &&) \
+		cmake --build $(TARGET_DIR) --target flash-$*
+
+format: init-host
+	@cmake --build $(HOST_DIR) --target format
+
+format-check: init-host
+	@cmake --build $(HOST_DIR) --target format-check
+
+lint: init-host
+	@cmake --build $(HOST_DIR) --target lint
+
+precheck: format-check lint test
+
+clean:
+	rm -rf _build
+
+# also drop the fetched CMSIS sources (.deps)
+distclean: clean
+	rm -rf .deps
+
+help:
+	@echo "make test           build + run all unit tests (host)"
+	@echo "make test-<module>  one module's unit tests, e.g. make test-pod_client"
+	@echo "make sim            command line against a fake pod, in this terminal (host)"
+	@echo "make build          firmware -> _build/target/{handheld,blinky}.elf (arm-none-eabi-gcc)"
+	@echo "make flash          build and program the link bring-up image (J-Link; PROBE=stlink: openocd)"
+	@echo "make flash-blinky   build and program the LED/console hello world"
+	@echo "make format         clang-format in place;  make format-check  to only check"
+	@echo "make lint           cppcheck"
+	@echo "make precheck       format-check + lint + test"
+	@echo "make clean          remove _build;  make distclean  also removes .deps (CMSIS)"
+	@echo "Options: GENERATOR=Ninja|\"Unix Makefiles\"  ARM_TOOLCHAIN_DIR=<bin>  SANITIZE=OFF"

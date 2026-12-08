@@ -1,4 +1,4 @@
 _build
 auto_version_pkg.sv
-# fetched/generated third-party sources (fw/generic-pod/scripts/fetch_t80.sh)
-fw/generic-pod/ext/
+# fetched/generated third-party sources (pod/fw/scripts/fetch_t80.sh)
+pod/fw/ext/
