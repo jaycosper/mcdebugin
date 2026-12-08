@@ -110,10 +110,11 @@ class SymbolLib:
         pins = []
         for unit in find(sym, 'symbol'):
             m = re.match(r'.*_(\d+)_(\d+)$', unit[1])
-            if m and m.group(1) in ('0', '1'):
+            if m:
                 for p in find(unit, 'pin'):
                     at = find1(p, 'at')
                     pins.append({
+                        'unit': int(m.group(1)),
                         'type': p[1],
                         'x': float(at[1]), 'y': float(at[2]), 'a': int(float(at[3])),
                         'name': find1(p, 'name')[1], 'num': find1(p, 'number')[1],

@@ -1411,7 +1411,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "05462c47-2aad-557a-97ce-f4389b071e03")
-		(property "Reference" "#PWR140"
+		(property "Reference" "#PWR142"
 			(at 60.96 121.92 0)
 			(effects
 				(font
@@ -1461,7 +1461,7 @@
 		(instances
 			(project "z80-pod"
 				(path "/a185dc3c-4430-5ff3-8727-0cca1de10576/b29bdcf2-d7de-594f-a8dc-4a1d2b316c9b"
-					(reference "#PWR140")
+					(reference "#PWR142")
 					(unit 1)
 				)
 			)
@@ -1526,7 +1526,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "1fac9490-337a-5c38-b544-7530218ecb4f")
-		(property "Reference" "#PWR141"
+		(property "Reference" "#PWR143"
 			(at 60.96 83.82 0)
 			(effects
 				(font
@@ -1576,7 +1576,7 @@
 		(instances
 			(project "z80-pod"
 				(path "/a185dc3c-4430-5ff3-8727-0cca1de10576/b29bdcf2-d7de-594f-a8dc-4a1d2b316c9b"
-					(reference "#PWR141")
+					(reference "#PWR143")
 					(unit 1)
 				)
 			)
@@ -1602,7 +1602,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "bd960e83-84ab-5cbb-813c-f14a3a5ce857")
-		(property "Reference" "#PWR142"
+		(property "Reference" "#PWR144"
 			(at 48.26 111.76 0)
 			(effects
 				(font
@@ -1653,7 +1653,7 @@
 		(instances
 			(project "z80-pod"
 				(path "/a185dc3c-4430-5ff3-8727-0cca1de10576/b29bdcf2-d7de-594f-a8dc-4a1d2b316c9b"
-					(reference "#PWR142")
+					(reference "#PWR144")
 					(unit 1)
 				)
 			)
@@ -1793,7 +1793,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "e0a3010e-0226-5a35-a2a2-6bd7a5a610aa")
-		(property "Reference" "#PWR143"
+		(property "Reference" "#PWR145"
 			(at 111.76 95.25 0)
 			(effects
 				(font
@@ -1843,7 +1843,7 @@
 		(instances
 			(project "z80-pod"
 				(path "/a185dc3c-4430-5ff3-8727-0cca1de10576/b29bdcf2-d7de-594f-a8dc-4a1d2b316c9b"
-					(reference "#PWR143")
+					(reference "#PWR145")
 					(unit 1)
 				)
 			)
@@ -1869,7 +1869,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "9cf2f49a-a70e-5b86-b79f-775f8dd33a01")
-		(property "Reference" "#PWR144"
+		(property "Reference" "#PWR146"
 			(at 111.76 107.95 0)
 			(effects
 				(font
@@ -1919,7 +1919,7 @@
 		(instances
 			(project "z80-pod"
 				(path "/a185dc3c-4430-5ff3-8727-0cca1de10576/b29bdcf2-d7de-594f-a8dc-4a1d2b316c9b"
-					(reference "#PWR144")
+					(reference "#PWR146")
 					(unit 1)
 				)
 			)
@@ -2051,7 +2051,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "5b2791ab-8dc7-59ce-a967-4bb4a9e124a0")
-		(property "Reference" "#PWR145"
+		(property "Reference" "#PWR147"
 			(at 215.9 106.68 0)
 			(effects
 				(font
@@ -2102,7 +2102,7 @@
 		(instances
 			(project "z80-pod"
 				(path "/a185dc3c-4430-5ff3-8727-0cca1de10576/b29bdcf2-d7de-594f-a8dc-4a1d2b316c9b"
-					(reference "#PWR145")
+					(reference "#PWR147")
 					(unit 1)
 				)
 			)
@@ -2128,7 +2128,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "0845f2a3-4046-592d-a247-851701917de8")
-		(property "Reference" "#PWR146"
+		(property "Reference" "#PWR148"
 			(at 203.2 114.3 0)
 			(effects
 				(font
@@ -2178,7 +2178,7 @@
 		(instances
 			(project "z80-pod"
 				(path "/a185dc3c-4430-5ff3-8727-0cca1de10576/b29bdcf2-d7de-594f-a8dc-4a1d2b316c9b"
-					(reference "#PWR146")
+					(reference "#PWR148")
 					(unit 1)
 				)
 			)
@@ -2271,7 +2271,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "bafb9006-dce6-5953-9cac-147006c4aeab")
-		(property "Reference" "#PWR147"
+		(property "Reference" "#PWR149"
 			(at 187.96 101.6 0)
 			(effects
 				(font
@@ -2322,7 +2322,7 @@
 		(instances
 			(project "z80-pod"
 				(path "/a185dc3c-4430-5ff3-8727-0cca1de10576/b29bdcf2-d7de-594f-a8dc-4a1d2b316c9b"
-					(reference "#PWR147")
+					(reference "#PWR149")
 					(unit 1)
 				)
 			)
@@ -2348,7 +2348,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "7880bc71-89da-5329-9a3b-b67148b2ba5f")
-		(property "Reference" "#PWR148"
+		(property "Reference" "#PWR150"
 			(at 203.2 86.36 0)
 			(effects
 				(font
@@ -2398,7 +2398,7 @@
 		(instances
 			(project "z80-pod"
 				(path "/a185dc3c-4430-5ff3-8727-0cca1de10576/b29bdcf2-d7de-594f-a8dc-4a1d2b316c9b"
-					(reference "#PWR148")
+					(reference "#PWR150")
 					(unit 1)
 				)
 			)
@@ -2517,7 +2517,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "27960b95-c116-50ec-8a16-42535cb23be7")
-		(property "Reference" "#PWR149"
+		(property "Reference" "#PWR151"
 			(at 248.92 95.25 0)
 			(effects
 				(font
@@ -2567,7 +2567,7 @@
 		(instances
 			(project "z80-pod"
 				(path "/a185dc3c-4430-5ff3-8727-0cca1de10576/b29bdcf2-d7de-594f-a8dc-4a1d2b316c9b"
-					(reference "#PWR149")
+					(reference "#PWR151")
 					(unit 1)
 				)
 			)
@@ -2593,7 +2593,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "a34b4b90-be95-5c2f-8445-2ea7a84e1894")
-		(property "Reference" "#PWR150"
+		(property "Reference" "#PWR152"
 			(at 248.92 107.95 0)
 			(effects
 				(font
@@ -2643,7 +2643,7 @@
 		(instances
 			(project "z80-pod"
 				(path "/a185dc3c-4430-5ff3-8727-0cca1de10576/b29bdcf2-d7de-594f-a8dc-4a1d2b316c9b"
-					(reference "#PWR150")
+					(reference "#PWR152")
 					(unit 1)
 				)
 			)
@@ -2840,7 +2840,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "30487b9d-99da-5363-9a32-f209aef7f7cb")
-		(property "Reference" "#PWR151"
+		(property "Reference" "#PWR153"
 			(at 167.64 184.15 0)
 			(effects
 				(font
@@ -2890,7 +2890,7 @@
 		(instances
 			(project "z80-pod"
 				(path "/a185dc3c-4430-5ff3-8727-0cca1de10576/b29bdcf2-d7de-594f-a8dc-4a1d2b316c9b"
-					(reference "#PWR151")
+					(reference "#PWR153")
 					(unit 1)
 				)
 			)
@@ -2996,7 +2996,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "d3aa3731-2cbb-5d1c-9777-b9093ae9dc81")
-		(property "Reference" "#PWR152"
+		(property "Reference" "#PWR154"
 			(at 182.88 184.15 0)
 			(effects
 				(font
@@ -3046,7 +3046,7 @@
 		(instances
 			(project "z80-pod"
 				(path "/a185dc3c-4430-5ff3-8727-0cca1de10576/b29bdcf2-d7de-594f-a8dc-4a1d2b316c9b"
-					(reference "#PWR152")
+					(reference "#PWR154")
 					(unit 1)
 				)
 			)
@@ -3152,7 +3152,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "1321603b-8e0e-5e0e-b548-b39bfd7da4c3")
-		(property "Reference" "#PWR153"
+		(property "Reference" "#PWR155"
 			(at 213.36 171.45 0)
 			(effects
 				(font
@@ -3202,7 +3202,7 @@
 		(instances
 			(project "z80-pod"
 				(path "/a185dc3c-4430-5ff3-8727-0cca1de10576/b29bdcf2-d7de-594f-a8dc-4a1d2b316c9b"
-					(reference "#PWR153")
+					(reference "#PWR155")
 					(unit 1)
 				)
 			)
@@ -3308,7 +3308,7 @@
 		(on_board yes)
 		(dnp no)
 		(uuid "962ec964-ade6-58b1-b3ec-2fdf1d76a90f")
-		(property "Reference" "#PWR154"
+		(property "Reference" "#PWR156"
 			(at 228.6 171.45 0)
 			(effects
 				(font
@@ -3358,7 +3358,7 @@
 		(instances
 			(project "z80-pod"
 				(path "/a185dc3c-4430-5ff3-8727-0cca1de10576/b29bdcf2-d7de-594f-a8dc-4a1d2b316c9b"
-					(reference "#PWR154")
+					(reference "#PWR156")
 					(unit 1)
 				)
 			)

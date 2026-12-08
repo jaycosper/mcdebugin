@@ -1,4 +1,4 @@
 (sym_lib_table
 	(version 7)
-	(lib (name "z80pod") (type "KiCad") (uri "${KIPRJMOD}/lib/z80pod.kicad_sym") (options "") (descr "McDebugin Z80 pod project symbols"))
+	(lib (name "snapmagic") (type "KiCad") (uri "${KIPRJMOD}/lib/snapmagic/T20F169I4.kicad_sym") (options "") (descr "FPGA symbol from SnapMagic (git-ignored; tools/import_fpga_sym.py)"))
 )
