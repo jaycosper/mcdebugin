@@ -20,5 +20,5 @@ set_multicycle_path -hold 1 -from $t80_regs -to $addr_regs
 # oversampled) and static or slow outputs. Translator DIR/OE_n come from fabric registers and are
 # sequenced in whole sys_clk cycles (tgt_xlat), so pad skew does not matter at this level.
 set_false_path -from [get_ports {i_link_rx i_probe i_pll_locked i_i2c_scl_in i_i2c_sda_in}]
-set_false_path -to [get_ports {o_link_tx o_led_n o_i2c_scl_out o_i2c_scl_oe o_i2c_sda_out o_i2c_sda_oe}]
+set_false_path -to [get_ports {o_link_tx o_link_tx2 o_led_n o_i2c_scl_out o_i2c_scl_oe o_i2c_sda_out o_i2c_sda_oe}]
 set_false_path -to [get_ports {o_xlat_dir_d o_xlat_oe_n_d o_xlat_dir_bus o_xlat_oe_n_bus o_xlat_oe_n_ctl}]

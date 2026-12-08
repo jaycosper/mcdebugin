@@ -83,6 +83,9 @@ else:
 # link TX on TX09. Kit: CON3 pins 9/7 (RX12 P/N), 19/17 (RX10), CON4 pins 23/21 (TX09).
 LVDS_RX = {"link_rx": ("GPIOB_RX12", "i_link_rx", "CON3.9/7"), "probe": ("GPIOB_RX10", "i_probe", "CON3.19/17")}
 LVDS_TX = {"link_tx": ("GPIOB_TX09", "o_link_tx", "CON4.23/21")}
+# Second link TX (USB-C TX2, same data as TX09) so the handheld hears the pod with the plug either
+# way round (hw/z80-pod). Pod: TX08 (N6/M6). Kit: TX08 on CON4 pins 29/27 (kit guide v1.9).
+LVDS_TX["link_tx2"] = ("GPIOB_TX08", "o_link_tx2", "CON4.29/27")
 
 
 def lvds_balls(res):
@@ -132,22 +135,37 @@ else:
     #  - lvds_rule_rx/tx_distance: no LVTTL within 2 pair numbers of an LVDS pair in the same row;
     #  - gpio_rule_transmit_toggling: at most 16 LVTTL outputs/inouts per sub-bank (4A = RX row,
     #    4B = TX row), for simultaneous switching noise. Extra 4A balls take input-only signals.
-    used = {}
-    for res, *_ in list(LVDS_RX.values()) + list(LVDS_TX.values()):
-        m = re.match(r"GPIOB_(RX|TX|CLK)(\d+)", res)
-        used.setdefault("TX" if m.group(1) == "TX" else "RX", []).append((m.group(1), int(m.group(2))))
-    b4_rows = {"4A": [], "4B": []}
-    for pad, b in sorted(pad2ball.items()):
-        m = re.match(r"GPIOB_(RX|TX|CLK)[PN](\d+)", pad)
-        if not m:
-            continue
-        kind, idx = m.group(1), int(m.group(2))
-        row = "TX" if kind == "TX" else "RX"
-        if (kind, idx) in used.get(row, []):
-            continue  # the LVDS pair itself
-        if kind != "CLK" and any(k != "CLK" and abs(idx - u) <= 2 for k, u in used.get(row, [])):
-            continue
-        b4_rows["4B" if row == "TX" else "4A"].append((idx, pad, b))
+    # Pools are built with the LVDS pairs of the original plan (LATE_LVDS left out), so adding a
+    # pair later keeps every other assignment; balls the late pair blocks are skipped at placement
+    # and their signals move to the last side-bank balls.
+    LATE_LVDS = ("link_tx2",)
+
+    def lvds_used(names):
+        used = {}
+        for res, *_ in [v for k, v in list(LVDS_RX.items()) + list(LVDS_TX.items()) if k in names]:
+            m = re.match(r"GPIOB_(RX|TX|CLK)(\d+)", res)
+            used.setdefault("TX" if m.group(1) == "TX" else "RX", []).append((m.group(1), int(m.group(2))))
+        return used
+
+    def b4_free(used):
+        rows = {"4A": [], "4B": []}
+        for pad, b in sorted(pad2ball.items()):
+            m = re.match(r"GPIOB_(RX|TX|CLK)[PN](\d+)", pad)
+            if not m:
+                continue
+            kind, idx = m.group(1), int(m.group(2))
+            row = "TX" if kind == "TX" else "RX"
+            if (kind, idx) in used.get(row, []):
+                continue  # the LVDS pair itself
+            if kind != "CLK" and any(k != "CLK" and abs(idx - u) <= 2 for k, u in used.get(row, [])):
+                continue
+            rows["4B" if row == "TX" else "4A"].append((idx, pad, b))
+        return rows
+
+    all_lvds = list(LVDS_RX) + list(LVDS_TX)
+    b4_rows = b4_free(lvds_used([n for n in all_lvds if n not in LATE_LVDS]))
+    allowed = {b for r in b4_free(lvds_used(all_lvds)).values() for *_, b in r}
+    late_blocked = {b for r in b4_rows.values() for *_, b in r} - allowed
     MAX_OUT = 16
     b4_out = [b for *_, b in sorted(b4_rows["4B"])][:MAX_OUT] + [b for *_, b in sorted(b4_rows["4A"])][:MAX_OUT]
     b4_in = [b for *_, b in sorted(b4_rows["4A"])][MAX_OUT:]
@@ -179,7 +197,10 @@ else:
     def place(category, _sig):
         for name in ORDER[category]:
             if pools[name]:
-                return pools[name].pop(0), ""
+                b = pools[name].pop(0)
+                if b in late_blocked:
+                    return pools["side"].pop(), ""
+                return b, ""
         raise SystemExit(f"out of balls ({ORDER[category]})")
 
 

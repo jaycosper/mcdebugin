@@ -120,20 +120,19 @@ doesn't move:
 | Signal | USB-C pins | Kit end | Handheld end |
 |--------|-----------|---------|--------------|
 | Link, handheld → pod | D+ (A6+B6), D− (A7+B7) | CON3.9 (+) / CON3.7 (−), link RX | SN65LVDS180 driver Y (+) / Z (−) |
-| Link, pod → handheld | kit TX1± (A2/A3) and TX2± (B2/B3); handheld RX1± (B11/B10) | CON4.23 (+) / CON4.21 (−) on TX1 | SN65LVDS180 receiver A (+) / B (−), 100 Ω across; 100 Ω across RX2± |
+| Link, pod → handheld | kit TX1± (A2/A3) and TX2± (B2/B3); handheld RX1± (B11/B10) | CON4.23 (+) / CON4.21 (−) on TX1, CON4.29 (+) / CON4.27 (−) on TX2 | SN65LVDS180 receiver A (+) / B (−), 100 Ω across; 100 Ω across RX2± |
 | Probe, handheld → pod | handheld TX1± and TX2±; kit RX1± (B11/B10) | CON3.19 (+) / CON3.17 (−); 100 Ω across RX2± | two drivers (probe front end, `hw-spec.md` §1.7), not built yet |
 | GND | A1, A12, B1, B12 | kit GND | Nucleo GND |
 | +5 V | VBUS (A4, A9, B4, B9) | **not connected on the bench** (both boards have their own power) | not connected |
 | CC | A5 (CC1), B5 (CC2) | optional 5.1 kΩ to GND each | optional Rp; unconnected otherwise |
 
-**Bench limit:** `top_efx` has one link TX (TX1). Until a second, identical TX output drives TX2,
-the pod → handheld direction works in half of the cable orientations: if the handheld gets no
-reply, turn one plug over. Everything else is orientation-proof as wired above.
+**Second TX:** `top_efx` drives the same link data on TX08 (`o_link_tx2`, CON4.29 (+) / CON4.27
+(−)). Wire it to the kit-end TX2± (B2/B3) and the pod → handheld direction works with the plug
+either way round, like everything else as wired above.
 
 What the product version would add (`pod-hardware.md` decision 10 option): handheld Rp and pod Rd on
 CC, so the handheld turns on cable +5 V only when it sees a pod (pod detect, and no +5 V into a
-laptop or charger), a second pod LVDS TX (on the pod: a 1:2 LVDS buffer after the one FPGA TX, so
-no extra FPGA pins), the second handheld probe driver, and low-capacitance ESD
+laptop or charger), the second handheld probe driver, and low-capacitance ESD
 arrays at both connectors.
 
 ## C. Prototype pod: translators and target interface
