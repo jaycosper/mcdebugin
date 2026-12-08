@@ -1,16 +1,16 @@
-# Handheld board (KiCad 10)
+# Console board (KiCad 10)
 
-Schematic of the McDebugin handheld without the Nucleo. Revision 0.2 is a draft (2026-12-07;
+Schematic of the McDebugin console without the Nucleo. Revision 0.2 is a draft (2026-12-07;
 rev 0.1 started 2026-12-06); there is no PCB layout yet. The firmware is in `../fw/`, and the hardware
 decisions are in `../docs/hw-spec.md`. The pod board will go in `../../pod/hw/z80/`.
 
-Open `handheld.kicad_pro` in KiCad 10. `kicad-cli` and KiCad's Python are inside the AppImage:
+Open `console.kicad_pro` in KiCad 10. `kicad-cli` and KiCad's Python are inside the AppImage:
 
 ```sh
 K=/mnt/shared-data/linux-programs/kicad/kicad-10.0.7-x86_64.AppImage
-$K kicad-cli sch erc --severity-all handheld.kicad_sch     # 0 violations at rev 0.2
-$K kicad-cli sch export pdf -o handheld.pdf handheld.kicad_sch
-$K kicad-cli sch export bom -o bom.csv --group-by Value,Footprint handheld.kicad_sch
+$K kicad-cli sch erc --severity-all console.kicad_sch     # 0 violations at rev 0.2
+$K kicad-cli sch export pdf -o console.pdf console.kicad_sch
+$K kicad-cli sch export bom -o bom.csv --group-by Value,Footprint console.kicad_sch
 ```
 
 ## Sheets
@@ -101,8 +101,8 @@ BNC tip → 1 MΩ, with a compensation capacitor in parallel → node PROBE_X.
 ## Design decisions in this draft (proposed)
 
 - **USB-C pod cable** (`hw-spec.md` §1.8, `pod/docs/bench-bom.md` §B2):
-  - Handheld → pod link on D+/D− (both rows).
-  - Pod → handheld on RX1, with 100 Ω across it. RX2 is also terminated with 100 Ω.
+  - Console → pod link on D+/D− (both rows).
+  - Pod → console on RX1, with 100 Ω across it. RX2 is also terminated with 100 Ω.
   - Probe level on TX1 and TX2. Both are driven, so the plug works either way round.
   - VBUS comes from the load switch. SBU is not connected.
 - **Probe drivers: SN65LVDS047** (quad LVDS driver, TSSOP-16; 2 of its 4 drivers used). It
@@ -110,7 +110,7 @@ BNC tip → 1 MΩ, with a compensation capacitor in parallel → node PROBE_X.
   - Its enable is EN high AND EN_N low or open (SLLS416 truth table). EN is tied to LINK_DE and
     EN_N to GND.
   - So the probe drivers follow the link driver, and the firmware's power order (DE on, then the
-    load switch; load switch off, then DE off) keeps every handheld → pod pair driven while the pod
+    load switch; load switch off, then DE off) keeps every console → pod pair driven while the pod
     is powered.
   - When DE is low, the outputs are high-impedance. That avoids back-powering an unpowered pod; the
     SN65LVDS1 has no enable.
@@ -152,7 +152,7 @@ BNC tip → 1 MΩ, with a compensation capacitor in parallel → node PROBE_X.
 
 ## Files
 
-- `handheld.kicad_pro`, `handheld.kicad_sch` (root), and the `power`, `mcu`, `pod_link`, `ui`,
+- `console.kicad_pro`, `console.kicad_sch` (root), and the `power`, `mcu`, `pod_link`, `ui`,
   `keypad` and `probe` sheets.
 - `lib/mcdebugin.kicad_sym`: project symbols that are not in KiCad's libraries (SN65LVDS180D,
   TPS2553DBV). `sym-lib-table` points at it.

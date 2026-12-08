@@ -1,6 +1,6 @@
-# McDebugin handheld firmware
+# McDebugin console firmware
 
-C firmware for the McDebugin handheld (the link master). Prototype target: **ST Nucleo-F429ZI**
+C firmware for the McDebugin console (the link master). Prototype target: **ST Nucleo-F429ZI**
 (STM32F429ZI, Cortex-M4F, 180 MHz). The pod side is in `../../pod/fw`; the link between
 them is specified in `../../protocol/pod-link-protocol.md`, product requirements in `../../docs/requirements.md`.
 
@@ -53,7 +53,7 @@ gcc, unit tests with address/UB sanitizers) and `_build/target` (arm-none-eabi-g
 ```sh
 make test                 # build + run all unit tests (CTest)
 make test-pod_client      # one module's tests
-make build                # firmware -> _build/target/{handheld,blinky}.elf / .bin / .hex
+make build                # firmware -> _build/target/{console,blinky}.elf / .bin / .hex
 make flash                # program the link bring-up image through the on-board probe (J-Link)
 make sim                  # command line against a fake pod in this terminal, no board needed
 make flash-blinky         # program the LED/console hello world
@@ -100,7 +100,7 @@ USART6 runs at exactly 10 Mbit/s (`OVER8 = 1`, PCLK2 = 90 MHz). The pod dev kit 
 takes the link as a 3.3 V UART on its Arduino header: Nucleo D1 (PG14) → kit D0, kit D1 → Nucleo
 D0 (PG9), GND to GND, short wires; then all bring-up tests should pass. The LVDS step (an
 SN65LVDS180 on each side, Cat5e between them) and the real pod's wiring are in
-`console/docs/hw-spec.md` §1.5–1.6. First run against the kit (2026-12-06, handheld 202f53d, pod
+`console/docs/hw-spec.md` §1.5–1.6. First run against the kit (2026-12-06, console 202f53d, pod
 firmware 0.2.0 built at d084314): all bring-up tests pass, 8-byte ECHO round trip 23.0 µs,
 17,200 soak and 4,096 64-word ECHOs without an error, and every command behaves as documented for
 the kit (reads FF, no target power, probe 0). The console keeps 256 typed-ahead characters; more
@@ -119,7 +119,7 @@ Rp resistors (floating CC pins read about 1 V, which looks like a pod). `power o
 `link off` is refused while the pod is powered. A load-switch fault turns the power off until the
 next `power` mode command. The bring-up tests are skipped while the pod is off.
 
-`make flash` (the `handheld` image) prints:
+`make flash` (the `console` image) prints:
 1. CRC unit against the spec's test vectors and against the software CRC
 2. ECHO of known payloads (empty, the test-vector payload, a full 64 words)
 3. random ECHO round trips (0..64 words): the `soak` command, totals every second

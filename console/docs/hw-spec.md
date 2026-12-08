@@ -1,6 +1,6 @@
-# Handheld hardware specification
+# Console hardware specification
 
-Hardware decisions for the McDebugin handheld (the link master). Product requirements are in
+Hardware decisions for the McDebugin console (the link master). Product requirements are in
 `../../docs/requirements.md`; the link protocol in `../../protocol/pod-link-protocol.md`. Prototype MCU
 board: ST Nucleo-F429ZI (STM32F429ZI, 180 MHz).
 
@@ -13,15 +13,15 @@ Status of each item: **Decided**, **Proposed** (needs review or hardware check),
 | Item | Value | Status |
 |------|-------|--------|
 | Signalling | UART 10 Mbit/s 8N1 over LVDS, 2 pairs, full duplex (`docs/requirements.md` §6) | Decided |
-| Handheld transceiver | **TI SN65LVDS180**, one per handheld (1 driver + 1 receiver) | Decided 2026-12-01 |
+| Console transceiver | **TI SN65LVDS180**, one per console (1 driver + 1 receiver) | Decided 2026-12-01 |
 | Pod side | MAX 10 native LVDS I/O, no transceiver | Decided (pod design) |
 | Termination | 100 Ω differential across each receiver input, at the receiver | Decided |
-| Pod power | Handheld supplies +5 V on the cable through an MCU-controlled load switch; link driver on whenever the pod is powered (§1.8) | Proposed 2026-12-05 |
+| Pod power | Console supplies +5 V on the cable through an MCU-controlled load switch; link driver on whenever the pod is powered (§1.8) | Proposed 2026-12-05 |
 | Cable | 10-pin JST GH, pinout from the pod design (§1.8) | Proposed (pod design) |
-| Probe-level pair | Second LVDS driver, handheld → pod (§1.7) | Open |
+| Probe-level pair | Second LVDS driver, console → pod (§1.7) | Open |
 | Bench bring-up | EK-10M08E144 dev kit: 3.3 V UART on the Arduino header, then an SN65LVDS180 pair over Cat5e (§1.6) | Decided 2026-12-05 (pod side) |
 
-### 1.2 The rate the handheld can actually use
+### 1.2 The rate the console can actually use
 
 The STM32 has no LVDS I/O. The transceiver only converts the USART's 3.3 V logic signals, so the
 link rate is limited by the STM32 peripheral, not by the LVDS part:
@@ -46,21 +46,21 @@ Datasheet: TI SLLS301R (Jan 2016), shared with SN65LVDS050/051/179.
   the UART, which only needs the bit width preserved. Skew and jitter in the transceiver are a
   few % of a bit at most.
 - **Exactly the right channel count.** One driver plus one receiver per package matches the
-  link's two pairs, so one chip per handheld.
+  link's two pairs, so one chip per console.
 - **Single 3.3 V supply**, LVTTL logic side. D, DE and RE are 5 V-tolerant (6 V absolute max),
   but are driven from 3.3 V here.
 - **Enable pins (the reason to choose it over the SN65LVDS179).** DE (active high) turns the
   driver off, and RE (active low) puts R in high impedance. With R off, the STM32's pull-up on
   PG9 holds USART6 RX idle-high, so a powered-down or disabled link cannot produce framing
   garbage. With the driver off, nothing drives the cable while the pod is unplugged or the
-  handheld is idle. The 179 has no enables (8 pins), which is its only difference.
+  console is idle. The 179 has no enables (8 pins), which is its only difference.
 - **Open-circuit fail-safe.** When A/B are open (cable unplugged), 300 kΩ pull-ups to VCC and a
   ~2.3 V detector force R high, which is UART idle. Per the datasheet, the 100 Ω termination does
   not defeat it when it sits directly across A/B. It does **not** cover a shorted pair, or a
   driven-but-idle state with VID = 0: the output is undefined there.
 - **Standard LVDS levels.** VOD is 247/340/454 mV (min/typ/max) into 100 Ω, with VOC 1.2 V typ.
   The receiver accepts common mode from 0.025 V to 2.375 V with ±100 mV thresholds. This matches
-  MAX 10 LVDS inputs and outputs, and tolerates about ±1 V of ground shift between handheld and
+  MAX 10 LVDS inputs and outputs, and tolerates about ±1 V of ground shift between console and
   pod (TI's design example).
 - **Low power.** 9 mA typical (12 mA max) with both directions on, 0.5 mA with both disabled.
 - **Hand-solderable package.** SOIC-14 (D) or TSSOP-14 (PW), so it fits a SOIC-14 to DIP adapter
@@ -80,7 +80,7 @@ was never a constraint (§1.2).
 | SN65LVDS050/051 (dual driver + dual receiver) | 100 Mbit/s, twice the channels; only useful if the probe-level pair (§1.7) moves into the same package |
 | RS-422/485 transceivers | Not LVDS levels (the pod FPGA receives LVDS natively); common 10 Mbit/s parts have no margin |
 | Direct 3.3 V single-ended over the 1 m cable | Reflections, ground shift against a noisy target, EMI. Bench use only (§1.6) |
-| Faster LVDS parts or SerDes | No benefit: the STM32 USART is the limit. A faster link needs a different handheld architecture (FPGA bridge), which `docs/requirements.md` §6 rejected |
+| Faster LVDS parts or SerDes | No benefit: the STM32 USART is the limit. A faster link needs a different console architecture (FPGA bridge), which `docs/requirements.md` §6 rejected |
 
 ### 1.5 Connections (Nucleo-F429ZI prototype)
 
@@ -94,8 +94,8 @@ SN65LVDS180 pins (D/PW package):
 | 4 | DE | **PF15** (Zio D2, CN10 pin 12), plus 10 kΩ pull-down to GND |
 | 5 | D | PG14, USART6_TX |
 | 6, 7 | GND | GND |
-| 9, 10 | Y, Z | cable pair "handheld → pod" (Y = +) |
-| 11, 12 | B, A | cable pair "pod → handheld" (A = +), 100 Ω across A–B at the pins |
+| 9, 10 | Y, Z | cable pair "console → pod" (Y = +) |
+| 11, 12 | B, A | cable pair "pod → console" (A = +), 100 Ω across A–B at the pins |
 | 13, 14 | VCC | 3.3 V; 0.1 µF at the pins (plus 1 µF nearby) |
 
 - **Enable pins (Decided 2026-12-01):** DE = PF15 (Zio D2), RE = PF14 (Zio D4). Both are plain
@@ -109,7 +109,7 @@ SN65LVDS180 pins (D/PW package):
   - `pod_uart_link_enable(true)` turns on the receiver, waits 10 µs, then turns on the driver. TX
     idles high, so the pod sees a clean idle line. It then discards anything received during the
     switch. `false` reverses the order.
-  - The `handheld` image enables the link at boot. The console command `link [on|off]` /
+  - The `console` image enables the link at boot. The command `link [on|off]` /
     `link tx|rx on|off` switches the enables and shows their state.
   - Pod power (§1.8, `modules/pod_power`) switches the transceiver with the cable +5 V: on
     before the load switch, off after it. `link off` / `link tx off` are refused while the pod is
@@ -121,7 +121,7 @@ SN65LVDS180 pins (D/PW package):
   LVDS termination). The pod's true-LVDS transmitter drives the SN65LVDS180 receiver directly.
   **The pod has no fail-safe bias** on its LVDS receivers. That is safe only because the pod is
   powered from the same cable: its receivers are never live while the cable is unplugged. The
-  catch moves to the handheld, which must drive the "handheld → pod" pair whenever the pod is
+  catch moves to the console, which must drive the "console → pod" pair whenever the pod is
   powered (§1.8).
 
 ### 1.6 Bench bring-up with the dev kit
@@ -133,72 +133,72 @@ Arduino header** (`protocol/pod-link-protocol.md` §7 "Dev-kit wiring", pod comm
 
 | Signal | Nucleo-F429ZI | EK-10M08E144 |
 |---|---|---|
-| Handheld → pod | D1 = PG14, USART6_TX (CN10) | D0 = J5.8, FPGA pin 74 (pod RX, weak pull-up) |
-| Pod → handheld | D0 = PG9, USART6_RX (CN10, pull-up) | D1 = J5.7, FPGA pin 75 (pod TX) |
+| Console → pod | D1 = PG14, USART6_TX (CN10) | D0 = J5.8, FPGA pin 74 (pod RX, weak pull-up) |
+| Pod → console | D0 = PG9, USART6_RX (CN10, pull-up) | D1 = J5.7, FPGA pin 75 (pod TX) |
 | Ground | GND (Arduino GND pins) | GND (Arduino GND pins) |
 
 **Step 1, direct wiring.** Male-to-male jumpers, short (≤ 20–30 cm), each next to a ground wire
 (twisted pair or adjacent ribbon conductors). Optional 22–33 Ω series resistor at each TX to damp
-ringing. This tests the protocol and the whole command set end to end. The handheld image needs
+ringing. This tests the protocol and the whole command set end to end. The console image needs
 no change: it drives PG14/PG9 directly, and the transceiver enables on PF15/PF14 then go nowhere.
 Expect all bring-up tests to pass, including 4 and 5, which fail on the PG14 → PG9 loopback.
 
-**Step 2, LVDS.** An SN65LVDS180 on each side, wired as §1.5 on the handheld, and on the kit side
+**Step 2, LVDS.** An SN65LVDS180 on each side, wired as §1.5 on the console, and on the kit side
 with DE tied high and RE tied low (D = kit D1, R = kit D0). 100 Ω across each receiver's A–B at the
 receiver; a 1 m Cat5e cable on RJ45 breakouts, one twisted pair per direction, + to + throughout.
 Also connect the two boards' grounds (a spare Cat5e pair, or the shared USB host). This tests the
-handheld transceiver, its enables, the termination and the cable. The pod's native LVDS receivers
+console transceiver, its enables, the termination and the cable. The pod's native LVDS receivers
 (and the fail-safe question of §1.8) can only be tested on the real pod board.
 
 Loopback test of the STM32 alone, no kit: jumper PG14 → PG9 (README "Nucleo-F429ZI bring-up").
 
 ### 1.7 Open items
 
-- **Probe level pair** (handheld → pod, `docs/requirements.md` §8.1): the pod has the receiver
-  (`i_probe`, bank 3, 100 Ω at the FPGA; cable pins 9/10), so the handheld needs a second LVDS
+- **Probe level pair** (console → pod, `docs/requirements.md` §8.1): the pod has the receiver
+  (`i_probe`, bank 3, 100 Ω at the FPGA; cable pins 9/10), so the console needs a second LVDS
   driver. Options: an SN65LVDS1 (single driver, SOT-23-5, simplest), a second SN65LVDS180 with
   its receiver disabled, or one SN65LVDS050 for both link directions plus the probe (2 + 2,
   100 Mbit/s). Like the link driver, it must drive whenever the pod is powered, because the pod's
   probe input has no fail-safe either. Leaning SN65LVDS1; decide with the probe front end.
 - **Cable** (`docs/requirements.md` §9 item 5; pod open issue 4): conductor type (twisted-pair ribbon
   vs round shielded), 100–120 Ω pairs with termination within 10 % of the cable impedance
-  (datasheet), and the handheld-end connector. The pinout is fixed by the pod (§1.8).
+  (datasheet), and the console-end connector. The pinout is fixed by the pod (§1.8).
 - **Pod power budget** (pod open issue 3): not estimated yet. It sets the load switch's current
-  limit and the handheld's 5 V supply (and battery, `docs/requirements.md` §9 item 10).
+  limit and the console's 5 V supply (and battery, `docs/requirements.md` §9 item 10).
 - **ESD protection** at the cable connector: the SN65LVDS180's bus pins are not rated for
   connector-level ESD. Choose a low-capacitance TVS array (open).
 - **Clock accuracy:** this Nucleo's probe runs J-Link OB firmware, which provides no 8 MHz MCO,
   so SYSCLK comes from the 16 MHz HSI (factory-trimmed to about ±1 % at 25 °C, much wider over
   temperature). The 10 Mbit/s UART tolerates a few % of total error between both ends, so this is
-  fine on the bench. The handheld design needs a crystal (HSE) anyway. On the Nucleo (UM1974 §HSE
+  fine on the bench. The console design needs a crystal (HSE) anyway. On the Nucleo (UM1974 §HSE
   clock), HSE can come back in two ways:
   - Feed an external 8 MHz clock into PH0. The firmware's HSE-bypass mode works unchanged.
   - Fit the X3 footprint: 8 MHz, 8 pF, 20 ppm (NX3225GD-8.000M recommended), with C37/C38, SB8
     and SB9 ON, SB149 OFF. The firmware then needs HSE crystal mode (HSEBYP off), which is not
     implemented yet.
 - **Pod detect:** with the USB-C cable option, the pod's Rd on CC (§1.8); with the JST GH cable,
-  a GET_STATUS after power-up. The handheld keeps the driver on while the pod is powered, whether
+  a GET_STATUS after power-up. The console keeps the driver on while the pod is powered, whether
   or not one answers. A load-switch fault (short or overcurrent on the cable) shows on FLT.
 
 ### 1.8 Pod power and cable
 
-The pod has no power of its own (`pod/docs/pod-hardware.md` decision 7): the handheld
+The pod has no power of its own (`pod/docs/pod-hardware.md` decision 7): the console
 supplies +5 V on the cable, and the pod regulates 3.3 V and 2.5 V from it. The pod never runs
 from the target's +5 V (pod open issue 1 proposes cable-only power for v1).
 
-**Rule: the "handheld → pod" LVDS drivers (link and probe) are on whenever the cable +5 V is
+**Rule: the "console → pod" LVDS drivers (link and probe) are on whenever the cable +5 V is
 on.** The pod has no fail-safe bias, so a powered pod with an undriven input sees an undefined
 level: noise on the link input decodes as garbage bytes, and on the probe input as false
 signature edges.
 
 The DE pull-down alone cannot meet this rule if the cable +5 V is always on: from reset until
 `pod_uart_init()`, and during any `link off`, the pod would be powered with its input floating.
-So the handheld switches the pod's power (Proposed 2026-12-05; pins and firmware done 2026-12-06):
+So the console switches the pod's power (Proposed 2026-12-05; pins and firmware done 2026-12-06):
 
 - **Load switch** on the cable +5 V, for example TI TPS2553 (active-high EN, resistor-set current
   limit, open-drain FLT; check its limit range and reverse-current behaviour in the datasheet
   before committing). Set the limit from the pod power
-  budget (§1.7), at most 1 A (the GH contact rating). The limit also protects the handheld against
+  budget (§1.7), at most 1 A (the GH contact rating). The limit also protects the console against
   a damaged cable or pod.
 - **EN on PE13 (Zio D3, CN10 pin 10) with a 10 kΩ pull-down**, so pod power is off from reset,
   like DE. **FLT on PE11 (Zio D5, CN10 pin 6)** with the internal pull-up (low = fault). Both are
@@ -217,9 +217,9 @@ So the handheld switches the pod's power (Proposed 2026-12-05; pins and firmware
 
 **USB-C cable option (on trial from 2026-12-06).** The bench is moving to the USB-C cable of
 `pod/docs/pod-hardware.md` decision 10 (bench parts and wiring:
-`pod/docs/bench-bom.md` §B2). The handheld end then adds pod detection on CC:
+`pod/docs/bench-bom.md` §B2). The console end then adds pod detection on CC:
 
-- **Rp 56 kΩ from each of CC1 and CC2 to 3.3 V** at the handheld connector (USB Type-C "default
+- **Rp 56 kΩ from each of CC1 and CC2 to 3.3 V** at the console connector (USB Type-C "default
   power" source). CC1 → **PA3** (Zio A0, CN9 pin 1, ADC1_IN3), CC2 → **PC0** (Zio A1, CN9 pin 3,
   ADC1_IN10); neither is shared with Ethernet in UM1974 Table 11. The pod has Rd 5.1 kΩ to GND on
   both CC pins; through a cable only one CC line arrives, the other is open or Ra (~1 kΩ, a
@@ -235,19 +235,19 @@ So the handheld switches the pod's power (Proposed 2026-12-05; pins and firmware
   cable".
 - **Without Rp** (the Nucleo as it is) PA3/PC0 float at about 1 V, which classifies as Rd: use
   `power on` until the resistors are fitted.
-- Pin use at the handheld's USB-C receptacle follows bench-bom §B2 (handheld end column): link
-  handheld → pod on D+/D− (SN65LVDS180 Y/Z), pod → handheld on RX1± (SN65LVDS180 A/B, 100 Ω
+- Pin use at the console's USB-C receptacle follows bench-bom §B2 (console end column): link
+  console → pod on D+/D− (SN65LVDS180 Y/Z), pod → console on RX1± (SN65LVDS180 A/B, 100 Ω
   across; 100 Ω across RX2±), probe on TX1± and TX2± (two drivers, not built), VBUS = load switch
   output (not connected on the bench, where both boards have their own supply), GND.
 
 Cable connector with the JST GH option (pod design decision 10): 10-pin JST GH, 1.25 mm, latching,
-1 m. The handheld end uses the same pinout:
+1 m. The console end uses the same pinout:
 
-| Pin | Signal | Handheld side | Pin | Signal | Handheld side |
+| Pin | Signal | Console side | Pin | Signal | Console side |
 |-----|--------|---------------|-----|--------|---------------|
-| 1 | +5 V | load switch output | 6 | Link TX+ (pod → handheld) | SN65LVDS180 A (pin 12) |
+| 1 | +5 V | load switch output | 6 | Link TX+ (pod → console) | SN65LVDS180 A (pin 12) |
 | 2 | GND | | 7 | Link TX− | SN65LVDS180 B (pin 11) |
-| 3 | Link RX+ (handheld → pod) | SN65LVDS180 Y (pin 9) | 8 | GND | |
+| 3 | Link RX+ (console → pod) | SN65LVDS180 Y (pin 9) | 8 | GND | |
 | 4 | Link RX− | SN65LVDS180 Z (pin 10) | 9 | Probe+ | probe driver + |
 | 5 | GND | | 10 | Probe− | probe driver − |
 
@@ -315,7 +315,7 @@ Notes:
 - Of the SPI controllers, prefer the ST7796S over the ILI9488: RGB565 over SPI is 2 bytes per
   pixel against 3.
 - RAM budget for B: the F429 has 192 KB SRAM (+ 64 KB CCM, which LTDC cannot read). A 150 KB
-  frame buffer leaves ~40 KB of SRAM for everything else; the handheld uses ~150 KB of RAM today,
+  frame buffer leaves ~40 KB of SRAM for everything else; the console uses ~150 KB of RAM today,
   most of it the fake pod's 128 KB target memory, which a product build would leave out. A 4-bit
   (L4) or smaller window is possible if RAM gets tight.
 - A third option, a controller panel on an 8080 parallel bus (FMC), is faster than SPI without a

@@ -1,4 +1,4 @@
-// Handheld <-> pod message layer (protocol/pod-link-protocol.md §2).
+// Console <-> pod message layer (protocol/pod-link-protocol.md §2).
 //
 // A message is a header word, payload_length payload words (0..POD_MAX_PAYLOAD_WORDS), then a
 // CRC-32/MPEG-2 word over the header and payload. Words go on the wire least-significant byte
@@ -29,7 +29,7 @@
 #define POD_MSG_MAX_BYTES      (POD_MSG_MAX_WORDS * 4u)
 #define POD_MSG_MIN_BYTES      (POD_MSG_OVERHEAD_WORDS * 4u)
 
-// Handheld-side results of the message, transaction and command layers. (The pod's own
+// Console-side results of the message, transaction and command layers. (The pod's own
 // command error codes are enum pod_err, POD_ERR_*, in pod_link.h.)
 typedef enum {
     POD_RES_OK = 0,
@@ -55,7 +55,7 @@ typedef struct {
     uint8_t marker;
     uint8_t len_words;  // payload length in 32-bit words
     uint8_t tag;
-    uint8_t code;  // command code (handheld -> pod) or response code (pod -> handheld)
+    uint8_t code;  // command code (console -> pod) or response code (pod -> console)
 } pod_hdr_t;
 
 static inline uint32_t pod_hdr_pack(uint8_t code, uint8_t tag, uint8_t len_words) {

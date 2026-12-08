@@ -1,4 +1,4 @@
-// Typed handheld API for the pod command set v0.2 (protocol/pod-commands.md).
+// Typed console API for the pod command set v0.2 (protocol/pod-commands.md).
 //
 // Each call runs one command through pod_client (time-out and retry included) and checks the
 // response: the command's own code with the documented payload length gives POD_RES_OK; the

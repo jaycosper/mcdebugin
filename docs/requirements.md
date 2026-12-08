@@ -8,10 +8,10 @@ The device should be as easy to use as a DMM.
 
 McDebugin has two parts, connected by a low-pin-count cable:
 
-- **Handheld**: display, keypad, SD card, signature-analysis probe, and the user interface. It is the **master** of the link.
+- **Console**: display, keypad, SD card, signature-analysis probe, and the user interface. It is the **master** of the link.
 - **Pod**: plugs into the target board's CPU socket in place of the processor. It is the **slave** of the link. The pod does all level translation and generates every bus cycle on the target, timed to the target's clock.
 
-Typical target: an 1980s arcade board with a Z80 in a 40-pin DIP socket. The user removes the CPU, plugs in the pod, and uses the handheld to:
+Typical target: an 1980s arcade board with a Z80 in a 40-pin DIP socket. The user removes the CPU, plugs in the pod, and uses the console to:
 
 - debug the board and test connectivity
 - access the address, data and control busses
@@ -24,7 +24,7 @@ Typical target: an 1980s arcade board with a Z80 in a 40-pin DIP socket. The use
 
 | Item | v1 | Future |
 |------|----|--------|
-| Target CPU | Z80 | 6502, 6809 and others, as new pods using the same handheld and command set |
+| Target CPU | Z80 | 6502, 6809 and others, as new pods using the same console and command set |
 | Max target clock | 10 MHz (6 MHz typical max; margin) | - |
 | Emulation architecture | Serial pod (Option #2, see §2.3) | - |
 
@@ -36,7 +36,7 @@ The command set must stay CPU-generic (addresses, data, pins, modes) so that new
 
 ```
 +--------------------------+     ~1 m cable     +---------------------------+
-| Handheld (master)        |  link TX/RX pairs  | Pod (slave)               |
+| Console (master)        |  link TX/RX pairs  | Pod (slave)               |
 |  MCU (STM32 prototype)   |<==================>|  FPGA (MAX 10 prototype)  |
 |  display, keypad, SD     |  probe level       |  level translators        |
 |  probe front end (BNC)   |------------------->|  40-pin DIP plug          |
@@ -46,7 +46,7 @@ The command set must stay CPU-generic (addresses, data, pins, modes) so that new
 
 ## 2.2 Work split
 
-| Responsibility | Handheld | Pod |
+| Responsibility | Console | Pod |
 |----------------|:--------:|:---:|
 | User interface, display, keypad, SD storage | X | |
 | Custom routines (scripts from SD that issue pod commands) | X | |
@@ -65,21 +65,21 @@ The command set must stay CPU-generic (addresses, data, pins, modes) so that new
 
 ## 2.3 Emulation architecture decision
 
-- **Option #1, Parallel (rejected):** the pod is only a breakout and level translator, and the handheld generates all signals over a wide cable. Rejected because it needs a 40+ conductor cable, and the handheld would have to meet bus timing in real time.
-- **Option #2, Serial (selected):** a simple serial link between the handheld and the pod. All level translation and emulation happen on the pod (FPGA). New processor support means a new pod that speaks the same command set.
+- **Option #1, Parallel (rejected):** the pod is only a breakout and level translator, and the console generates all signals over a wide cable. Rejected because it needs a 40+ conductor cable, and the console would have to meet bus timing in real time.
+- **Option #2, Serial (selected):** a simple serial link between the console and the pod. All level translation and emulation happen on the pod (FPGA). New processor support means a new pod that speaks the same command set.
 
 ## 2.4 Prototype platforms
 
 | Part | Prototype | Production |
 |------|-----------|------------|
-| Handheld MCU | STM32F429 (Nucleo-F429ZI) | TBD (design to STM32-class constraints: no LVDS, no SERDES; USART up to ~11 Mbit/s, SPI up to ~45 Mbit/s) |
+| Console MCU | STM32F429 (Nucleo-F429ZI) | TBD (design to STM32-class constraints: no LVDS, no SERDES; USART up to ~11 Mbit/s, SPI up to ~45 Mbit/s) |
 | Pod FPGA | Intel MAX 10 10M08 (EK-10M08E144 kit); Efinix Trion T20 kit (T20F256) | Target: Efinix Trion T20F169I4 (9 x 9 mm, 0.65 mm pitch), room for test mode plus the T80 core; external SPI config flash; I2C expander and ADC for the slow signals and target voltage. See §9 item 14 |
 
 # 3. Operating Modes (Pod)
 
 ## 3.1 Test mode (default)
 
-The handheld starts every target bus activity. Each command runs one bus cycle or one block operation, which the pod executes locally.
+The console starts every target bus activity. Each command runs one bus cycle or one block operation, which the pod executes locally.
 
 - **Between commands the target bus is idle:** no bus cycles, and control signals inactive.
 - **Optional idle behaviors**, user-selectable and board-dependent, saved per board profile on SD:
@@ -92,16 +92,16 @@ The handheld starts every target bus activity. Each command runs one bus cycle o
 
 The pod runs on its own and behaves exactly like the target processor: it resets and runs the board's own code at the target clock (for example, a Z80 core in the FPGA). Emulation follows the target clock strictly: if the target clock stops, emulation stops, as a real CPU would, and the pod reports the clock loss.
 
-While emulation runs, the handheld polls and displays:
+While emulation runs, the console polls and displays:
 - status and mode
 - target clock frequency
 - live pin states
 
-Handheld controls:
+Console controls:
 - **Stop:** return to test mode.
 - **Breakpoints:** TBD (see §9). Most users have no source code for the target, so it is unclear how breakpoints would be used.
 
-# 4. Handheld Requirements
+# 4. Console Requirements
 
 ## 4.1 Physical
 
@@ -147,8 +147,8 @@ Handheld controls:
 | Target clock | DC to 10 MHz | 6 MHz typical maximum |
 | I/O | All CPU pins bidirectional, +5 V capable | +5 V *tolerant* may not be enough; must drive TTL levels |
 | Hi-Z | Data pins (and all outputs when target power is absent) | - |
-| Power | Auto-select: powered from the handheld over the cable, senses target +5 V | Reports target voltage; must not back-power an unpowered target |
-| Probe input | Digital probe level from the handheld, sampled once per bus cycle for signature analysis | Fixed cable delay (~15–20 ns) compensated by the sample point; up to ~3.3 MHz sample rate (3-T-state cycles at 10 MHz) |
+| Power | Auto-select: powered from the console over the cable, senses target +5 V | Reports target voltage; must not back-power an unpowered target |
+| Probe input | Digital probe level from the console, sampled once per bus cycle for signature analysis | Fixed cable delay (~15–20 ns) compensated by the sample point; up to ~3.3 MHz sample rate (3-T-state cycles at 10 MHz) |
 
 ## 5.1 Target clock and bus timing
 
@@ -157,25 +157,25 @@ Design note: `pod/docs/clocking.md`.
 | Specification | Value | Notes |
 |---------------|-------|-------|
 | Clock monitoring | Detect the target clock, measure frequency and variation, detect loss and glitches; report all of them | Feeds the "Clock" function (§8) and the target-clock LED |
-| Clock source | **Auto** (default), **Target**, or **Internal**; selected from the handheld | Auto: use the target clock; fall back to internal when no target edge arrives within a time-out, and tell the handheld |
+| Clock source | **Auto** (default), **Target**, or **Internal**; selected from the console | Auto: use the target clock; fall back to internal when no target edge arrives within a time-out, and tell the console |
 | Internal clock | Programmable frequency, range TBD (e.g. 0.5–10 MHz) | Used by test mode only; emulation always follows the target clock |
 | Bus timing | Meets Z80 AC timing (outputs, input setup/hold) referenced to the target clock edges, at all supported clock rates | Pod output delay from a target clock edge is expected to be ~45–60 ns, inside the Z80H datasheet maxima (to be verified, §9 item 13) |
 | Operation without target clock | Test mode fully functional on the internal clock | - |
 
-# 6. Handheld ↔ Pod Link
+# 6. Console ↔ Pod Link
 
 ## 6.1 Link requirements
 
 | Requirement | Value |
 |-------------|-------|
-| Topology | Point-to-point; handheld is master, pod is slave |
+| Topology | Point-to-point; console is master, pod is slave |
 | Protocol model | Strict request/response, **poll-only**: the pod never sends unsolicited messages. One command outstanding at a time. |
 | Cable length | ~1 m |
-| Cable conductors | Low pin count: link pairs + probe level pair (handheld→pod) + power/GND (target ≤ 10 conductors) |
-| Physical layer | **UART over LVDS, 10 Mbit/s**, 8N1, full duplex: 2 pairs (handheld TX → pod RX, pod TX → handheld RX) |
-| Handheld side | STM32 USART (APB2 USART1/6, OVER8=1) + DMA, through external LVDS driver/receiver ICs (the STM32 has no LVDS I/O). 10 Mbit/s exact needs PCLK2 = 90 MHz (SYSCLK 180 MHz); at 168 MHz the nearest rates are 10.5 or 9.33 Mbit/s |
+| Cable conductors | Low pin count: link pairs + probe level pair (console→pod) + power/GND (target ≤ 10 conductors) |
+| Physical layer | **UART over LVDS, 10 Mbit/s**, 8N1, full duplex: 2 pairs (console TX → pod RX, pod TX → console RX) |
+| Console side | STM32 USART (APB2 USART1/6, OVER8=1) + DMA, through external LVDS driver/receiver ICs (the STM32 has no LVDS I/O). 10 Mbit/s exact needs PCLK2 = 90 MHz (SYSCLK 180 MHz); at 168 MHz the nearest rates are 10.5 or 9.33 Mbit/s |
 | Pod side | FPGA native LVDS I/O, no transceivers; UART receiver oversamples on sys_clk |
-| Framing | Message boundaries by idle gap (USART idle-line detect on the handheld) plus header marker/length |
+| Framing | Message boundaries by idle gap (USART idle-line detect on the console) plus header marker/length |
 | Integrity | Every message CRC-protected; link must recover from a lost or corrupted message without a power cycle |
 | Message format | Header (marker, payload length, tag, cmd/rsp code) + up to 256 B payload (128 B of memory data per READ/WRITE) + CRC-32/MPEG-2 (matches the STM32 hardware CRC unit) |
 
@@ -186,7 +186,7 @@ These set the link rate. Block operations run on the pod, so only commands and r
 | Function | Requirement | Link traffic |
 |----------|-------------|--------------|
 | ROM CRC, 64 KB | < 1 s end to end | 1 command, 1 result. Bounded by target bus speed (64 K cycles ≈ 33 ms at 6 MHz), not by the link |
-| ROM dump, 64 KB to the handheld (save to SD) | < 2 s end to end | 512 messages x 136 B ≈ 70 KB pod→handheld, plus 512 small requests |
+| ROM dump, 64 KB to the console (save to SD) | < 2 s end to end | 512 messages x 136 B ≈ 70 KB pod→console, plus 512 small requests |
 | Single read/write (keypad entry) | Feels instant: < 10 ms round trip | ~8–16 B each way |
 | Status poll during emulation | ≥ 10 Hz (20 Hz preferred) | ~16 B each way per poll |
 | Live pin display | ≥ 10 Hz refresh | ~16 B each way per poll |
@@ -204,10 +204,10 @@ These set the link rate. Block operations run on the pod, so only commands and r
 | 3 Mbit/s | ~0.10 ms | ~0.5 ms | ~7 s |
 | **10 Mbit/s** | **~0.04 ms** | **~0.17 ms** | **~3 s** |
 
-(UART 10 bits/byte plus ~20 µs handheld/pod turnaround.)
+(UART 10 bits/byte plus ~20 µs console/pod turnaround.)
 
 - **Decision:** 10 Mbit/s, the fastest UART rate an STM32F429 supports.
-- **Per-cycle pin capture is not a link requirement:** 40 pins on every bus cycle is ~80+ Mbit/s. If needed, the pod captures into its block RAM and the handheld reads the buffer afterward.
+- **Per-cycle pin capture is not a link requirement:** 40 pins on every bus cycle is ~80+ Mbit/s. If needed, the pod captures into its block RAM and the console reads the buffer afterward.
 
 **Physical layers considered:**
 
@@ -215,7 +215,7 @@ These set the link rate. Block operations run on the pod, so only commands and r
 |--------|-------|----------------------|-------|
 | **UART over LVDS (selected)** | 2 (TX, RX) | ~10–11.25 Mbit/s | Full duplex, simple; idle gaps give message framing |
 | SPI over LVDS transceivers | 4 (SCK, MOSI, MISO, CS) | ~20–45 Mbit/s | Master-initiated only (fits poll-only); more pairs; pod must have the response ready |
-| Current pod firmware: 250 Mbit/s soft-LVDS, 8b10b | 2+ | n/a | **Not drivable by an STM32**; would need an FPGA/bridge in the handheld |
+| Current pod firmware: 250 Mbit/s soft-LVDS, 8b10b | 2+ | n/a | **Not drivable by an STM32**; would need an FPGA/bridge in the console |
 
 # 7. Command Set (initial)
 
@@ -256,7 +256,7 @@ Common to all target CPUs. The pod answers every command with exactly one respon
     - Short test, long test, user-specified range
     - Sub-tests: walking 0's, walking 1's, random write/read
     - Report failures/mismatches (address, expected, actual; failing bit points to the bad IC)
-    - **Loop test over a range:** run once, N passes, or until stopped. Option to stop on the first error or keep going and count errors. Handheld shows pass count and error count live.
+    - **Loop test over a range:** run once, N passes, or until stopped. Option to stop on the first error or keep going and count errors. Console shows pass count and error count live.
 - **ROM (read-only)**
     - Read and calculate CRC-32 (on the pod)
     - User-specified range
@@ -267,17 +267,17 @@ Common to all target CPUs. The pod answers every command with exactly one respon
     - Repeatedly read or write an address or range, until stopped
     - Gives a steady stimulus to trace with a scope or the probe (chip selects, decoders, buffers)
 - **Signature analysis with the probe** (see §8.1)
-- **Logic probe** (handheld only, no bus sync): high / low / pulsing / floating, transition count
+- **Logic probe** (console only, no bus sync): high / low / pulsing / floating, transition count
 - **Pins**
     - Display live status of pins, including interrupt/NMI and reset
     - Test for shorts
 - **Run (emulation) mode**
     - Reset the target and start free-running emulation; the pod behaves as the target processor
-    - Handheld shows status, clock frequency, mode and live pins; Stop returns to test mode
+    - Console shows status, clock frequency, mode and live pins; Stop returns to test mode
     - Breakpoints: TBD (§9)
 - **Board profiles** (SD): watchdog kick settings, DRAM refresh option, named address ranges for tests
 - **Custom routines**
-    - Scripts loaded from SD and interpreted on the handheld; they issue pod commands
+    - Scripts loaded from SD and interpreted on the console; they issue pod commands
     - Board-specific tests or pre-test configuration
     - User-defined test groupings or automations
     - *TBD: scripting language*
@@ -289,15 +289,15 @@ Common to all target CPUs. The pod answers every command with exactly one respon
 **How it works:**
 1. **Stimulus:** the pod repeats a deterministic sequence of bus cycles, using any looped pod operation: ROM read sweep, RAM write/read loop, full address sweep, or single-address read/write loop.
 2. **Gate:** the stimulus operation itself starts and stops the measurement window, so the user does not choose start/stop signals. Address-qualified start/stop is an advanced option.
-3. **Sampling:** the handheld's probe front end turns the tip voltage into a digital level and sends it over a dedicated cable pair to the pod. The pod samples that level at a fixed point in each qualified bus cycle, compensated for the fixed cable delay.
+3. **Sampling:** the console's probe front end turns the tip voltage into a digital level and sends it over a dedicated cable pair to the pod. The pod samples that level at a fixed point in each qualified bus cycle, compensated for the fixed cable delay.
 4. **Signature:** samples shift into a 16-bit LFSR using the HP 5004A polynomial (x¹⁶+x¹²+x⁹+x⁷+1). The result is shown in HP's 4-character form (`0-9 A C F H P U`). The pod repeats the window and flags a signature that changes between passes (unstable node).
 
-**Why the pod computes the signature:** the pod generates every bus cycle, so it alone knows exactly when to sample. This avoids sending a ~3.3 MHz sync strobe to the handheld MCU and sampling there.
+**Why the pod computes the signature:** the pod generates every bus cycle, so it alone knows exactly when to sample. This avoids sending a ~3.3 MHz sync strobe to the console MCU and sampling there.
 
 **Usage modes:**
 - **Learn / compare (v1):** run a stimulus on a known-good board, learn signatures node by node, and save them to the board profile on SD. On a faulty board, compare against the saved values. Needs no service-manual data.
 - **Manual-compatible signatures (later):** match the printed signatures in service manuals (e.g. Atari) by reproducing their exact stimulus (e.g. Z80 NOP free-run) with their start/stop/clock settings. Needs one setup per board family.
-- **Pulse injection (TBD):** the probe drives short pulses into a node, e.g. to clock a latch or check a stuck line. Needs a driver on the handheld and a probe tip safe to drive into the board.
+- **Pulse injection (TBD):** the probe drives short pulses into a node, e.g. to clock a latch or check a stuck line. Needs a driver on the console and a probe tip safe to drive into the board.
 
 Reference: https://arcarc.xmission.com/Web%20Archives/ionpool.net%20(Dec-31-2020)/arcade/signature_analysis/How_Atari_Signature_Analysis_Works.html
 
@@ -305,7 +305,7 @@ Reference: https://arcarc.xmission.com/Web%20Archives/ionpool.net%20(Dec-31-2020
 
 | # | Item | Notes |
 |---|------|-------|
-| 1 | Link implementation | **Decided:** UART over LVDS at 10 Mbit/s (§6). Pod side implemented (`uart_phy`, 125 MHz sys_clk with a fractional bit timer; idle gap ≥ 40 bit times = message boundary, so the handheld must send each message without pausing that long). Remaining: handheld LVDS driver/receiver parts. Pod side needs no fail-safe bias: it is powered by the same cable, so the handheld must keep its drivers enabled whenever it powers the pod (`pod/docs/pod-hardware.md`). |
+| 1 | Link implementation | **Decided:** UART over LVDS at 10 Mbit/s (§6). Pod side implemented (`uart_phy`, 125 MHz sys_clk with a fractional bit timer; idle gap ≥ 40 bit times = message boundary, so the console must send each message without pausing that long). Remaining: console LVDS driver/receiver parts. Pod side needs no fail-safe bias: it is powered by the same cable, so the console must keep its drivers enabled whenever it powers the pod (`pod/docs/pod-hardware.md`). |
 | 2 | Breakpoints in emulation mode | TBD. Users mostly lack target source code and are looking for bad ICs and broken/shorted traces, so the use case is unclear. Revisit if a concrete use appears. |
 | 3 | Signature analysis details | Probe front-end design (thresholds, input protection, floating detection); pod sample point vs cable delay; manual-compatible stimulus setups (later); pulse injection (TBD) |
 | 4 | Z80 core for emulation mode | Fit in the pod FPGA with the test-mode logic (pod logic ≈ 5.9K LEs + T80 ≈ 2.2K; 10M16 = 15.8K LEs) |

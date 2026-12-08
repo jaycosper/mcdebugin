@@ -97,10 +97,10 @@ bool ui_screen_parse(const char *name, ui_screen_t *out) {
     return false;
 }
 
-void ui_screens_init(ui_screens_t *s, const char *handheld_version) {
+void ui_screens_init(ui_screens_t *s, const char *console_version) {
     memset(s, 0, sizeof *s);
     s->screen = UI_SCREEN_HOME;
-    s->handheld_version = handheld_version;
+    s->console_version = console_version;
     s->full = true;
 }
 
@@ -541,8 +541,8 @@ static void home_draw_tft(ui_screens_t *s, const ui_status_t *m, display_t *d) {
              (unsigned long)cs->rx_crc, (unsigned long)cs->rx_framing, (unsigned long)cs->timeouts,
              (unsigned long)m->polls, (unsigned long)m->fails);
     const uint32_t up = s->uptime_s;
-    home_row(s, d, 16, "HANDHELD", scale, "%s, up %lu:%02lu:%02lu",
-             s->handheld_version != NULL ? s->handheld_version : "?", (unsigned long)(up / 3600u),
+    home_row(s, d, 16, "CONSOLE", scale, "%s, up %lu:%02lu:%02lu",
+             s->console_version != NULL ? s->console_version : "?", (unsigned long)(up / 3600u),
              (unsigned long)(up / 60u % 60u), (unsigned long)(up % 60u));
 }
 

@@ -1,4 +1,4 @@
-// The handheld's display, as the application sees it. This is the only interface main.c uses;
+// The console's display, as the application sees it. This is the only interface main.c uses;
 // which panel is fitted is chosen at build time (MCD_DISPLAY in src/app.cmake), and each choice
 // is one src/screen_<name>.c that implements these three functions. console/docs/display.md has the
 // layering and how to add a panel.

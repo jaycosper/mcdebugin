@@ -11,7 +11,7 @@
 
 int main(void) {
     bsp_init();
-    console_printf("\r\nMcDebugin handheld blinky %s%s - SYSCLK %lu Hz from %s\r\n", MCD_GIT_SHA,
+    console_printf("\r\nMcDebugin console blinky %s%s - SYSCLK %lu Hz from %s\r\n", MCD_GIT_SHA,
                    MCD_GIT_DIRTY ? "-dirty" : "", (unsigned long)BSP_SYSCLK_HZ,
                    bsp_clock_from_hse() ? "HSE (ST-LINK MCO)" : "HSI");
 

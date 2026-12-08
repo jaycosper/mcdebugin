@@ -1,4 +1,4 @@
-// Handheld side of the poll-only request/response model (protocol/pod-link-protocol.md §4, §5).
+// Console side of the poll-only request/response model (protocol/pod-link-protocol.md §4, §5).
 //
 // One command is outstanding at a time. The pod silently drops bad messages, so the client times
 // out and resends with a new tag, up to max_attempts sends in total. Responses that fail

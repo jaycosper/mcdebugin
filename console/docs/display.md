@@ -1,6 +1,6 @@
 # Display architecture
 
-The handheld's screen code is split so that the panel can change (bench: 3.5" ST7796S TFT; product:
+The console's screen code is split so that the panel can change (bench: 3.5" ST7796S TFT; product:
 not chosen yet) without touching the screens that draw on it. Wiring of the bench
 panel: `hw-spec.md` §2.4. (A Nokia 5110 driver, `pcd8544`, was used until 2026-12-06 and removed;
 it is in git history.)
@@ -110,7 +110,7 @@ debounced 20 ms by `ui_button_update()`):
 
 | Screen | TFT (≥ 240 px wide) | Small display (e.g. 84 × 48) |
 |--------|---------------------|----------------------|
-| `home` | title bar with link badge; POD (type, firmware, mode, pod link errors since the last bring-up run), TARGET (power, clock source and frequency, losses/glitches, bus A/D and probe, CPU inputs), TEST (kind, state, passes, errors, CRC or first error), IDLE (kick, refresh), LINK (handheld counters, polls), HANDHELD (firmware, uptime) | the compact `ui_status` screen |
+| `home` | title bar with link badge; POD (type, firmware, mode, pod link errors since the last bring-up run), TARGET (power, clock source and frequency, losses/glitches, bus A/D and probe, CPU inputs), TEST (kind, state, passes, errors, CRC or first error), IDLE (kick, refresh), LINK (console counters, polls), CONSOLE (firmware, uptime) | the compact `ui_status` screen |
 | `z80` | the sketch of 2026-12-06: CLK frequency top left, link badge top right (LINKED OK / FAKE POD / NO POD / LINK ERR / LINK OFF), a 40-pin DIP (notch left, pin 1 bottom left, pin numbers between the state boxes and the 76 px body, names inside with overbars for active-low pins) with a state box per pin, VCC / MODE / bus / test bottom left, connected board (name, HW, FW) bottom right | title, clock, A/D, M1 MREQ IORQ RD WR states, VCC and mode |
 
 Pin states: **H** red (high, no activity), **L** green (low, no activity), **↕** yellow
