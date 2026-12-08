@@ -18,7 +18,11 @@ set(MODULE_SIM_SOURCES
     ${MODULES_DIR}/tgt_clock/src/tgt_clock.sv
     ${MODULES_DIR}/tgt_xlat/src/tgt_xlat.sv
     ${MODULES_DIR}/tgt_power/src/tgt_power.sv
+    ${MODULES_DIR}/tgt_sample/src/tgt_sample.sv
     ${MODULES_DIR}/z80_bus/src/z80_bus.sv
+    ${MODULES_DIR}/run_ctl/src/run_ctl.sv
+    ${MODULES_DIR}/cpu_z80/src/cpu_z80.sv
+    ${T80_VERILOG}
     ${MODULES_DIR}/pod_cmd/src/pod_cmd.sv
     ${MODULES_DIR}/pod_test/src/pod_test.sv
     ${MODULES_DIR}/pod_idle/src/pod_idle.sv

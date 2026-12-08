@@ -7,7 +7,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 make -C "$here/.." version >/dev/null
-"$here/fetch_t80.sh"
+"$here/../scripts/fetch_t80.sh"
 name=pod_t20
 for ((i = 1; i <= $#; i++)); do
     j=$((i + 1))

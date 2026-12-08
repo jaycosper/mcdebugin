@@ -11,6 +11,7 @@ set(SOURCES
 # # sim-only sources: tgt_clock drives the testbench
 set(MODULE_SIM_SOURCES
     ${MODULES_DIR}/tgt_clock/src/tgt_clock.sv
+    ${MODULES_DIR}/tgt_sample/src/tgt_sample.sv
 )
 # # module-specific lint options
 set(MODULE_SVLINT_OPTIONS )

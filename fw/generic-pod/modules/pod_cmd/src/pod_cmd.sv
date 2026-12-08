@@ -149,6 +149,13 @@ module pod_cmd
     input  wire  [31:0] i_pt_w3,
     input  wire         i_bus_busy,    // z80_bus has a cycle in flight
 
+    // RUN mode (run_ctl)
+    output logic             o_run_pulse_reset,  // SET_MODE w0 bit 8
+    output logic             o_run_out0_cmos,    // SET_MODE w0 bit 9
+    input  wire              i_run_busy,         // run_ctl not idle (still leaving RUN)
+    input  wire  [7:0][31:0] i_run_w,            // GET_RUN_STATUS words
+    input  wire  [6:0][31:0] i_regs_w,           // GET_CPU_REGS words
+
     output logic      o_active,  // a command is in progress (holds off the idle behaviours)
     output pod_mode_t o_mode
 );
@@ -232,6 +239,10 @@ module pod_cmd
     assign cnt17  = (code == CMD_FILL) || (code == CMD_READ_LOOP) || (code == CMD_WRITE_LOOP);
     assign n_req  = cnt17 ? p1[16:0] : {1'b0, p1[15:0]};
     assign wr_len = 8'(32'd2 + ((32'(p1[15:0]) + 32'd3) >> 2));
+
+    // SET_MODE: mode 0-2, options in bits 9:8, other bits 0
+    logic mode_bad;
+    assign mode_bad = (p0[3:0] > MODE_STOP) || (p0[7:4] != '0) || (p0[31:10] != '0);
 
     // count out of range: 1..128 (READ/WRITE) or 1..65536 (FILL, loops)
     logic count_bad;
@@ -330,6 +341,8 @@ module pod_cmd
             CMD_PIN_SHORT_TEST:  t_d_rsp_len = 8'd4;
             CMD_SIG_CONFIG:      t_exp_len = 8'd3;
             CMD_GET_SIGNATURE:   t_d_rsp_len = 8'd4;
+            CMD_GET_RUN_STATUS:  t_d_rsp_len = 8'd8;
+            CMD_GET_CPU_REGS:    t_d_rsp_len = 8'd7;
             CMD_ECHO: begin
                 t_any_len   = 1'b1;
                 t_d_rsp_len = len;
@@ -376,6 +389,9 @@ module pod_cmd
         end else if ((is_bus || is_test || is_pt || c_set_mode) && i_test_busy) begin
             d_err      = 1'b1;
             d_err_code = ERR_BUSY;
+        end else if ((is_bus || is_test || is_pt) && i_run_busy) begin
+            d_err      = 1'b1;  // still leaving RUN
+            d_err_code = ERR_BUSY;
         end else if (is_pt && !i_tgt_pwr_ok) begin
             d_err      = 1'b1;
             d_err_code = ERR_NO_POWER;
@@ -406,13 +422,13 @@ module pod_cmd
         end else if (c_write && wr_len_bad_q) begin
             d_err      = 1'b1;
             d_err_code = ERR_BAD_LENGTH;
-        end else if (c_set_mode && p0[3:0] == MODE_RUN) begin
-            d_err      = 1'b1;
-            d_err_code = ERR_NOT_IMPL;
-        end else if (is_set && (c_set_mode ? (p0[3:0] > MODE_STOP) : (p0[1:0] == 2'd3))) begin
+        end else if (is_set && (c_set_mode ? mode_bad : (p0[1:0] == 2'd3))) begin
             d_err        = 1'b1;
             d_err_code   = ERR_BAD_PARAM;
             d_err_detail = 8'd0;
+        end else if (c_set_mode && p0[3:0] == MODE_RUN && !i_tgt_pwr_ok) begin
+            d_err      = 1'b1;
+            d_err_code = ERR_NO_POWER;
         end
     end
 
@@ -483,7 +499,9 @@ module pod_cmd
         R_IDLE,
         R_PINS,
         R_PT,
-        R_SIG
+        R_SIG,
+        R_RUN,
+        R_REGS
     } rsel_t;
     rsel_t           rsel;
     rsel_t           d_rsel;
@@ -528,6 +546,17 @@ module pod_cmd
                     ext_w[2] <= i_pt_w2;
                     ext_w[3] <= i_pt_w3;
                 end
+                R_RUN: begin
+                    for (int i = 0; i < 8; i++) begin
+                        ext_w[i] <= i_run_w[i];
+                    end
+                end
+                R_REGS: begin
+                    for (int i = 0; i < 7; i++) begin
+                        ext_w[i] <= i_regs_w[i];
+                    end
+                    ext_w[7] <= '0;
+                end
                 default: begin
                     ext_w[0] <= i_sig_w0;
                     ext_w[1] <= i_sig_w1;
@@ -550,6 +579,8 @@ module pod_cmd
             CMD_GET_PINS:                       t_rsel = R_PINS;
             CMD_PIN_SHORT_TEST:                 t_rsel = R_PT;
             CMD_GET_SIGNATURE:                  t_rsel = R_SIG;
+            CMD_GET_RUN_STATUS:                 t_rsel = R_RUN;
+            CMD_GET_CPU_REGS:                   t_rsel = R_REGS;
             default:                            t_rsel = R_BS;
         endcase
     end
@@ -633,7 +664,7 @@ module pod_cmd
                     default: rsp_word = i_test_bs;
                 endcase
             end
-            R_IDLE, R_PINS, R_PT, R_SIG: rsp_word = ext_w[wi];
+            R_IDLE, R_PINS, R_PT, R_SIG, R_RUN, R_REGS: rsp_word = ext_w[wi];
             default: rsp_word = {bs_waits, 13'd0, bs_int, bs_lost, bs_wto};  // R_BS
         endcase
     end
@@ -718,6 +749,8 @@ module pod_cmd
             o_max_waits        <= lpMAX_WAITS_DEF;
             o_ireg             <= '0;
             o_mode             <= MODE_TEST;
+            o_run_pulse_reset  <= 1'b0;
+            o_run_out0_cmos    <= 1'b0;
             o_test_start       <= 1'b0;
             o_test_kind        <= TEST_NONE;
             o_test_base        <= '0;
@@ -800,7 +833,11 @@ module pod_cmd
                         state <= S_RSP;
                     end else begin
                         case (code)
-                            CMD_SET_MODE:   o_mode <= pod_mode_t'(p0[3:0]);
+                            CMD_SET_MODE: begin
+                                o_mode            <= pod_mode_t'(p0[3:0]);
+                                o_run_pulse_reset <= p0[8];
+                                o_run_out0_cmos   <= p0[9];
+                            end
                             CMD_SET_CLOCK_CFG: begin
                                 o_clk_src      <= clk_src_t'(p0[1:0]);
                                 o_clk_clear    <= p0[8];

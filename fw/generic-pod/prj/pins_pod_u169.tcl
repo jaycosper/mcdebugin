@@ -63,7 +63,8 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to io_tgt_*
 # I/O-cell registers (top_pod.sv): the first flop after each sampled input and every target-bound
 # output and output enable sit in the I/O cell, for a fixed, small pin-to-pin skew
 # (docs/clocking.md §7-§8). The Fitter report lists any register it could not pack.
-foreach pin {io_tgt_d[*] io_tgt_wait_n io_tgt_clk} {
+foreach pin {io_tgt_d[*] io_tgt_wait_n io_tgt_int_n io_tgt_nmi_n io_tgt_reset_n io_tgt_busreq_n
+             io_tgt_clk} {
     set_instance_assignment -name FAST_INPUT_REGISTER ON -to $pin
 }
 foreach pin {io_tgt_a[*] io_tgt_d[*] io_tgt_m1_n io_tgt_mreq_n io_tgt_iorq_n io_tgt_rd_n io_tgt_wr_n

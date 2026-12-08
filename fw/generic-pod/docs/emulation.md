@@ -1,8 +1,10 @@
 # Emulation (RUN) mode
 
-Design note (2026-12-06; open questions decided 2026-12-07, section 12). Nothing here is
-implemented yet. `SET_MODE` RUN
-answers `ERR_NOT_IMPL`, and codes `0x40`–`0x4F` are reserved (`docs/pod-commands.md`).
+Design note (2026-12-06; open questions decided 2026-12-07, section 12). **Implemented (v1,
+2026-12-07):** `tgt_sample`, `cpu_z80`, `run_ctl`, the pin mux in `pod_core`, `SET_MODE` RUN,
+`GET_RUN_STATUS` and `GET_CPU_REGS` (command spec: `docs/pod-commands.md` §4a, firmware 0.4.0).
+Section 13 lists what the implementation does differently from the text below and what is still
+open. Tests: `sim-pod_core` tests 21–23.
 
 Requirements: `requirements.md` §3.2 (emulation), §5.1 (clock and bus timing), §8 (Run mode on the
 handheld). Clocking and input sampling: `clocking.md`. Board: `pod-hardware.md`.
@@ -95,7 +97,7 @@ New or changed blocks:
 | `/BUSACK` | `BUSAK_n` | See "Bus requests" below |
 | D0–D7 out | `DO` | Only during write cycles |
 
-**Data direction.** T80pa doesn't say when the Z80 would drive the data bus. A real Z80 drives
+**Data direction (implemented as proposed, `fetch_t80.sh` patch 4 brings out `WRITE_o`).** T80pa doesn't say when the Z80 would drive the data bus. A real Z80 drives
 D0–D7 from the falling edge of T1 to the end of T3, for memory and I/O writes alike (as `z80_bus`
 does). `/WR` starts later (T2), so it can't be used as the enable. **Proposal:** patch
 T80pa in `fetch_t80.sh` (it already patches two VHDL constructs) to bring out the internal `Write`
@@ -265,3 +267,56 @@ That is about +1,000 to +1,400 LUTs over today's 9,278 on the T20F169 (47 % → 
 3. ~~Default `OUT0`~~: decided: NMOS (`OUT (C),0` writes `0x00`); `SET_MODE` bit 9 selects CMOS.
 4. ~~`GET_CPU_REGS` in v1~~: decided: yes, in the first RUN release.
 5. ~~Trace buffer in v1~~: decided: later (phase 2, section 7).
+
+## 13. Implementation notes (v1)
+
+- **T80pa source:** `scripts/fetch_t80.sh` fetches T80pa at a pinned commit into `ext/T80`
+  (git-ignored), patches it, and converts it with GHDL (`ghdl --synth`) into one Verilog netlist,
+  `ext/T80/T80pa.v`, which Verilator and Quartus use; Efinity reads the patched VHDL. CMake runs
+  the script at configure time (it is a no-op once done), so GHDL is a required tool. Patches:
+  1–2 standard VHDL for Efinity, 3 a net name GHDL's Verilog writer would duplicate, 4 the `WRITE_o`
+  port, 5 a reset for `IntCycleD_n` (below).
+- **T80pa bug found:** `IntCycleD_n` had no reset. FPGA registers start at 0, so the first M1 cycle
+  after configuration drove `/IORQ` low: an interrupt acknowledge as far as the board is concerned.
+  Patch 5 resets it to `"11"`.
+- **Write data:** T80 loads `DO` at the rising edge that ends T1, so the pod drives D0–D7 from the
+  falling edge of T1 (as a Z80) but the value is valid only from T2. Memory writes are unaffected
+  (`/WR` falls at the T2 falling edge). For I/O writes `/IORQ` and `/WR` fall at the T2 rising edge,
+  together with the data; a board that latches on the falling edge of `/WR` would see no setup.
+  Latches normally take the data on the rising edge. Watch for this on real boards.
+- **Address timing:** T80pa's `A` is a mux on decoded state (`A_int` or `A_last` by `NoRead`/
+  `Write`), which doesn't fit one `sys_clk` on the MAX 10. `cpu_z80` loads it into `addr_q` two clocks
+  after each enable (multicycle 2 in the SDC files), so the address reaches the pins 16 ns after
+  the strobes' latency would allow. It still leads `/MREQ` (half a T-state later) by more than 30 ns
+  at 10 MHz.
+- **Timing closure:** T80 internal paths have the planned 5/4 multicycle; the wait-limit compare in
+  `run_ctl` is registered, because it gates the core's enables.
+- **Bus grant:** no `tgt_xlat` change: the bus group's request turns to "read" (the translators then
+  drive the FPGA side, so `GET_PINS` shows the DMA device's cycles), and `cpu_z80` holds `/BUSACK`
+  high at the pin until `tgt_xlat` reports the group turned (3 clocks, 24 ns). On release, `/BUSACK`
+  rises and the bus group turns back in the same 24 ns. The MAX 10 pod board (one OE_n for all CPU
+  outputs) turns the CPU output group too, so its `/BUSACK` floats: `/BUSREQ` needs the Trion pod.
+- **Target `/RESET` while running** is acted on at a CLK rise, as the Z80 samples it, so the strobes
+  stay aligned to the target clock.
+- **Board `/RESET` pulse:** 100–101 ms (expander P2, updated every 1 ms). The 74LVC1G07 is
+  non-inverting, so P2 = 0 pulls `/RESET` low and P2 needs a pull-up (the hardware notes had a
+  pull-down, which would hold the board in reset until the expander is configured; corrected in
+  `pod-hardware.md` and `bench-bom.md`).
+- **NMI count:** `GET_RUN_STATUS` w4 counts `/NMI` falling edges, not NMIs taken (the bus shows no
+  NMI acknowledge).
+- **Register snapshot:** at every opcode fetch and at Stop, rather than on request at an
+  instruction boundary; the handheld just reads the latest.
+- **Leaving RUN:** `pod_cmd` changes the mode at once; `run_ctl` finishes the machine cycle. Until it
+  has, bus commands, tests and the pin test answer `BUSY`.
+- **Verified in simulation** (`sim-pod_core`): a program with loops, I/O, `CALL`/`RET` and `HALT`;
+  IM 1 interrupts and NMI with their handlers; `/WAIT`; a target `/RESET` while running; the board
+  `/RESET` pulse; `/BUSREQ` with the bus released before `/BUSACK`; Stop at the end of a cycle and
+  Stop cut at the wait limit; test-mode commands afterwards. A checker requires every strobe change
+  in RUN to follow a target CLK edge by the fixed pod latency (24–32 ns at `pod_core`'s outputs,
+  plus the top level's I/O register).
+- **Resources and timing (2026-12-07):** T20F169I4 10,417 LEs (53 %, +1,139 over the 47 % before:
+  inside the section 11 estimate), 126.0 MHz (+0.061 ns at 125 MHz: thin); T20 kit 130.1 MHz; MAX 10
+  pod 62 %, +0.186 ns; MAX 10 dev kit 90 %, +0.023 ns (`efinix/README.md`).
+- **Still open:** ZEXDOC in simulation (section 9 item 1), the cross-check of `z80_bus` against
+  T80 waveforms, interrupt modes 0 and 2, the trace buffer (phase 2), the handheld's `fake_pod`
+  model of RUN, and hardware tests.

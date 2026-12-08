@@ -42,9 +42,8 @@ them. Top level `efinix/src/top_efx.sv`, pin plan `efinix/pins_t20f169.csv` (gen
   |-----|-----|---------------|
   | P0 | U6 OE_n | 10 kΩ pull-up to VXL (off) |
   | P1 | U7 (CLK translator) DIR | 10 kΩ pull-down (read) |
-  | P2 | `/RESET` driver input | 10 kΩ pull-down (not driving) |
-  | P3–P6 | spare | – |
-  | P7 | T80 observation output in today's firmware (until emulation mode exists) | leave unconnected |
+  | P2 | `/RESET` driver input (0 = pull `/RESET` low) | 10 kΩ pull-up to 3.3 V (not driving) |
+  | P3–P7 | spare | – |
 
   The expander's pins come up as inputs, so the pull resistors give the safe state until the FPGA
   has configured it. Proposal: its `/RESET` from the FPGA's CDONE, so it is held reset until
@@ -55,7 +54,8 @@ them. Top level `efinix/src/top_efx.sv`, pin plan `efinix/pins_t20f169.csv` (gen
   ≥ 4.5 V for 10 ms, off < 4.25 V); GET_STATUS reports real mV.
 - **`/RESET` driver (new):** a 74LVC1G07 open-drain buffer (5.5 V tolerant output, Ioff) on the
   target `/RESET`, input from expander P2, so RUN can reset the whole board (`emulation.md`
-  section 5). The pod still reads `/RESET` through U6.
+  section 5). It is non-inverting: P2 low pulls `/RESET` low, so P2 has a pull-up (corrected
+  2026-12-07; a pull-down would hold the board in reset until the expander is configured). The pod still reads `/RESET` through U6.
 - **CLK** is on a side-bank ball that can also drive, so driving the target CLK (requirements §9 item
   12) stays possible in hardware. Not planned for v1.
 - **Second link TX (USB-C option, decision 10):** a 1:2 LVDS buffer after the one FPGA TX; no

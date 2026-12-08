@@ -9,16 +9,14 @@ emulation mode and only 3 spare balls.
 
 | File | What |
 |------|------|
-| `src/top_efx.sv` | Trial top level: `top_pod.sv` adapted to Trion, plus a T80pa core |
+| `src/top_efx.sv` | Top level: `top_pod.sv` adapted to Trion (RUN mode's T80pa is in `pod_core`) |
 | `files.f` | Source list (paths relative to `fw/generic-pod/`) |
-| `fetch_t80.sh` | Downloads T80pa (MiSTer, VHDL) at a pinned commit into `_ext/T80` (git-ignored) |
 | `make_project.py` | Writes the Efinity project `pod_t20.xml` (git-ignored, absolute paths); default T20F169, grade I4; `--board t20dk` writes `pod_t20dk.xml` (T20F256, C4) |
 | `make_peri.py` | Writes the Interface Designer file `pod_t20.peri.xml` (pins, PLL, LVDS, I/O registers) through Efinity's Python API, runs its design check, and generates `interface/pod_t20.pt.sdc` (git-ignored); `--board t20dk` does the same for the development kit |
 | `pins_t20f169.csv` | Generated pod pin plan (signal, ball, type) |
 | `pins_t20f256_dk.csv` | Generated kit pin plan (signal, ball, type, kit connector: header pin, CON3/CON4 pin or LED); the wiring list for the bench prototype |
-| `pod_trion.sdc` | T80 multicycle, false paths on the unregistered pins; clock and I/O-register timing come from `interface/<name>.pt.sdc` |
-| `run.sh` | All of the above, then `efx_run pod_t20.xml --flow compile` (`run.sh --board t20dk`: the kit, `pod_t20dk.xml`) |
-| `lint/T80pa_stub.sv` | T80pa port stub, only for Verilator lint of `top_efx.sv` |
+| `pod_trion.sdc` | T80 multicycle (5/4, as Quartus), false paths on the unregistered pins; clock and I/O-register timing come from `interface/<name>.pt.sdc` |
+| `run.sh` | `scripts/fetch_t80.sh` (T80pa into `ext/T80`, shared with the CMake build), all of the above, then `efx_run pod_t20.xml --flow compile` (`run.sh --board t20dk`: the kit, `pod_t20dk.xml`) |
 
 ## Running it
 
@@ -35,8 +33,9 @@ emulation mode and only 3 spare balls.
 the system libstdc++ is newer than its bundled copy; the flow still passes.
 
 Efinity's front end is stricter than Quartus: typedef input ports need `input var <type>` (shared
-RTL changed accordingly), and `fetch_t80.sh` patches two non-standard VHDL constructs in T80
-(`u : work.X` instantiation, a 9-bit/4-bit `and`).
+RTL changed accordingly), and `scripts/fetch_t80.sh` patches two non-standard VHDL constructs in
+T80 (`u : work.X` instantiation, a 9-bit/4-bit `and`). Efinity reads the patched VHDL; Quartus and
+Verilator use the GHDL netlist of the same sources (`docs/emulation.md` section 13).
 
 ## What differs from `top_pod.sv`
 
@@ -51,7 +50,7 @@ RTL changed accordingly), and `fetch_t80.sh` patches two non-standard VHDL const
 - **No on-chip ADC:** an I²C ADC (ADS1015) measures the target +5 V. `modules/pod_hk` reads it
   every 1 ms and `tgt_power` averages and thresholds it as with the MAX 10 ADC, so GET_STATUS
   reports real mV. The same I²C bus drives a TCA6408A I/O expander with the slow board signals (U6
-  OE_n, CLK DIR, the `/RESET` driver), to save FPGA pins.
+  OE_n, CLK DIR, the `/RESET` driver: P2 = 0 pulls `/RESET` low), to save FPGA pins.
 - **Translator groups:** data (DIR, OE_n), bus = A0–A15 + `/MREQ /IORQ /RD /WR` (OE_n), control =
   `/M1 /RFSH /HALT /BUSACK` (OE_n), one DIR shared by bus and control; U6 (CPU inputs) on the
   expander. Five FPGA pins instead of ten (`docs/pod-hardware.md`).
@@ -72,9 +71,8 @@ RTL changed accordingly), and `fetch_t80.sh` patches two non-standard VHDL const
     strap resistor sets the level. Check the strap values in the T20 datasheet before a layout.
   - CLK is on a side-bank ball (it could also drive the target CLK later).
   - 50 signals; 9 spare balls (8 side-bank, 1 strap).
-- **T80pa** runs from `sys_clk` with its own enables (16 clocks apart), and its outputs are XOR-folded
-  into expander bit 7. That is only so synthesis keeps the core; emulation mode is designed in
-  `docs/emulation.md` but not implemented.
+- **RUN mode** (`docs/emulation.md`): on a bus grant the bus group turns to "read" before
+  `/BUSACK` goes low; the control group stays driven. The `/RESET` pulse option drives expander P2.
 - The `ramstyle`/`altera_attribute` hints in the shared RTL are Quartus-only and ignored here.
   Efinity infers the message and test-log RAMs as RAM blocks; check the resource report.
 
@@ -87,6 +85,26 @@ RTL changed accordingly), and `fetch_t80.sh` patches two non-standard VHDL const
 | Total | 8,206 / 15,840 (52 %) | 3 | setup +0.188 ns, hold +0.223 ns (Fmax 128 MHz) |
 | `pod_core` | 5,537 | 3 | |
 | `T80pa` | 2,507 | 0 | needs the multicycle constraint |
+
+## Results: RUN mode (2026-12-07, firmware 0.4.0)
+
+`pod_core` with the T80pa wired in (`cpu_z80`, `run_ctl`; `docs/emulation.md` §13):
+
+| | T20F169I4 (pod) | T20F256C4 (kit) |
+|---|---|---|
+| Logic elements (XLR) | 10,417 of 19,728 (53 %) | 10,417 (53 %) |
+| Fmax `i_sys_clk` | **126.0 MHz**: setup +0.061 ns, hold +0.116 ns at 125 MHz | 130.1 MHz: +0.311 / +0.307 ns |
+| RAM blocks | 6 | 6 |
+
+The pod margin is thin; Fmax moves ±10 MHz with placement, so check it after every RTL change.
+Efinity flattens the design and names T80's output registers after the nets they drive
+(`u_pod_core/c_reg`, `u_cpu_z80/mcycle`, ...), so `pod_trion.sdc` lists those names in the T80
+multicycle; with only `u_t80/*` the core's paths were timed at one clock (−8.6 ns).
+
+Quartus at the same time: pod 10M16 9,855 LEs (62 %), setup +0.186 ns, hold +0.345 ns; dev kit
+10M08 7,277 LEs (**90 %**), setup +0.023 ns. The dev kit keeps the T80 (its status feeds
+`GET_RUN_STATUS`/`GET_CPU_REGS`) although it has no target: if the 10M08 runs out, leave the CPU out
+of the dev-kit build.
 
 ## Results: T20F169I4, expander and ADC (2026-12-06)
 

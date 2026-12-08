@@ -131,8 +131,19 @@ module tb_z80_bus;
         .o_rd_n        (rd_n),
         .o_wr_n        (wr_n),
         .o_rfsh_n      (rfsh_n),
-        .i_data        (din),
-        .i_wait_n      (wait_n)
+        .i_data_s      (din_s),
+        .i_wait_n_s    (wait_n_s)
+    );
+
+    // input history, as in pod_core
+    logic [7:0] din_s;
+    logic       wait_n_s;
+    tgt_sample #(
+        .pWIDTH(9)
+    ) u_sample (
+        .i_clk (clk),
+        .i_pins({wait_n, din}),
+        .o_tap ({wait_n_s, din_s})
     );
 
     // ────────────────────────────────────────────────

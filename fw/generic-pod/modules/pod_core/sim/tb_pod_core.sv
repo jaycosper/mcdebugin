@@ -75,7 +75,8 @@ module tb_pod_core;
 
     logic [15:0] addr;
     logic [7:0] dout, din;
-    logic data_oe, m1_n, mreq_n, iorq_n, rd_n, wr_n, rfsh_n, wait_n;
+    logic data_oe, m1_n, mreq_n, iorq_n, rd_n, wr_n, rfsh_n, wait_n, halt_n, busak_n;
+    logic bus_float, tgt_reset;
     logic [7:0] mem[65536];
     logic [7:0] io[256];
     int wait_cfg = 2, wcnt = 0;
@@ -139,7 +140,8 @@ module tb_pod_core;
     bit sh_en = 1'b0;
     int sh_a = 0, sh_b = 0;
 
-    assign tx_drive = {1'b0, pt_active ? {4{pt_drive}} : {3'b111, data_oe}};
+    // CPU outputs: always driven (the Trion pod's control group); A lo / A hi: the bus group
+    assign tx_drive = {1'b0, pt_active ? {4{pt_drive}} : {1'b1, {2{!bus_float}}, data_oe}};
     tgt_xlat #(
         .pGROUPS(5),
         .pGAP   (1)
@@ -184,7 +186,8 @@ module tb_pod_core;
         .pCLK_HZ            (lpCLK_HZ),
         .pBAUD              (lpBAUD),
         .pACTIVE_HOLD_CYCLES(1000),
-        .pPIN_ACT_CYCLES    (lpPIN_ACT_CYCLES)
+        .pPIN_ACT_CYCLES    (lpPIN_ACT_CYCLES),
+        .pRUN_RESET_MS      (1)
     ) dut (
         .i_clk         (clk),
         .i_rst_n       (rst_n),
@@ -204,14 +207,18 @@ module tb_pod_core;
         .o_rd_n        (rd_n),
         .o_wr_n        (wr_n),
         .o_rfsh_n      (rfsh_n),
+        .o_halt_n      (halt_n),
+        .o_busak_n     (busak_n),
+        .o_bus_float   (bus_float),
+        .o_tgt_reset   (tgt_reset),
         .i_data        (pt_active ? line[23:16] : din),
         .i_wait_n      (wait_n),
         .i_pad_addr    (pt_active ? line[15:0] : addr),
         .i_pad_ctrl    (pt_active ? line[31:24] :
-                        {2'b11, rfsh_n, wr_n, rd_n, iorq_n, mreq_n, m1_n}),
+                        {busak_n, halt_n, rfsh_n, wr_n, rd_n, iorq_n, mreq_n, m1_n}),
         .i_int_n       (int_n),
         .i_nmi_n       (nmi_n),
-        .i_reset_n     (reset_n),
+        .i_reset_n     (reset_n && !tgt_reset),
         .i_busreq_n    (busreq_n),
         .i_probe       (probe),
         .o_pt_active   (pt_active),
@@ -430,6 +437,64 @@ module tb_pod_core;
     endfunction
 
     // ────────────────────────────────────────────────
+    // RUN mode helpers and monitors
+    // ────────────────────────────────────────────────
+    // write hex bytes ("31 00 80 ...") into the board memory
+    function automatic void poke(int a, string h);
+        int n = 0;
+        logic [7:0] v = '0;
+        for (int i = 0; i < h.len(); i++) begin
+            automatic byte c = h.getc(i);
+            automatic int ci = int'(c);
+            automatic int d = (ci >= 48 && ci <= 57) ? ci - 48 : (ci >= 65 && ci <= 70) ? ci - 55 : -1;
+            if (d < 0) continue;
+            v = {v[3:0], 4'(d)};
+            n++;
+            if (n % 2 == 0) begin
+                mem[16'(a)] = v;
+                a++;
+            end
+        end
+    endfunction
+
+    // Bus timing: in RUN every change of the CPU output strobes follows a target CLK edge by the
+    // pod's fixed latency; with the bus granted the pod drives neither the bus group nor data
+    bit run_chk = 1'b0;
+    realtime t_edge = 0;
+    real lat_min = 1.0e9, lat_max = 0.0;
+    int n_tgt_rst = 0, n_busak = 0;
+    always @(posedge tgt_clk or negedge tgt_clk) t_edge = $realtime;
+    always @(m1_n or mreq_n or iorq_n or rd_n or wr_n or rfsh_n or halt_n or busak_n) begin
+        if (run_chk) begin
+            automatic real d = $realtime - t_edge;
+            if (d < lat_min) lat_min = d;
+            if (d > lat_max) lat_max = d;
+            check(d >= 10.0 && d <= 100.0, $sformatf("RUN: strobe change %0.1f ns after CLK", d));
+        end
+    end
+    always @(posedge clk) begin
+        if (rst_n && !busak_n) begin
+            check(!data_oe && !tx_dir[1] && !tx_dir[2], "bus granted while the pod drives the bus");
+        end
+    end
+    always @(posedge tgt_reset) n_tgt_rst++;
+    always @(negedge busak_n) n_busak++;
+
+    task automatic run_status();
+        words_t none;
+        none.delete();
+        cmd(CMD_GET_RUN_STATUS, none);
+        expect_ok(CMD_GET_RUN_STATUS, 8, "GET_RUN_STATUS");
+    endtask
+
+    task automatic cpu_regs();
+        words_t none;
+        none.delete();
+        cmd(CMD_GET_CPU_REGS, none);
+        expect_ok(CMD_GET_CPU_REGS, 7, "GET_CPU_REGS");
+    endtask
+
+    // ────────────────────────────────────────────────
     // Tests
     // ────────────────────────────────────────────────
     initial begin
@@ -576,9 +641,12 @@ module tb_pod_core;
         set_pl(3, ba(16'h0, SPACE_MEM), 32'd65537, 32'h0);
         cmd(CMD_FILL, pl);
         expect_err(CMD_FILL, ERR_BAD_PARAM, 1, "FILL 65537");
-        set_pl(1, 32'd1);
+        set_pl(1, 32'h11);
         cmd(CMD_SET_MODE, pl);
-        expect_err(CMD_SET_MODE, ERR_NOT_IMPL, 0, "SET_MODE RUN");
+        expect_err(CMD_SET_MODE, ERR_BAD_PARAM, 0, "SET_MODE RUN, bit 4");
+        set_pl(1, 32'h401);
+        cmd(CMD_SET_MODE, pl);
+        expect_err(CMD_SET_MODE, ERR_BAD_PARAM, 0, "SET_MODE RUN, bit 10");
         set_pl(1, 32'd7);
         cmd(CMD_SET_MODE, pl);
         expect_err(CMD_SET_MODE, ERR_BAD_PARAM, 0, "SET_MODE 7");
@@ -1004,6 +1072,189 @@ module tb_pod_core;
         set_pl(1, 32'(MODE_TEST));
         cmd(CMD_SET_MODE, pl);
         read_check(16'h0300, SPACE_MEM, 8);
+
+        // ─────────────────────────────────────────────
+        $display("Test 21: RUN: program, HALT, registers, Stop");
+        foreach (mem[i]) mem[i] = 8'h00;  // NOP
+        // 0000 LD SP,8000h / LD HL,5000h / LD B,10h
+        // 0008 loop: LD (HL),B / INC HL / DJNZ loop
+        // 000C IN A,(20h) / OUT (21h),A / CALL 0020h / HALT
+        // 0020 LD A,5Ah / LD (5010h),A / RET
+        poke('h0000, "31 00 80 21 00 50 06 10 70 23 10 FC DB 20 D3 21 CD 20 00 76");
+        poke('h0020, "3E 5A 32 10 50 C9");
+        io[8'h20] = 8'hC3;
+        io[8'h21] = 8'h00;
+        pwr_ok = 1'b0;
+        #1000;
+        set_pl(1, 32'(MODE_RUN));
+        cmd(CMD_SET_MODE, pl);
+        expect_err(CMD_SET_MODE, ERR_NO_POWER, 0, "SET_MODE RUN without target power");
+        pwr_ok = 1'b1;
+        #1000;
+        run_chk = 1'b1;
+        cmd(CMD_SET_MODE, pl);
+        expect_ok(CMD_SET_MODE, 1, "SET_MODE RUN");
+        check(rpl.size() == 1 && rpl[0] == 32'(MODE_RUN), "SET_MODE RUN value");
+        #400_000;
+        check(!halt_n, "RUN: /HALT not low at the end of the program");
+        for (int i = 0; i < 16; i++) begin
+            check(mem[16'h5000+16'(i)] == 8'(16 - i), $sformatf("RUN: mem[%h] = %h", 32'h5000 + i,
+                                                                 mem[16'h5000+16'(i)]));
+        end
+        check(io[8'h21] == 8'hC3, $sformatf("RUN: OUT (21h) = %h", io[8'h21]));
+        check(mem[16'h5010] == 8'h5A, "RUN: LD (5010h),A");
+        check(mem[16'h7FFF] == 8'h00 && mem[16'h7FFE] == 8'h13, "RUN: CALL return address");
+        run_status();
+        if (rpl.size() == 8) begin
+            check(rpl[0][0] && rpl[0][3] && !rpl[0][1] && !rpl[0][7], $sformatf(
+                  "RUN status flags %h", rpl[0]));
+            check(rpl[1] == 32'h0014 || rpl[1] == 32'h0013, $sformatf("RUN last fetch %h",
+                                                                         rpl[1]));
+            check(rpl[2] > 100 && rpl[3] > rpl[2] && rpl[4] == 0, $sformatf(
+                  "RUN counters %p", rpl));
+        end
+        pl.delete();
+        cmd(CMD_GET_STATUS, pl);
+        check(rpl.size() == 4 && rpl[2][3:0] == 4'(MODE_RUN) && !rpl[2][5], $sformatf(
+              "GET_STATUS in RUN %h", rpl.size() == 4 ? rpl[2] : 0));
+        set_pl(2, ba(16'h0, SPACE_MEM), 32'd4);
+        cmd(CMD_READ, pl);
+        expect_err(CMD_READ, ERR_WRONG_MODE, 0, "READ in RUN");
+        cpu_regs();
+        if (rpl.size() == 7) begin
+            check(rpl[0][15:8] == 8'h5A, $sformatf("REGS A = %h", rpl[0][15:8]));
+            check(rpl[1][15:8] == 8'h00, "REGS B");
+            check(rpl[3][15:0] == 16'h5010, $sformatf("REGS HL = %h", rpl[3][15:0]));
+            check(rpl[5][15:0] == 16'h8000, $sformatf("REGS SP = %h", rpl[5][15:0]));
+            check(rpl[6][24] && !rpl[6][25], $sformatf("REGS flags %h", rpl[6]));
+        end
+        set_pl(1, 32'(MODE_TEST));
+        cmd(CMD_SET_MODE, pl);
+        expect_ok(CMD_SET_MODE, 1, "SET_MODE TEST from RUN");
+        #5_000;
+        run_chk = 1'b0;
+        run_status();
+        if (rpl.size() == 8) begin
+            check(!rpl[0][0] && rpl[0][7] && !rpl[0][8], $sformatf("Stopped flags %h", rpl[0]));
+        end
+        cpu_regs();
+        check(rpl.size() == 7 && rpl[6][25] && rpl[0][15:8] == 8'h5A, "REGS after Stop");
+        check(halt_n && busak_n && mreq_n && rd_n && wr_n && !data_oe, "TEST idle pins after Stop");
+        read_check(16'h5000, SPACE_MEM, 17);
+        write_check(16'h5100, SPACE_MEM, 8);
+        $display("  RUN strobe latency %0.1f-%0.1f ns", lat_min, lat_max);
+
+        // ─────────────────────────────────────────────
+        $display("Test 22: RUN: board /RESET pulse, IM 1 interrupts, NMI, /WAIT, /RESET, Stop");
+        foreach (mem[i]) mem[i] = 8'h00;
+        // 0000 LD SP,8000h / IM 1 / EI / LD HL,0
+        // 0009 loop: INC HL / LD (5100h),HL / JR loop
+        // 0038 PUSH AF / LD A,(5110h) / INC A / LD (5110h),A / POP AF / EI / RET
+        // 0066 PUSH AF / LD A,(5120h) / INC A / LD (5120h),A / POP AF / RETN
+        poke('h0000, "31 00 80 ED 56 FB 21 00 00 23 22 00 51 18 FA");
+        poke('h0038, "F5 3A 10 51 3C 32 10 51 F1 FB C9");
+        poke('h0066, "F5 3A 20 51 3C 32 20 51 F1 ED 45");
+        n_tgt_rst = 0;
+        run_chk = 1'b1;
+        set_pl(1, 32'h100 | 32'(MODE_RUN));
+        cmd(CMD_SET_MODE, pl);
+        expect_ok(CMD_SET_MODE, 1, "SET_MODE RUN with /RESET pulse");
+        #300_000;
+        run_status();
+        check(rpl.size() == 8 && rpl[0][1] && rpl[0][9] && rpl[2] == 0,
+              "RUN: core held in reset during the board /RESET pulse");
+        #2_500_000;
+        check(n_tgt_rst == 1, "RUN: one board /RESET pulse");
+        check(mem[16'h5101] == 8'h00 && mem[16'h5100] != 8'h00, $sformatf(
+              "RUN: main loop running (HL = %h%h)", mem[16'h5101], mem[16'h5100]));
+        for (int k = 0; k < 3; k++) begin
+            int_n = 1'b0;
+            @(negedge iorq_n iff !m1_n);
+            #200;
+            int_n = 1'b1;
+            #50_000;
+        end
+        nmi_n = 1'b0;
+        #2_000;
+        nmi_n = 1'b1;
+        #50_000;
+        check(mem[16'h5110] == 8'd3, $sformatf("RUN: %0d interrupts serviced", mem[16'h5110]));
+        check(mem[16'h5120] == 8'd1, $sformatf("RUN: %0d NMIs serviced", mem[16'h5120]));
+        hold_wait = 1'b1;
+        #20_000;
+        hold_wait = 1'b0;
+        #10_000;
+        run_status();
+        if (rpl.size() == 8) begin
+            check(rpl[4] == {16'd1, 16'd3}, $sformatf("RUN: INT acks / NMIs %h", rpl[4]));
+            check(rpl[5] >= 70, $sformatf("RUN: %0d wait states", rpl[5]));
+            check(rpl[0][31:16] == 0 && rpl[7] >= 1, $sformatf("RUN: w0 %h, %0d ms", rpl[0],
+                                                               rpl[7]));
+        end
+        // target /RESET: the core restarts (HL counts from 0 again)
+        cpu_regs();
+        begin
+            automatic logic [15:0] hl0 = rpl.size() == 7 ? rpl[3][15:0] : 16'h0;
+            reset_n = 1'b0;
+        #2_000;
+            reset_n = 1'b1;
+            #20_000;
+            run_status();
+            check(rpl.size() == 8 && rpl[0][31:16] == 16'd1 && rpl[0][0], $sformatf(
+                  "RUN: target /RESET counted (w0 %h)", rpl.size() == 8 ? rpl[0] : 0));
+            cpu_regs();
+            check(rpl.size() == 7 && rpl[3][15:0] < hl0 && rpl[6][17:16] == 2'd1, $sformatf(
+                  "RUN: restart after /RESET (HL %h -> %h)", hl0, rpl.size() == 7 ? rpl[3] : 0));
+        end
+        // Stop with /WAIT held low: cut after the wait limit (1024 by default)
+        hold_wait = 1'b1;
+        #5_000;
+        set_pl(1, 32'(MODE_TEST));
+        cmd(CMD_SET_MODE, pl);
+        expect_ok(CMD_SET_MODE, 1, "SET_MODE TEST with /WAIT low");
+        set_pl(2, ba(16'h0, SPACE_MEM), 32'd4);
+        cmd(CMD_READ, pl);
+        expect_err(CMD_READ, ERR_BUSY, 0, "READ while leaving RUN");
+        #300_000;
+        run_chk = 1'b0;
+        run_status();
+        check(rpl.size() == 8 && !rpl[0][0] && rpl[0][7] && rpl[0][8], $sformatf(
+              "Stop cut at the wait limit (w0 %h)", rpl.size() == 8 ? rpl[0] : 0));
+        hold_wait = 1'b0;
+        read_check(16'h0000, SPACE_MEM, 8);
+
+        // ─────────────────────────────────────────────
+        $display("Test 23: RUN: /BUSREQ grants the bus");
+        n_busak = 0;
+        run_chk = 1'b1;
+        set_pl(1, 32'(MODE_RUN));
+        cmd(CMD_SET_MODE, pl);
+        expect_ok(CMD_SET_MODE, 1, "SET_MODE RUN");
+        #100_000;
+        busreq_n = 1'b0;
+        #20_000;
+        check(!busak_n && bus_float, "/BUSACK not low with /BUSREQ");
+        run_status();
+        check(rpl.size() == 8 && rpl[0][4], "run status: bus granted");
+        begin
+            automatic logic [31:0] f0 = rpl.size() == 8 ? rpl[2] : 0;
+            #20_000;
+            run_status();
+            check(rpl.size() == 8 && rpl[2] == f0, "no fetches while the bus is granted");
+        end
+        busreq_n = 1'b1;
+        #50_000;
+        check(busak_n && n_busak == 1, "/BUSACK released");
+        run_status();
+        check(rpl.size() == 8 && !rpl[0][4], "run status: bus back");
+        set_pl(1, 32'(MODE_STOP));
+        cmd(CMD_SET_MODE, pl);
+        expect_ok(CMD_SET_MODE, 1, "SET_MODE STOP from RUN");
+        #10_000;
+        run_chk = 1'b0;
+        set_pl(1, 32'(MODE_TEST));
+        cmd(CMD_SET_MODE, pl);
+        read_check(16'h5100, SPACE_MEM, 2);
 
         // Final report
         $display("");
