@@ -36,6 +36,7 @@ module top_efx
     // Handheld cable
     input  wire  i_link_rx,
     output logic o_link_tx,
+    output logic o_link_tx2,  // same data, USB-C TX2 (plug either way round)
     input  wire  i_probe,
 
     // I2C to the I/O expander and the ADC (open drain: *_out tied low, *_oe pulls the line)
@@ -255,6 +256,7 @@ module top_efx
     assign o_tgt_a_oe  = {16{xlat_pad_oe[lpG_BUS]}};
     assign o_tgt_d_out = pt_active ? pt_value[23:16] : core_data;
     assign o_tgt_d_oe  = {8{xlat_pad_oe[lpG_DATA]}};
+    assign o_link_tx2 = o_link_tx;
     assign o_tgt_c_out = pt_active ? pt_value[31:24] : core_ctrl;
     logic [7:0] c_oe_bus, c_oe_ctl;
     assign c_oe_bus        = lpC_BUS & {8{xlat_pad_oe[lpG_BUS]}};

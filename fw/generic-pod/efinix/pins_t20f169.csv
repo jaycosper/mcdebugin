@@ -3,6 +3,7 @@ osc_clk (50 MHz),E3,PLL_CLKIN
 i_link_rx,J13/K13,"LVDS RX, 100 ohm on-chip termination"
 i_probe,N11/N12,"LVDS RX, 100 ohm on-chip termination"
 o_link_tx,K6/L6,LVDS TX
+o_link_tx2,N6/M6,LVDS TX
 tgt_a[0],N2,"inout, I/O regs"
 tgt_a[1],N3,"inout, I/O regs"
 tgt_a[2],M1,"inout, I/O regs"
@@ -13,8 +14,8 @@ tgt_a[6],L4,"inout, I/O regs"
 tgt_a[7],K4,"inout, I/O regs"
 tgt_a[8],M5,"inout, I/O regs"
 tgt_a[9],N5,"inout, I/O regs"
-tgt_a[10],L5,"inout, I/O regs"
-tgt_a[11],K5,"inout, I/O regs"
+tgt_a[10],J12,"inout, I/O regs"
+tgt_a[11],H13,"inout, I/O regs"
 tgt_a[12],L13,"inout, I/O regs"
 tgt_a[13],M13,"inout, I/O regs"
 tgt_a[14],K7,"inout, I/O regs"

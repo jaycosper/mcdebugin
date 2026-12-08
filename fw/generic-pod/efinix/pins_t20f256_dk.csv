@@ -3,6 +3,7 @@ osc_clk (50 MHz),L13,PLL_CLKIN,on board
 i_link_rx,P14/N13,"LVDS RX, 100 ohm on-chip termination",CON3.9/7
 i_probe,P12/N12,"LVDS RX, 100 ohm on-chip termination",CON3.19/17
 o_link_tx,N7/P7,LVDS TX,CON4.23/21
+o_link_tx2,R6/T6,LVDS TX,CON4.29/27
 tgt_a[0],F4,"inout, I/O regs",H4.3
 tgt_a[1],J5,"inout, I/O regs",H4.4
 tgt_a[2],G4,"inout, I/O regs",H4.5

@@ -45,7 +45,10 @@ Verilator use the GHDL netlist of the same sources (`docs/emulation.md` section 
   (VCO 1000 MHz, ÷8) → `i_sys_clk` 125 MHz on a global clock, plus `i_pll_locked`.
 - **LVDS link and probe:** true LVDS blocks in bank 4 without (de)serializer, so the core sees one
   bit each: link RX on RX12 (J13/K13), probe on RX10 (N11/N12), both with the on-chip 100 Ω
-  termination (MAX 10 needs external resistors); link TX on TX09 (K6/L6). Bank 4 is 3.3 V only and
+  termination (MAX 10 needs external resistors); link TX on TX09 (K6/L6), and the same data on
+  TX08 (N6/M6, `o_link_tx2`) for the USB-C cable's second TX pair, so the handheld hears the pod
+  with the plug either way round. TX08 blocks the TX06 balls (LVDS spacing rule), so `make_peri.py`
+  keeps the earlier plan and moves only A10/A11, to side-bank balls J12/H13. Bank 4 is 3.3 V only and
   its LVDS runs from that 3.3 V, so no 2.5 V rail. The CLK0 pair can only be an LVDS PLL reference.
 - **No on-chip ADC:** an I²C ADC (ADS1015) measures the target +5 V. `modules/pod_hk` reads it
   every 1 ms and `tgt_power` averages and thresholds it as with the MAX 10 ADC, so GET_STATUS
@@ -70,7 +73,7 @@ Verilator use the GHDL netlist of the same sources (`docs/emulation.md` section 
     G13, CBUS0 J11): they come through a translator that is off during configuration, so a board
     strap resistor sets the level. Check the strap values in the T20 datasheet before a layout.
   - CLK is on a side-bank ball (it could also drive the target CLK later).
-  - 50 signals; 9 spare balls (8 side-bank, 1 strap).
+  - 51 signals; 7 spare balls (6 side-bank, 1 strap).
 - **RUN mode** (`docs/emulation.md`): on a bus grant the bus group turns to "read" before
   `/BUSACK` goes low; the control group stays driven. The `/RESET` pulse option drives expander P2.
 - The `ramstyle`/`altera_attribute` hints in the shared RTL are Quartus-only and ignored here.
@@ -97,6 +100,8 @@ Verilator use the GHDL netlist of the same sources (`docs/emulation.md` section 
 | RAM blocks | 6 | 6 |
 
 The pod margin is thin; Fmax moves ±10 MHz with placement, so check it after every RTL change.
+With the second link TX (`o_link_tx2`, A10/A11 on J12/H13), 2026-12-07: pod 10,564 LEs (54 %),
+131.6 MHz (+0.399 / +0.184 ns); kit 126.8 MHz (+0.114 / +0.214 ns).
 Efinity flattens the design and names T80's output registers after the nets they drive
 (`u_pod_core/c_reg`, `u_cpu_z80/mcycle`, ...), so `pod_trion.sdc` lists those names in the T80
 multicycle; with only `u_t80/*` the core's paths were timed at one clock (−8.6 ns).
@@ -198,7 +203,8 @@ F169 pinout or the bank-4 rules above.
 follow `docs/bench-bom.md` and the kit user guide (T20F256-DK-UG v1.9, tables 2–7 and 10–11):
 
 - 50 MHz oscillator (J3 at its default, pins 1–2) on `GPIOR_157_PLLIN` → `PLL_BR0` → 125 MHz.
-- Link RX on CON3 pins 9/7 (RX12 P/N), probe on CON3 19/17 (RX10), link TX on CON4 23/21 (TX09);
+- Link RX on CON3 pins 9/7 (RX12 P/N), probe on CON3 19/17 (RX10), link TX on CON4 23/21 (TX09) and
+  29/27 (TX08, second TX);
   100 Ω terminations on chip.
 - H4: A0–A15 (pins 3–18), D0–D7 (19–26), /M1 /MREQ /IORQ /RD /WR /RFSH /HALT (27–33).
 - H2: /BUSACK (4), CLK (5), /WAIT /INT (7, 8: the CBSEL straps, translator inputs only), /NMI
