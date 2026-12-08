@@ -58,11 +58,18 @@ them. Top level `efinix/src/top_efx.sv`, pin plan `efinix/pins_t20f169.csv` (gen
   2026-12-07; a pull-down would hold the board in reset until the expander is configured). The pod still reads `/RESET` through U6.
 - **CLK** is on a side-bank ball that can also drive, so driving the target CLK (requirements §9 item
   12) stays possible in hardware. Not planned for v1.
-- **Second link TX (USB-C option, decision 10):** a 1:2 LVDS buffer after the one FPGA TX; no
-  FPGA pins.
-- **Open for this board:** Trion supply rails (core and auxiliary voltages differ from the MAX 10's
-  single 3.3 V: re-specify U8/U9 from the T20 datasheet), SPI flash size, power budget, placement of
-  six translators plus the expander, ADC and `/RESET` driver between the DIP rows, and a BOM update
+- **Second link TX (USB-C option, decision 10):** the FPGA's free bank-4 pair TX08 (N6/M6), with
+  the same data as K6/L6. This replaces the 1:2 LVDS buffer planned earlier, saving an IC between
+  the DIP rows. Firmware still to add (`make_peri.py`, `top_efx.sv`).
+- **Schematic:** `hw/z80-pod/` (KiCad 10, revision 0.1 draft, 2026-12-07). Its README lists the
+  T20 supply and configuration connections from the T20 data sheet v6.0 and AN 006:
+  - 1.2 V for VCC, VCCA and the unused MIPI supplies, and 3.3 V for all VCCIO, so no 2.5 V rail;
+  - +1V2 before +3V3;
+  - a supervisor on CRESET_N;
+  - x1 active SPI from a W25Q16JV;
+  - REF_RES 12 kΩ.
+- **Open for this board:** power budget, placement of
+  seven translators plus the expander, ADC, flash and `/RESET` driver between the DIP rows, and a BOM update
   (the BOM below is still the 10M16 board's).
 
 ## Block diagram
