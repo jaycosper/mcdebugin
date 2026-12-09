@@ -181,6 +181,19 @@ shell pads); schematic parity clean.
   Specctra DSN from the PCB editor, route, import the SES).
 - `tools/gen_pcb.py` made the placement; like the schematic generator, do not rerun it once the
   board has been edited.
+- **Outline and silkscreen** (`tools/pcb_finish.py`, rerunnable, keeps the placement):
+  - 3 mm rounded corners. JLCPCB mills the outline, so outside corners have no minimum radius;
+    all pads stay at least 0.3 mm inside the arcs (the corner holes H3/H4 included).
+  - Along the bottom edge: "McDebugin Console", the hardware revision from the schematic title
+    block (rev 0.3), and a filled 9 x 6 mm silkscreen box to write a two-digit number on.
+  - Every reference designator on F.Silkscreen at 1.0 mm / 0.15 mm stroke (JLCPCB's minimum),
+    moved off copper, courtyards and other references. C6, C18 and C34 near the MCU are at
+    0.8 mm (JLCPCB's absolute minimum), and C18 and C34 lie over a neighbour's body: the
+    decoupling there is packed too tightly to label otherwise.
+  - Key names (Value) inside each switch outline, under the stem.
+  - Run it again after moving parts: `<kicad>.AppImage python3.11 tools/pcb_finish.py`, board
+    closed in the GUI. DRC then shows no silkscreen errors; the two remaining edge errors are
+    the USB-C receptacle (J4) and the DC jack (J1) sitting on the edge by design.
 
 ## To check before routing
 
@@ -209,6 +222,8 @@ shell pads); schematic parity clean.
   - `kisexpr.py`: the s-expression reader and writer.
   - `gen_pcb.py`: the first placement, from the netlist (run with KiCad's Python; usage in the
     file).
+  - `pcb_finish.py`: outline, title, reference and key-name silkscreen on the existing board
+    (rerunnable).
 
   The generator is a record of how this revision was made. **Do not rerun it** once the schematic
   has been edited in KiCad: it rewrites the sheets and discards the edits.
