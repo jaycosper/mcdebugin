@@ -45,6 +45,7 @@ enum pod_err {
     POD_ERR_BUSY        = 5,
     POD_ERR_NOT_IMPL    = 6,
     POD_ERR_NO_POWER    = 7,   /* target supply not good (PIN_SHORT_TEST, SET_MODE RUN) */
+    POD_ERR_FLASH       = 8,   /* updater: detail POD_FW_ERR_* */
 };
 #define POD_ERR_CODE(w)   ((uint8_t)(w))
 #define POD_ERR_DETAIL(w) ((uint8_t)((w) >> 8))
@@ -78,12 +79,22 @@ enum pod_cmd {
     POD_CMD_GET_SIGNATURE   = 0x39,
     POD_CMD_GET_RUN_STATUS  = 0x40,
     POD_CMD_GET_CPU_REGS    = 0x41,
+    /* field firmware update (pod-commands.md section 9a, pod/docs/fw-update.md) */
+    POD_CMD_FW_ENTER_UPDATER = 0x50,   /* application and updater */
+    POD_CMD_FW_INFO          = 0x51,   /* updater only, as the rest */
+    POD_CMD_FW_ERASE         = 0x52,
+    POD_CMD_FW_WRITE         = 0x53,
+    POD_CMD_FW_READ          = 0x54,
+    POD_CMD_FW_CRC           = 0x55,
+    POD_CMD_FW_COMMIT        = 0x56,
+    POD_CMD_FW_BOOT          = 0x57,
     POD_CMD_ECHO            = 0x7F,
 };
 
 /* ---- Common fields ------------------------------------------------------- */
 
-enum pod_mode  { POD_MODE_TEST = 0, POD_MODE_RUN = 1, POD_MODE_STOP = 2 };
+enum pod_mode  { POD_MODE_TEST = 0, POD_MODE_RUN = 1, POD_MODE_STOP = 2,
+                 POD_MODE_UPDATE = 3 /* the updater runs (reported only) */ };
 
 /* SET_MODE w0 options (RUN; other bits 0) */
 #define POD_MODE_PULSE_RESET  (1u << 8)   /* pull the target /RESET low ~100 ms first */
@@ -108,6 +119,27 @@ enum pod_clk_src { POD_CLK_AUTO = 0, POD_CLK_TARGET = 1, POD_CLK_INTERNAL = 2 };
 #define POD_ST_TEST_RUNNING   (1u << 10)
 #define POD_ST_TGT_POWER      (1u << 11)
 #define POD_ST_TGT_MV(w)      ((uint16_t)((w) >> 16))
+#define POD_ST_IMAGE(w)       (((w) >> 4) & 0xFu)
+#define POD_IMAGE_APP         0u     /* the application runs */
+#define POD_IMAGE_UPDATER     1u     /* the updater (golden image) runs */
+
+/* Field firmware update (pod-commands.md section 9a) */
+#define POD_FW_FLASH_SIZE     0x200000u  /* W25Q16JV */
+#define POD_FW_SLOT_BASE      0x100000u  /* application image */
+#define POD_FW_REC_ADDR       0x1FF000u  /* commit record; the slot ends here */
+#define POD_FW_SLOT_SIZE      (POD_FW_REC_ADDR - POD_FW_SLOT_BASE)
+#define POD_FW_REC_MAGIC      0x49444F50u  /* "PODI" */
+#define POD_FW_SECTOR         0x1000u    /* FW_ERASE sizes */
+#define POD_FW_BLOCK          0x10000u
+#define POD_FW_PAGE           256u       /* FW_WRITE must not cross a page */
+#define POD_FW_ERR_CRC        1u         /* ERR_FLASH details */
+#define POD_FW_ERR_TIMEOUT    2u
+#define POD_FW_ERR_NO_IMAGE   3u
+/* FW_INFO word 3 */
+#define POD_FWI_REC_VALID     (1u << 0)
+#define POD_FWI_IMAGE_OK      (1u << 1)
+#define POD_FWI_RECONFIG_ERR  (1u << 2)
+#define POD_FWI_REC_BLANK     (1u << 3)
 
 /* GET_CLOCK word 0 */
 #define POD_CLK_PRESENT       (1u << 0)
@@ -242,6 +274,17 @@ static inline void pod_sig_hp(uint16_t sig, char out[5])
 static inline uint32_t pod_nco_step(uint32_t f_hz, uint32_t f_tick_hz)
 {
     return (uint32_t)((((uint64_t)f_hz << 33) + f_tick_hz / 2u) / f_tick_hz);
+}
+
+/* Image CRC (FW_CRC, FW_COMMIT): CRC-32/MPEG-2 over bytes, each MSB first. Start with
+   crc = POD_CRC_INIT; the STM32 CRC unit gives the same for whole big-endian words. */
+static inline uint32_t pod_fw_crc(uint32_t crc, const uint8_t *p, uint32_t n)
+{
+    while (n--) {
+        crc ^= (uint32_t)*p++ << 24;
+        for (int i = 0; i < 8; i++) crc = (crc & 0x80000000u) ? (crc << 1) ^ POD_CRC_POLY : crc << 1;
+    }
+    return crc;
 }
 
 #endif /* POD_LINK_H */

@@ -16,7 +16,10 @@ emulation mode and only 3 spare balls.
 | `pins_t20f169.csv` | Generated pod pin plan (signal, ball, type) |
 | `pins_t20f256_dk.csv` | Generated kit pin plan (signal, ball, type, kit connector: header pin, CON3/CON4 pin or LED); the wiring list for the bench prototype |
 | `pod_trion.sdc` | T80 multicycle (5/4, as Quartus), false paths on the unregistered pins; clock and I/O-register timing come from `interface/<name>.pt.sdc` |
-| `run.sh` | `scripts/fetch_t80.sh` (T80pa into `ext/T80`, shared with the CMake build), all of the above, then `efx_run pod_t20.xml --flow compile` (`run.sh --board t20dk`: the kit, `pod_t20dk.xml`) |
+| `run.sh` | `scripts/fetch_t80.sh` (T80pa into `ext/T80`, shared with the CMake build), all of the above, then `efx_run pod_t20.xml --flow compile` (`run.sh --board t20dk`: the kit, `pod_t20dk.xml`; `--design golden`: the updater image below) |
+| `src/top_golden.sv`, `files_golden.f`, `golden.sdc` | The golden (updater) image for the field update (`pod/docs/fw-update.md`): `run.sh --design golden` builds `pod_t20_golden` (`make_project.py` / `make_peri.py --design golden`) |
+| `pins_t20f169_golden.csv`, `pins_t20f256_dk_golden.csv` | Generated pin lists of the updater image (link, flash, translator controls, LED) |
+| `make_flash_image.py` | After both builds: merges them (Efinity's image merger, remote update) into the factory flash image `outflow/pod_t20_flash.hex` and cuts the field image `pod_t20_app.bin` + `pod_t20_app.json` (length, CRC, version) |
 
 ## Running it
 
@@ -78,6 +81,31 @@ Verilator use the GHDL netlist of the same sources (`pod/docs/emulation.md` sect
   `/BUSACK` goes low; the control group stays driven. The `/RESET` pulse option drives expander P2.
 - The `ramstyle`/`altera_attribute` hints in the shared RTL are Quartus-only and ignored here.
   Efinity infers the message and test-log RAMs as RAM blocks; check the resource report.
+
+## Field update: golden image (2026-12-08, firmware 0.4.0)
+
+Two images in the configuration flash (`pod/docs/fw-update.md`): the updater (`top_golden`, at 0,
+loads at power-up) and the application (`top_efx`, at `0x100000`). Both enable the Interface
+Designer's internal reconfiguration block (`RU`). Build all three outputs with:
+
+```sh
+EFINITY_HOME=<efinity>/2026.2 efinix/run.sh
+EFINITY_HOME=<efinity>/2026.2 efinix/run.sh --design golden
+(source <efinity>/2026.2/bin/setup.sh; efinix/make_flash_image.py)      # --board t20dk for the kit
+```
+
+| | Application `pod_t20` | Updater `pod_t20_golden` |
+|---|---|---|
+| Logic elements (XLR) | 10,481 of 19,728 (53 %) | 2,928 (15 %) |
+| RAM blocks | 6 | 4 |
+| Fmax `i_sys_clk` | **127.0 MHz**: setup +0.126 ns, hold +0.218 ns at 125 MHz | 131.4 MHz: +0.388 / +0.119 ns |
+| Bitstream | 678,650 bytes | 678,650 bytes |
+
+Kit (T20F256C4): application 126.0 MHz (+0.066 / +0.288 ns), updater 128.6 MHz (+0.221 / +0.086 ns),
+same sizes.
+
+The merger places the updater at `0x000000` (CBSEL `2'b00`) and the application at `0x100000`
+(`2'b01`), and patches 5 header bytes of each image; `pod_t20_app.bin` is the application as merged.
 
 ## Reference: the same design in Quartus
 

@@ -2,7 +2,14 @@
 """Write the Interface Designer file <name>.peri.xml for top_efx (efinix/README.md).
 
 Run with Efinity's Python (source <efinity>/bin/setup.sh; run.sh does this):
-    make_peri.py [--board pod|t20dk] [--device ...] [--name ...] [--pins pins.csv]
+    make_peri.py [--board pod|t20dk] [--design app|golden] [--device ...] [--name ...] [--pins pins.csv]
+
+Designs (pod/docs/fw-update.md):
+  app     top_efx, the pod application (default).
+  golden  top_golden, the updater at flash address 0 (<name>_golden.peri.xml): the same clock and
+          link, the configuration flash pins (SS_N, CCK, CDI0, CDI1) as user I/O, the translator
+          controls (held off) and the LED on the application's balls. No target pins.
+Both enable the internal reconfiguration block (remote update) on sys_clk.
 
 Boards:
   pod    the pod board: T20F169 (pod_t20, pins_t20f169.csv). Pin plan below, from pools of balls.
@@ -46,10 +53,12 @@ ap.add_argument("--board", choices=BOARDS, default="pod")
 ap.add_argument("--device")
 ap.add_argument("--name")
 ap.add_argument("--pins")
+ap.add_argument("--design", choices=("app", "golden"), default="app")
 args, _ = ap.parse_known_args()
 dev, nm, pins_csv = BOARDS[args.board]
+golden = args.design == "golden"
 args.device = args.device or dev
-args.name = args.name or nm
+args.name = args.name or (nm + ("_golden" if golden else ""))
 args.pins = args.pins or str(here / pins_csv)
 kit = args.board == "t20dk"
 
@@ -204,6 +213,22 @@ else:
         raise SystemExit(f"out of balls ({ORDER[category]})")
 
 
+# Ball for every signal, in the order the pools are used (the golden design reuses the
+# application's balls for the translator controls and the LED)
+TGT_IN = ("clk", "nmi_n", "busreq_n", "wait_n", "int_n", "reset_n")
+OUTS = ("o_xlat_dir_d", "o_xlat_oe_n_d", "o_xlat_dir_bus", "o_xlat_oe_n_bus", "o_xlat_oe_n_ctl", "o_led_n")
+PLAN = {}
+for bus, width in (("tgt_a", 16), ("tgt_d", 8), ("tgt_c", 8)):
+    for bit in range(width):
+        PLAN[f"{bus}[{bit}]"] = place("bus", f"{bus}[{bit}]")
+for sig in TGT_IN:
+    port = f"i_tgt_{sig}_in"
+    PLAN[port] = place("clk" if sig == "clk" else "tgt_in", port)
+for name in OUTS:
+    PLAN[name] = place("out", name)
+for name in ("i2c_scl", "i2c_sda"):
+    PLAN[name] = place("io", name)
+
 # ── Design ──────────────────────────────────────────────────────────────────────────────
 d = DesignAPI(False)
 d.create(args.name, args.device, str(here), overwrite=True)
@@ -234,6 +259,8 @@ d.set_property(
 
 # LVDS
 for name, (res, port, conn) in LVDS_RX.items():
+    if golden and name != "link_rx":
+        continue
     i = d.create_block(name, "LVDS_RX")
     d.assign_resource(i, res, "LVDS_RX")
     d.set_property(i, {"RX_EN_DESER": "0", "RX_IN_PIN": port, "RX_TERM": "ON"}, block_type="LVDS_RX")
@@ -243,6 +270,23 @@ for name, (res, port, conn) in LVDS_TX.items():
     d.assign_resource(i, res, "LVDS_TX")
     d.set_property(i, {"TX_EN_SER": "0", "TX_OUT_PIN": port}, block_type="LVDS_TX")
     pins.append((port, lvds_balls(res), "LVDS TX", conn if kit else ""))
+
+
+# Internal reconfiguration (remote update, Efinix AN 010): CBSEL/ENA/CONFIG from the core, latched
+# on sys_clk; ERROR back. The golden image loads the application (CBSEL 1); the application loads
+# the golden image (CBSEL 0) for FW_ENTER_UPDATER.
+d.set_device_property(
+    "RU",
+    {
+        "RECONFIG_EN": "1",
+        "CLK_PIN": SYS_CLK,
+        "CBSEL_PIN": "o_rc_cbsel",
+        "ENA_PIN": "o_rc_ena",
+        "CONFIG_PIN": "o_rc_config",
+        "ERROR_PIN": "i_rc_error",
+    },
+    devset_type="RU",
+)
 
 
 def regs(inst):
@@ -259,22 +303,22 @@ def regs(inst):
 
 
 # Target buses: bidirectional, all three I/O registers
-for bus, width in (("tgt_a", 16), ("tgt_d", 8), ("tgt_c", 8)):
+for bus, width in () if golden else (("tgt_a", 16), ("tgt_d", 8), ("tgt_c", 8)):
     g = d.create_inout_gpio(bus, width - 1, 0)
     d.set_property(g, {"IN_PIN": f"i_{bus}_in", "OUT_PIN": f"o_{bus}_out", "OE_PIN": f"o_{bus}_oe"})
     regs(g)
     for bit, m in enumerate(d.get_bus_gpio(g)):
-        bl, conn = place("bus", f"{bus}[{bit}]")
+        bl, conn = PLAN[f"{bus}[{bit}]"]
         d.assign_pkg_pin(m, bl)
         pins.append((f"{bus}[{bit}]", bl, "inout, I/O regs", conn))
 
 # Target inputs (CLK and the Z80 inputs): input register only. CLK goes on a side-bank ball, which
 # can also drive (docs/requirements.md section 9 item 12); bank 4A has no output budget left.
-for sig in ("clk", "nmi_n", "busreq_n", "wait_n", "int_n", "reset_n"):
+for sig in () if golden else TGT_IN:
     port = f"i_tgt_{sig}_in"
     g = d.create_input_gpio(f"tgt_{sig}")
     d.set_property(g, {"IN_PIN": port, "IN_REG": "REG", "IN_CLK_PIN": SYS_CLK})
-    bl, conn = place("clk" if sig == "clk" else "tgt_in", port)
+    bl, conn = PLAN[port]
     d.assign_pkg_pin(g, bl)
     pins.append((port, bl, "input, I/O reg", conn))
 
@@ -283,21 +327,30 @@ for sig in ("clk", "nmi_n", "busreq_n", "wait_n", "int_n", "reset_n"):
 # enable the translators until sys_clk runs.
 # Groups: data (DIR, OE_n), bus = A0-A15 + /MREQ /IORQ /RD /WR (OE_n), control = /M1 /RFSH /HALT
 # /BUSACK (OE_n), one DIR shared by bus and control. U6 (CPU inputs): OE_n on the I/O expander.
-for name in ("o_xlat_dir_d", "o_xlat_oe_n_d", "o_xlat_dir_bus", "o_xlat_oe_n_bus", "o_xlat_oe_n_ctl",
-             "o_led_n"):
+for name in OUTS:
     g = d.create_output_gpio(name)
     d.set_property(g, {"OUT_PIN": name})
-    bl, conn = place("out", name)
+    bl, conn = PLAN[name]
     d.assign_pkg_pin(g, bl)
     pins.append((name, bl, "output", conn))
 
 # I2C (I/O expander, ADC): open drain with board pull-ups; no I/O registers
-for name in ("i2c_scl", "i2c_sda"):
+for name in () if golden else ("i2c_scl", "i2c_sda"):
     g = d.create_inout_gpio(name)
     d.set_property(g, {"IN_PIN": f"i_{name}_in", "OUT_PIN": f"o_{name}_out", "OE_PIN": f"o_{name}_oe"})
-    bl, conn = place("io", name)
+    bl, conn = PLAN[name]
     d.assign_pkg_pin(g, bl)
     pins.append((name, bl, "inout, open drain", conn))
+
+# Golden: the configuration flash as user I/O (x1 SPI; the application leaves SS_N/CCK/CDI0 to
+# the configuration logic and uses CDI1 as /WR behind a translator, which is off here)
+if golden:
+    for name, pad, out in (("o_fl_ss_n", "GPIOL_00", True), ("o_fl_sck", "GPIOL_01", True),
+                           ("o_fl_mosi", "GPIOL_08", True), ("i_fl_miso", "GPIOL_09", False)):
+        g = d.create_output_gpio(name) if out else d.create_input_gpio(name)
+        d.set_property(g, {"OUT_PIN": name} if out else {"IN_PIN": name})
+        d.assign_pkg_pin(g, ball(pad))
+        pins.append((name, ball(pad), "output" if out else "input", "flash"))
 
 ok = d.check_design()
 d.save()
@@ -305,6 +358,8 @@ d.save()
 # interface/<name>.pt.sdc, listed in the project before pod_t13.sdc (make_project.py)
 if ok:
     d.generate(False, outdir=str(here / "interface"))
+if golden:
+    args.pins = args.pins.replace(".csv", "_golden.csv")
 with open(args.pins, "w", newline="") as f:
     w = csv.writer(f)
     if kit:

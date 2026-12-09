@@ -1,8 +1,8 @@
-# Pod Command Set (v0.4)
+# Pod Command Set (v0.5)
 
 Complete encoding of every handheld → pod command and its response, for the handheld (STM32) firmware. It covers the commands in `docs/requirements.md` §7 and RUN (emulation) mode. Message framing, line timing and link-level error handling are in `protocol/pod-link-protocol.md`. Constants are mirrored in `protocol/pod_link.h` (C, handheld) and `pod/fw/inc/protocol_pkg.sv` (pod).
 
-All commands below are implemented in the pod firmware (`pod/fw/modules/pod_cmd` and the modules it drives) and tested end to end by `sim-pod_core`. The pod reports firmware 0.4.0 in `GET_STATUS`. v0.4 adds RUN mode: `SET_MODE` RUN with its options and errors, `GET_RUN_STATUS` (`0x40`) and `GET_CPU_REGS` (`0x41`) (§4a; design in `pod/docs/emulation.md`). Codes `0x42`–`0x4F` (trace, breakpoints) are reserved and answer `ERR_UNKNOWN_CMD`. v0.3 changed `GET_PINS` (activity words w3–w5).
+All commands below are implemented in the pod firmware (`pod/fw/modules/pod_cmd` and the modules it drives) and tested end to end by `sim-pod_core`. The pod reports firmware 0.4.0 in `GET_STATUS`. v0.5 adds the field firmware update (§9a, `0x50`–`0x57`; whole flow in `pod/docs/fw-update.md`): `FW_ENTER_UPDATER` in the application, the other `FW_*` commands in the updater (the golden image), `GET_STATUS` w2 [7:4] (which image runs), mode 3 (UPDATE) and `ERR_FLASH` (8). These are tested by `sim-pod_core` (application side) and `sim-pod_golden` (updater). v0.4 adds RUN mode: `SET_MODE` RUN with its options and errors, `GET_RUN_STATUS` (`0x40`) and `GET_CPU_REGS` (`0x41`) (§4a; design in `pod/docs/emulation.md`). Codes `0x42`–`0x4F` (trace, breakpoints) are reserved and answer `ERR_UNKNOWN_CMD`. v0.3 changed `GET_PINS` (activity words w3–w5).
 
 ## 1. Packets
 
@@ -60,8 +60,9 @@ In the tables below, **w0, w1, …** are payload words (word 1 of the packet is 
 | 3 | `ERR_BAD_PARAM` | Field out of range; detail = payload word index |
 | 4 | `ERR_WRONG_MODE` | Not allowed in the current mode (bus commands, tests and the pin test need TEST) |
 | 5 | `ERR_BUSY` | A background test or loop is running; stop it first (`STOP_TEST`) |
-| 6 | `ERR_NOT_IMPL` | Valid request not supported by this firmware (none in v0.4) |
+| 6 | `ERR_NOT_IMPL` | Valid request not supported by this firmware (`FW_ENTER_UPDATER` on the MAX 10 builds) |
 | 7 | `ERR_NO_POWER` | Target supply not good (`PIN_SHORT_TEST`, before or during the test; `SET_MODE` RUN) |
+| 8 | `ERR_FLASH` | Updater only (§9a). Detail 1: CRC mismatch (`FW_COMMIT`); 2: flash time-out (erase or program did not finish in 3 s); 3: no valid application image (`FW_BOOT`) |
 
 ### Common fields
 
@@ -97,7 +98,7 @@ Addresses wrap from `0xFFFF` to `0x0000`. I/O cycles put the full 16-bit address
 
 ## 3. Command summary
 
-Modes: T = TEST, S = STOP, R = RUN. *Busy*: what happens while a background test runs. *Time* is the pod's processing time, excluding the link; size the handheld time-out from it plus ~50 µs.
+Modes: T = TEST, S = STOP, R = RUN, U = the updater (§9a; mode 3). The updater answers only `GET_STATUS`, `GET_MODE`, `ECHO` and the `FW_*` commands; anything else → `WRONG_MODE`. *Busy*: what happens while a background test runs. *Time* is the pod's processing time, excluding the link; size the handheld time-out from it plus ~50 µs.
 
 | Code | Name | Cmd words | Rsp words | Modes | While busy | Retry | Time |
 |------|------|-----------|-----------|-------|------------|-------|------|
@@ -127,7 +128,15 @@ Modes: T = TEST, S = STOP, R = RUN. *Busy*: what happens while a background test
 | `0x39` | `GET_SIGNATURE` | 0 | 4 | all | OK | safe | µs |
 | `0x40` | `GET_RUN_STATUS` | 0 | 8 | all | OK | safe | µs |
 | `0x41` | `GET_CPU_REGS` | 0 | 7 | all | OK | safe | µs |
-| `0x7F` | `ECHO` | 0–64 | same | all | OK | safe | µs |
+| `0x50` | `FW_ENTER_UPDATER` | 0 | 0 | T, U | `BUSY` | safe | µs, then reload ~1 s⁷ |
+| `0x51` | `FW_INFO` | 0 | 6 | U | – | safe | µs |
+| `0x52` | `FW_ERASE` | 2 | 0 | U | – | safe | 4 KB ≤ 0.4 s, 64 KB ≤ 2 s |
+| `0x53` | `FW_WRITE` | 2 + ⌈n/4⌉ | 0 | U | – | safe⁸ | ≤ 3 ms |
+| `0x54` | `FW_READ` | 2 | ⌈n/4⌉ | U | – | safe | µs |
+| `0x55` | `FW_CRC` | 2 | 1 | U | – | safe | 256 ns per byte (0.54 s for 2 MB) |
+| `0x56` | `FW_COMMIT` | 2 | 0 | U | – | safe | CRC time + ≤ 0.4 s |
+| `0x57` | `FW_BOOT` | 1 | 0 | U | – | safe | µs, then reload ~1 s⁷ |
+| `0x7F` | `ECHO` | 0–64 | same | all, U | OK | safe | µs |
 
 1. Restarts the watchdog period timer and clears the kick counter.
 2. With w0 bit 8 (clear counters) set, a repeat clears the counters again.
@@ -135,6 +144,8 @@ Modes: T = TEST, S = STOP, R = RUN. *Busy*: what happens while a background test
 4. A repeated start while the test runs answers `BUSY` (harmless). If the first test has already finished, the repeat starts it again and its results are lost. Check `GET_TEST_STATUS` before resending.
 5. Clears the signature results gathered so far.
 6. A repeat reports levels correctly, but the activity of the lost response is gone: each read clears it.
+7. After the response the FPGA reloads from flash: the link is silent until the new image runs (§9a).
+8. Programming only clears bits, so rewriting the same data is harmless; different data needs an erase first.
 
 A bus cycle takes 3–4 T-states plus waits: about 1 µs at 4 MHz, so a 128-byte `READ` is ~96 µs of bus time and a 65536-byte `FILL` ~50 ms at 4 MHz (200 ms at 1 MHz). Scale the time-out with the count.
 
@@ -152,8 +163,8 @@ Command: no payload. Response, 4 words:
 | | 31:24 | Firmware version patch |
 | w1 | 3:0 | Build state: 0 = clean git tree, `0xF` = dirty |
 | | 31:4 | Git short hash (7 hex digits) |
-| w2 | 3:0 | Mode: 0 TEST, 1 RUN, 2 STOP |
-| | 7:4 | 0 |
+| w2 | 3:0 | Mode: 0 TEST, 1 RUN, 2 STOP; 3 UPDATE in the updater |
+| | 7:4 | Image running: 0 = application, 1 = updater (golden image, §9a). The updater reports its own version and git id in w0/w1 and 0 in w2 [31:8] |
 | | 8 | Target clock present |
 | | 9 | Running on the internal clock |
 | | 10 | Background test or loop running |
@@ -174,7 +185,7 @@ Command: no payload. Response, 4 words:
 | | | 8 | RUN: pull the target `/RESET` low for 100–101 ms first (resets the whole board; Trion pod only) |
 | | | 9 | RUN: `OUT (C),0` writes `0xFF` (CMOS Z84C00) instead of `0x00` (NMOS) |
 | | | 31:10 | 0 |
-| `GET_MODE` / `SET_MODE` response | w0 | 3:0 | Mode now in effect |
+| `GET_MODE` / `SET_MODE` response | w0 | 3:0 | Mode now in effect (3 = UPDATE: the updater runs; not settable) |
 
 - **TEST:** the pod runs bus cycles only for commands, tests and the idle behaviours.
 - **STOP:** no bus activity at all; bus commands, tests and the pin test → `WRONG_MODE`.
@@ -557,11 +568,106 @@ Command: no payload. Response, 4 words:
 
 **Display:** the handheld shows the 16-bit value as 4 characters, `sig[15:12]` first, each nibble mapped through `0123456789ACFHPU`. Signatures learned and compared on the pod (learn/compare mode) are consistent by construction. Whether they match the printed signatures of a real HP 5004A setup (bit order, start/stop edge conventions) is not yet verified (§11).
 
+## 9a. Firmware update (`pod/docs/fw-update.md`)
+
+The Trion pod's configuration flash (W25Q16JV, 2 MB) holds two FPGA images: the **updater** (golden image) at address 0, which loads at every power-up, and the **application** in a slot at `0x100000`. The updater checks the application and boots it after ~0.2 s unless the console keeps it (`FW_ENTER_UPDATER`). The application never writes the flash; the updater cannot change itself. So an interrupted update always leaves a working updater, and the console can retry.
+
+| Address | Size | Content |
+|---------|------|---------|
+| `0x000000` | ≤ 1 MB | Updater (golden image; 678,650 bytes for a T20). Not writable over the link |
+| `0x100000` | 1020 KB (`0xFF000`) | Application slot: `FW_ERASE` / `FW_WRITE` only here |
+| `0x1FF000` | 4 KB | Commit record (written by `FW_COMMIT` only): bytes 0–3 magic `"PODI"` (`0x49444F50` as a little-endian word), 4–7 image length, 8–11 image CRC, 12–15 ~CRC, each word LSB first |
+
+**Image CRC** (`FW_CRC`, `FW_COMMIT`, the record): CRC-32/MPEG-2 over the bytes in flash order, each byte MSB first. This is the link CRC with the image bytes packed big-endian into words, i.e. on the STM32 CRC unit feed `__REV()` of each little-endian word; a tail of 1–3 bytes needs a software step (or compute the whole CRC in software).
+
+**Boot policy (updater, at every power-up or reload):** read the JEDEC ID and the record; if the record is valid (magic, ~CRC, length in the slot), CRC the slot over the recorded length (~0.2 s for 678,650 bytes). From 0.2 s after start, if the CRC matched and no `FW_*` command has arrived, reload with the application. Commands are answered once those checks are done (≤ ~0.3 s after the updater starts). `GET_STATUS` and `ECHO` do not stop the boot. Any `FW_ERASE` / `FW_WRITE` first erases the record, so a slot that is being rewritten is never booted.
+
+**Errors common to the updater:** any command other than `GET_STATUS`, `GET_MODE`, `ECHO` and `FW_*` → `WRONG_MODE`. In the application, `FW_INFO` … `FW_BOOT` → `WRONG_MODE`.
+
+### `FW_ENTER_UPDATER` (0x50)
+
+Command: no payload. Response: no payload.
+
+- **Application** (TEST mode, nothing running): answers, then releases the target (translators off), and ~16 µs later reloads the FPGA from the updater image. The link is silent while the FPGA reloads (5.4 Mbit over x1 SPI: roughly 0.1–0.6 s depending on the configuration clock; to be measured on the board) and while the updater checks the application (≤ ~0.3 s). In RUN or STOP → `WRONG_MODE`; a test running or leaving RUN → `BUSY`; MAX 10 builds → `NOT_IMPL`.
+- **Updater:** answers; no automatic boot from then on until the next power-up or reload.
+- To get into the updater reliably, send `FW_ENTER_UPDATER` every ~20 ms (each with a short time-out, ~5 ms) until `GET_STATUS` w2 [7:4] = 1 (updater). This also works from power-up, which is the recovery path when the application does not answer: cycle the pod power and repeat `FW_ENTER_UPDATER` (`pod/docs/fw-update.md` §4).
+
+### `FW_INFO` (0x51)
+
+Command: no payload. Response, 6 words:
+
+| Word | Bits | Field |
+|------|------|-------|
+| w0 | 23:0 | Flash JEDEC ID (manufacturer, type, capacity): `0xEF4015` for the W25Q16JV |
+| w1 | 31:0 | Application slot base: `0x100000` |
+| w2 | 31:0 | Slot size in bytes: `0xFF000` |
+| w3 | 0 | Commit record valid |
+| | 1 | Application image OK: the record is valid and the slot's CRC matched it (power-up check or `FW_COMMIT`). Required by `FW_BOOT` |
+| | 2 | The FPGA's reconfiguration error flag (Efinix `ERROR`; 1 after power-up and after a failed reload) |
+| | 3 | Commit record sector blank |
+| | 31:4 | 0 |
+| w4 | 31:0 | Recorded image length (0 if the record is not valid) |
+| w5 | 31:0 | Recorded image CRC (0 if the record is not valid) |
+
+### `FW_ERASE` (0x52)
+
+| Word | Field |
+|------|-------|
+| w0 | Flash address, a multiple of the size |
+| w1 | Size: `0x1000` (4 KB sector) or `0x10000` (64 KB block); else `BAD_PARAM` 1 |
+
+The whole range must lie inside the application slot (`0x100000` ≤ w0, w0 + w1 ≤ `0x1FF000`), else `BAD_PARAM` 0. The 64 KB block at `0x1F0000` overlaps the record: erase that range in 4 KB sectors. Erases the commit record first if it is not blank. Response when done; a flash that stays busy for 3 s → `ERR_FLASH` 2.
+
+### `FW_WRITE` (0x53)
+
+| Word | Field |
+|------|-------|
+| w0 | Flash address |
+| w1 | Byte count n, 1–128; else `BAD_PARAM` 1 |
+| w2… | Data, ⌈n/4⌉ words, bytes packed as in §2 |
+
+Length must be 2 + ⌈n/4⌉ (`BAD_LENGTH`). w0 … w0 + n − 1 must be inside the slot and inside one 256-byte flash page (`(w0 & 0xFF) + n ≤ 256`), else `BAD_PARAM` 0; 128-byte chunks at 128-byte boundaries always qualify. Programs the bytes (page program; erase first). Erases the commit record first if it is not blank. Response when programmed (typ. 0.4 ms, ≤ 3 ms); time-out → `ERR_FLASH` 2.
+
+### `FW_READ` (0x54)
+
+| Word | Field |
+|------|-------|
+| w0 | Flash address, anywhere in the 2 MB (the updater can be read too) |
+| w1 | Byte count n, 1–128; else `BAD_PARAM` 1. w0 + n > `0x200000` → `BAD_PARAM` 0 |
+
+Response: ⌈n/4⌉ words, the bytes packed as in §2.
+
+### `FW_CRC` (0x55)
+
+| Word | Field |
+|------|-------|
+| w0 | Flash address |
+| w1 | Byte count, 1 – `0x200000`; else `BAD_PARAM` 1. w0 + w1 > `0x200000` → `BAD_PARAM` 0 |
+
+Response, 1 word: the image CRC (above) of those bytes. The flash is read at 31.25 MHz: 256 ns per byte, 0.17 s for the 678,650-byte T20 image.
+
+### `FW_COMMIT` (0x56)
+
+| Word | Field |
+|------|-------|
+| w0 | Image length in bytes, 1 – `0xFF000`; else `BAD_PARAM` 0 |
+| w1 | Expected image CRC |
+
+CRCs the slot from `0x100000` over w0 bytes. A mismatch → `ERR_FLASH` 1 (nothing written; the record stays erased). A match erases and writes the commit record; then `FW_INFO` w3 bits 0–1 are set and the updater boots this image at power-up. Time-out → `ERR_FLASH` 2.
+
+### `FW_BOOT` (0x57)
+
+| Word | Field |
+|------|-------|
+| w0 | Image: 1 (the application). Else `BAD_PARAM` 0 |
+
+Needs an image that passed its CRC check (`FW_INFO` w3 bit 1), else `ERR_FLASH` 3. Answers, then ~16 µs later reloads the FPGA from the application slot (as long as the updater's load). Check with `GET_STATUS` (w2 [7:4] = 0 and the new version in w0/w1). If the application image is valid by CRC but the FPGA rejects it, the FPGA retries 6 times and falls back to the updater (up to ~41 s, Efinix AN 010); the updater then runs again, with its boot window.
+
 ## 10. Bring-up
 
 ### `ECHO` (0x7F)
 
-Command: 0–64 words, anything. Response: the same words. Works in every mode, also while a test runs.
+Command: 0–64 words, anything. Response: the same words. Works in every mode, also while a test runs, and in the updater.
 
 ## 11. Open
 

@@ -22,6 +22,7 @@ modules/cpu_z80/src/cpu_z80.sv
 modules/tgt_power/src/tgt_power.sv
 modules/pod_hk/src/pod_hk.sv
 modules/pod_core/src/pod_core.sv
+modules/reconfig_ctl/src/reconfig_ctl.sv
 ext/T80/T80_ALU.vhd
 ext/T80/T80_MCode.vhd
 ext/T80/T80_Reg.vhd
