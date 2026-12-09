@@ -441,6 +441,44 @@ identification at 351 kHz).
 - These pins do not clash with the display (SPI1, CN7 upper part), the pod link (CN10 D0-D4) or
   pod power (PE11, PE13).
 
+## 4. Keypad
+
+### 4.1 Matrix (console schematic, keypad sheet)
+
+25 keys in a 5 × 5 matrix with one diode per key. Rows KP_ROW0-4 = PE2-PE6 are open-drain
+outputs, driven low one at a time. Columns KP_COL0-4 = PF0-PF4 are inputs with the MCU pull-ups.
+A pressed key pulls its column low through its diode. `bsp keypad_hw.c` scans the whole matrix
+every millisecond (5 µs settling per row); `modules/keypad` debounces (20 ms) and reports
+presses.
+
+| | col 0 PF0 | col 1 PF1 | col 2 PF2 | col 3 PF3 | col 4 PF4 |
+|---|---|---|---|---|---|
+| row 0 PE2 | 0 | 1 | 2 | 3 | **F1** |
+| row 1 PE3 | 4 | 5 | 6 | 7 | **F2** |
+| row 2 PE4 | 8 | 9 | A | B | **F3** |
+| row 3 PE5 | C | D | E | F | **F4** |
+| row 4 PE6 | a0 | a1 | a2 | ESC | ENTER |
+
+F1-F4 are the function keys right under the display; what they do is shown in the bar along the
+bottom of each screen (`display.md`).
+
+### 4.2 Bench wiring (Nucleo-F429ZI)
+
+Only F1-F4 are needed for the menu: four push buttons, each between one row pin and PF4. No
+diodes are needed while only one key is pressed at a time.
+
+| Key | Row pin | Nucleo | Column pin | Nucleo |
+|-----|---------|--------|------------|--------|
+| F1 | PE2 | CN9 pin 14 | PF4 | CN10 pin 11 (A8) |
+| F2 | PE3 | CN9 pin 22 | PF4 | CN10 pin 11 |
+| F3 | PE4 | CN9 pin 16 | PF4 | CN10 pin 11 |
+| F4 | PE5 | CN9 pin 18 | PF4 | CN10 pin 11 |
+
+The rest of the matrix: PE6 = CN9 pin 20, PF0 = CN9 pin 21, PF1 = CN9 pin 19, PF2 = CN9 pin 17,
+PF3 = CN9 pin 7 (A3). PE2 is also on CN10 pin 25. None of these pins is used by the pod link, the
+display, the microSD card or pod power (PE11, PE13). Without buttons, `key F1` on the command
+line presses F1.
+
 ## References
 
 - TI SN65LVDS180 product page and datasheet SLLS301R: https://www.ti.com/product/SN65LVDS180

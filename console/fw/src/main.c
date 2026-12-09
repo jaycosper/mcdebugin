@@ -17,9 +17,12 @@
 // every command can be tried without a pod).
 // LEDs: green toggles while soak round trips succeed and on each successful command, red latches
 // on any error (cleared by "bringup"), blue = clock from HSI (the ST-LINK 8 MHz MCO was not
-// found). B1 (user button) switches the display screen: home -> z80 -> home.
-// Display (src/screen.h, console/docs/display.md): the screens of modules/ui_screens (home: status,
-// z80: pin monitor; "screen" switches), drawn from modules/ui_status, which polls the pod every
+// found). B1 (user button) switches the display screen: menu -> status -> mp -> menu.
+// Keypad (modules/keypad, bsp keypad_hw.h): scanned every millisecond; F1-F4 under the display
+// do what the screen's key bar shows ("key <name>" presses one from the command line).
+// Display (src/screen.h, console/docs/display.md): the screens of modules/ui_screens (menu at
+// start, F1 status, F2 mp: pin monitor, F4 back; "screen" switches), drawn from
+// modules/ui_status, which polls the pod every
 // 0.5 s while the command line is idle. The panel is chosen at build time (MCD_DISPLAY); "lcd"
 // shows and sets its options.
 // Field update (pod/docs/fw-update.md §5): at boot, fw_bank finishes or rolls back a console
@@ -40,6 +43,8 @@
 #include "fat_ro.h"
 #include "flash_bank_hw.h"
 #include "fw_update.h"
+#include "keypad.h"
+#include "keypad_hw.h"
 #include "mcd_version.h"
 #include "pod_bringup.h"
 #include "pod_fwup.h"
@@ -421,14 +426,33 @@ static void lcd_command(cli_t *c, int argc, char **argv) {
                (unsigned long)ui.polls, (unsigned long)ui.fails);
 }
 
-// screen [home|z80]
+// A key from the keypad (or "key"): F1-F4 act on the screen; the other keys have no use yet.
+static void key_pressed(keypad_key_t k) {
+    if (k >= KEY_F1 && k <= KEY_F4 && ui_screens_fkey(&screens, (int)(k - KEY_F1))) {
+        ui_screens_draw(&screens, &ui, screen);
+    }
+}
+
+// key <name>: as if the key were pressed
+static void key_command(cli_t *c, int argc, char **argv) {
+    keypad_key_t k;
+    if (argc != 2 || !keypad_key_parse(argv[1], &k)) {
+        cli_printf(c, "usage: key F1|F2|F3|F4|0-F|a0-a2|ESC|ENTER\r\n");
+        c->errors++;
+        return;
+    }
+    key_pressed(k);
+    cli_printf(c, "key %s, screen %s\r\n", keypad_key_name(k), ui_screen_name(screens.screen));
+}
+
+// screen [menu|status|mp]
 static void screen_select_command(cli_t *c, int argc, char **argv) {
     ui_screen_t sc;
     if (argc == 2 && ui_screen_parse(argv[1], &sc)) {
         ui_screens_select(&screens, sc);
         ui_screens_draw(&screens, &ui, screen);
     } else if (argc != 1) {
-        cli_printf(c, "usage: screen [home|z80]\r\n");
+        cli_printf(c, "usage: screen [menu|status|mp]\r\n");
         c->errors++;
         return;
     }
@@ -655,6 +679,8 @@ static bool app_commands(cli_t *c, int argc, char **argv) {
         lcd_command(c, argc, argv);
     } else if (strcmp(argv[0], "screen") == 0) {
         screen_select_command(c, argc, argv);
+    } else if (strcmp(argv[0], "key") == 0) {
+        key_command(c, argc, argv);
     } else if (strcmp(argv[0], "sd") == 0) {
         if (!open_package(true)) {
             c->errors++;
@@ -682,6 +708,7 @@ int main(void) {
     sdio_hw_init();
 #endif
     pod_power_hw_init();
+    keypad_hw_init();
     pod_power_init(&power, pod_power_hw());
     bsp_led_set(BSP_LED_BLUE, !bsp_clock_from_hse());
     fw_bank_trial_t *trial = flash_bank_trial();
@@ -713,7 +740,8 @@ int main(void) {
             "  soak [batches]                 random ECHOs until Esc / Ctrl-C\r\n"
             "  stats                          link and UART counters\r\n"
             "  rate [pins|status|echo] [n]    back-to-back command rate (default pins, #10000)\r\n"
-            "  screen [home|z80]              display screen: home (status), z80 (pin monitor)\r\n"
+            "  screen [menu|status|mp]        display screen: menu, status, mp (pin monitor)\r\n"
+            "  key <F1..F4|0-F|ESC|...>       press a keypad key\r\n"
             "  lcd [help | panel options]     display panel: settings, poll counts\r\n"
             "  link [on|off] | link tx|rx on|off   LVDS transceiver enables\r\n"
             "  power [on|off|auto]            pod power (cable +5 V); auto = USB-C pod detect\r\n"
@@ -740,6 +768,9 @@ int main(void) {
     cli_prompt(&cli);
 
     ui_button_t b1 = {0};
+    static keypad_t keys;
+    keypad_init(&keys);
+    uint32_t key_scan_us = bsp_now_us();
     unsigned errors_seen = 0;
     uint32_t last_us = bsp_now_us();
     uint32_t uptime_mark_us = 0;  // TIM2 counts from boot
@@ -780,6 +811,14 @@ int main(void) {
                 } else {
                     bsp_led_toggle(BSP_LED_GREEN);
                 }
+            }
+        }
+        // keypad: scan every millisecond, act on each new press
+        if (now_us - key_scan_us >= 1000u) {
+            key_scan_us = now_us;
+            keypad_update(&keys, keypad_hw_scan(), now_us);
+            for (keypad_key_t k; (k = keypad_next(&keys)) != KEY_NONE;) {
+                key_pressed(k);
             }
         }
         // B1: next screen, drawn right away (the pod data is from the last poll)

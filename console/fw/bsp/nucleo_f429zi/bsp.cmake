@@ -1,7 +1,8 @@
 # Board support: ST Nucleo-F429ZI (STM32F429ZIT6, 2 MB flash, 192 KB SRAM + 64 KB CCM)
 #
 #   bsp_vendor  OBJECT library: CMSIS startup + system_stm32f4xx.c (vendor code, no -Werror)
-#   bsp         OBJECT library: clocks, timebase, LEDs, console, CRC unit, pod link UART, pod power
+#   bsp         OBJECT library: clocks, timebase, LEDs, console, CRC unit, pod link UART, pod power,
+#               keypad scan
 #   BSP_LINKER_SCRIPT, BSP_OPENOCD_CFG, BSP_JLINK_DEVICE for src/app.cmake
 #
 # OBJECT libraries so the strong interrupt handlers always override the startup file's weak ones.
@@ -25,6 +26,7 @@ set(BSP_SOURCES
     ${BOARD_DIR}/src/console.c
     ${BOARD_DIR}/src/crc_hw.c
     ${BOARD_DIR}/src/flash_bank_hw.c
+    ${BOARD_DIR}/src/keypad_hw.c
     ${BOARD_DIR}/src/lcd_spi.c
     ${BOARD_DIR}/src/pod_power_hw.c
     ${BOARD_DIR}/src/pod_uart.c

@@ -6,6 +6,7 @@ get_filename_component(MODULE_NAME ${CMAKE_CURRENT_LIST_FILE} NAME_WE)
 # # module source files
 set(SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/${MODULE_NAME}.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/ui_logo.c
 )
 # # other modules this one uses (linked PUBLIC)
 set(MODULE_DEPENDS ui_status display pod_cmd)

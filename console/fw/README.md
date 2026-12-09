@@ -40,7 +40,8 @@ Modules:
 | `display` | display interface (`display_t`: fill, 1-bit blit, flush), 5x7 font text, 1-bit page framebuffer, panel bus type |
 | `st7796` | 3.5" ST7796S TFT driver (480 × 320, RGB565, direct drawing) on a `display_bus_t` |
 | `ui_status` | display model: polls the pod every 0.5 s (status, clock, pins ×8, test, idle); compact status screen |
-| `ui_screens` | screens on any `display_t`: home (all status) and z80 (DIP-40 pin monitor), incremental redraw |
+| `ui_screens` | screens on any `display_t`: menu (logo; F1 status, F2 mp), status, mp (DIP-40 pin monitor), F1-F4 key bar, incremental redraw |
+| `keypad` | 5 x 5 keypad matrix: key map, debounce, key presses (bsp `keypad_hw.c` scans PE2-6 / PF0-4) |
 | `fw_pkg` | field update package `MCDEBUG.UPD` reader: header, entries, file and entry CRCs, chunked reads |
 | `pod_fwup` | pod field update over the `FW_*` commands (fw-update.md §5.2/§5.3), start-up wait for the pod application |
 | `fw_bank` | console self-update on the STM32F42x's two flash banks: install into the inactive bank, BFB2, trial boot, rollback |

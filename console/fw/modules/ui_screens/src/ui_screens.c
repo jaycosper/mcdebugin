@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ui_logo.h"
+
 // ---- Colours ----------------------------------------------------------------------------------
 
 #define COL_TEXT   DISPLAY_BLACK
@@ -81,7 +83,14 @@ static void pin_look(ui_pin_kind_t k, const char **letter, display_color_t *fg,
 
 // ---- Common -------------------------------------------------------------------------------------
 
-static const char *const kNames[UI_SCREEN_COUNT] = {"home", "z80"};
+static const char *const kNames[UI_SCREEN_COUNT] = {"menu", "status", "mp"};
+
+// function key labels per screen, F1..F4
+static const char *const kSoftkeys[UI_SCREEN_COUNT][UI_SOFTKEYS] = {
+    [UI_SCREEN_MENU] = {"STATUS", "MP", NULL, NULL},
+    [UI_SCREEN_STATUS] = {NULL, NULL, NULL, "BACK"},
+    [UI_SCREEN_MP] = {NULL, NULL, NULL, "BACK"},
+};
 
 const char *ui_screen_name(ui_screen_t screen) {
     return screen < UI_SCREEN_COUNT ? kNames[screen] : "?";
@@ -94,12 +103,47 @@ bool ui_screen_parse(const char *name, ui_screen_t *out) {
             return true;
         }
     }
+    // earlier names of status and mp
+    if (strcmp(name, "home") == 0) {
+        *out = UI_SCREEN_STATUS;
+        return true;
+    }
+    if (strcmp(name, "z80") == 0) {
+        *out = UI_SCREEN_MP;
+        return true;
+    }
     return false;
+}
+
+const char *ui_screens_softkey(ui_screen_t screen, int fkey) {
+    if (screen >= UI_SCREEN_COUNT || fkey < 0 || fkey >= UI_SOFTKEYS) {
+        return NULL;
+    }
+    return kSoftkeys[screen][fkey];
+}
+
+bool ui_screens_fkey(ui_screens_t *s, int fkey) {
+    const char *k = ui_screens_softkey(s->screen, fkey);
+    ui_screen_t to;
+    if (k == NULL) {
+        return false;
+    }
+    if (strcmp(k, "BACK") == 0) {
+        to = UI_SCREEN_MENU;
+    } else if (strcmp(k, "STATUS") == 0) {
+        to = UI_SCREEN_STATUS;
+    } else if (strcmp(k, "MP") == 0) {
+        to = UI_SCREEN_MP;
+    } else {
+        return false;
+    }
+    ui_screens_select(s, to);
+    return true;
 }
 
 void ui_screens_init(ui_screens_t *s, const char *console_version) {
     memset(s, 0, sizeof *s);
-    s->screen = UI_SCREEN_HOME;
+    s->screen = UI_SCREEN_MENU;
     s->console_version = console_version;
     s->full = true;
 }
@@ -434,10 +478,11 @@ static void z80_draw_small(ui_screens_t *s, const ui_status_t *m, display_t *d) 
 static void home_row(ui_screens_t *s, display_t *d, int row, const char *label, int scale,
                      const char *fmt, ...) __attribute__((format(printf, 6, 7)));
 
-// One row: a label (static, drawn on full redraws) and a value field (id = row).
+// One row: a label (static, drawn on full redraws) and a value field (id = row). 17 rows; on a
+// 320-line TFT they leave the bottom UI_SOFTKEY_BAR_H lines to the function key bar.
 static void home_row(ui_screens_t *s, display_t *d, int row, const char *label, int scale,
                      const char *fmt, ...) {
-    const int rh = DISPLAY_FONT_H * scale + 2;
+    const int rh = DISPLAY_FONT_H * scale + (d->height - UI_SOFTKEY_BAR_H >= 17 * 18 ? 2 : 1);
     const int cw = DISPLAY_FONT_W * scale;
     const int y = row * rh + 2;
     if (s->full && label != NULL) {
@@ -546,6 +591,91 @@ static void home_draw_tft(ui_screens_t *s, const ui_status_t *m, display_t *d) {
              (unsigned long)(up / 60u % 60u), (unsigned long)(up % 60u));
 }
 
+// ---- Menu -------------------------------------------------------------------------------------
+
+// The logo as colour runs; transparent runs are left as they are (the screen was cleared).
+static void logo_draw(display_t *d, int x0, int y0) {
+    for (int y = 0; y < UI_LOGO_HEIGHT; y++) {
+        int x = x0;
+        for (unsigned i = ui_logo_row[y]; i < ui_logo_row[y + 1]; i += 2) {
+            const int n = ui_logo_runs[i];
+            const unsigned c = ui_logo_runs[i + 1];
+            if (c != 0 && c < UI_LOGO_COLORS) {
+                display_fill_rect(d, x, y0 + y, n, 1, ui_logo_palette[c]);
+            }
+            x += n;
+        }
+    }
+}
+
+enum { M_TITLE, M_VERSION };
+
+static void menu_draw_tft(ui_screens_t *s, const ui_status_t *m, display_t *d) {
+    const int scale = 2;
+    const int cw = DISPLAY_FONT_W * scale;
+    const int cols = d->width / cw;
+    const int bottom = d->height - UI_SOFTKEY_BAR_H;
+    const int text_h = DISPLAY_FONT_H * scale;
+    if (s->full) {
+        display_clear(d, COL_PAPER);
+    }
+    const display_color_t bc = conn_color(m->conn);
+    field(s, d, M_TITLE, 0, 0, cols, scale, DISPLAY_WHITE, bc, " McDebugin%*s ",
+          cols - 11 > 0 ? cols - 11 : 0, badge_text(m));
+    // logo centred between the title bar and the version line, if it fits
+    const int y_ver = bottom - text_h - 6;
+    if (s->full) {
+        display_fill_rect(d, cols * cw, 0, d->width - cols * cw, text_h, bc);
+        const int room = y_ver - text_h;
+        if (d->width >= UI_LOGO_WIDTH && room >= UI_LOGO_HEIGHT) {
+            logo_draw(d, (d->width - UI_LOGO_WIDTH) / 2, text_h + (room - UI_LOGO_HEIGHT) / 2);
+        }
+    }
+    char t[UI_FIELD_LEN];
+    char line[2 * UI_FIELD_LEN];
+    if (ok(m)) {
+        fw_text(m, t, sizeof t);
+    } else {
+        snprintf(t, sizeof t, "--");
+    }
+    snprintf(line, sizeof line, "console %s  pod %s",
+             s->console_version != NULL ? s->console_version : "?", t);
+    // centred, in a full-width field so a shorter text covers a longer one
+    const int n = (int)strlen(line);
+    const int pad = n < cols ? (cols - n) / 2 : 0;
+    field(s, d, M_VERSION, (d->width - cols * cw) / 2, y_ver, cols, scale, COL_TEXT, COL_PAPER,
+          "%*s%s", pad, "", line);
+}
+
+static void menu_draw_small(ui_screens_t *s, const ui_status_t *m, display_t *d) {
+    if (s->full) {
+        display_clear(d, COL_PAPER);
+    }
+    field(s, d, 0, 0, 0, 14, 1, DISPLAY_WHITE, conn_color(m->conn), "McDebugin");
+    field(s, d, 1, 0, 24, 14, 1, COL_TEXT, COL_PAPER, "F1 STATUS");
+    field(s, d, 2, 0, 32, 14, 1, COL_TEXT, COL_PAPER, "F2 MP");
+}
+
+// ---- Function key bar ---------------------------------------------------------------------------
+
+static void softkey_bar(const ui_screens_t *s, display_t *d) {
+    const int y0 = d->height - UI_SOFTKEY_BAR_H;
+    const int w = d->width / UI_SOFTKEYS;
+    display_fill_rect(d, 0, y0, d->width, UI_SOFTKEY_BAR_H, COL_PAPER);
+    display_fill_rect(d, 0, y0, d->width, 1, COL_SUPPLY);
+    for (int i = 0; i < UI_SOFTKEYS; i++) {
+        const char *label = ui_screens_softkey(s->screen, i);
+        if (label == NULL) {
+            continue;
+        }
+        const int x = i * w;
+        display_fill_rect(d, x + 4, y0 + 4, w - 8, UI_SOFTKEY_BAR_H - 6, COL_LABEL);
+        const int tw = (int)strlen(label) * DISPLAY_FONT_W * 2;
+        display_text(d, x + (w - tw) / 2, y0 + 4 + (UI_SOFTKEY_BAR_H - 6 - 16) / 2, label,
+                     DISPLAY_WHITE, COL_LABEL, 2);
+    }
+}
+
 // ---- Entry --------------------------------------------------------------------------------------
 
 #define TFT_MIN_WIDTH 240
@@ -555,16 +685,22 @@ void ui_screens_draw(ui_screens_t *s, ui_status_t *m, display_t *d) {
         s->full = true;
     }
     const bool small = d->width < TFT_MIN_WIDTH;
-    if (s->screen == UI_SCREEN_HOME && small) {
+    if (s->screen == UI_SCREEN_STATUS && small) {
         if (s->full) {
             ui_status_invalidate(m);
         }
         ui_status_draw(m, d);  // flushes
     } else {
-        if (s->screen == UI_SCREEN_Z80) {
+        const bool full = s->full;
+        if (s->screen == UI_SCREEN_MP) {
             small ? z80_draw_small(s, m, d) : z80_draw_tft(s, m, d);
+        } else if (s->screen == UI_SCREEN_MENU) {
+            small ? menu_draw_small(s, m, d) : menu_draw_tft(s, m, d);
         } else {
             home_draw_tft(s, m, d);
+        }
+        if (full && !small) {
+            softkey_bar(s, d);
         }
         display_flush(d);
     }
