@@ -4,8 +4,9 @@
 // The updater in the field can never be replaced, so this sequence and its time-outs are frozen:
 //   1. GET_STATUS: the pod type must match; same version and git id in the application = current.
 //   2. FW_ENTER_UPDATER every 20 ms (5 ms time-out, one attempt) for up to 3 s, until GET_STATUS
-//      shows the updater (image 1, mode UPDATE). NOT_IMPL = a MAX 10 pod: not updatable. If the
-//      updater never shows, cycle the pod power (off 0.5 s) and try once more (recovery).
+//      shows the updater (image 1, mode UPDATE). NOT_IMPL (a MAX 10 pod) or UNKNOWN_CMD (older pod
+//      firmware): not updatable. If the updater never shows, cycle the pod power (off 0.5 s) and
+//      try once more (recovery).
 //   3. FW_INFO: flash JEDEC id 0xEF4015, slot 0x100000, slot size >= image.
 //   4. FW_ERASE the image's range: 64 KB blocks while one fits, then 4 KB sectors (2.5 s / 0.5 s).
 //   5. FW_WRITE 128-byte chunks at 128-byte boundaries (10 ms), all-0xFF chunks skipped.

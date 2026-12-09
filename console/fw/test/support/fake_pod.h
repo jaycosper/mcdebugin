@@ -108,6 +108,7 @@ typedef struct {
     unsigned erase_fail;     // next erases fail: ERR_FLASH 2
     unsigned write_corrupt;  // next writes program one bit wrong (CRC mismatch later)
     unsigned enter_ignored;  // the application drops the next FW_ENTER_UPDATER commands
+    bool fw_unknown;  // pod firmware older than the FW_* commands: UNKNOWN_CMD for all of them
 
     // counts
     unsigned erases_4k, erases_64k, writes, power_cycles, boots;

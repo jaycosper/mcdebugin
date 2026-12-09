@@ -103,6 +103,10 @@ static void test_max10_and_type(void) {
     pod.fw.flash = NULL;
     TEST_ASSERT_EQ_INT(POD_FWUP_NOT_UPDATABLE, pod_fwup_run(&pc, &img, &ops, false, &rep));
     setup();
+    pod.fw.fw_unknown = true;  // firmware from before the FW_* commands (e.g. a 0.3 dev kit)
+    TEST_ASSERT_EQ_INT(POD_FWUP_NOT_UPDATABLE, pod_fwup_run(&pc, &img, &ops, false, &rep));
+    TEST_ASSERT_EQ_U32(0, rep.recoveries);  // no power cycle
+    setup();
     img.pod_type = 2;
     TEST_ASSERT_EQ_INT(POD_FWUP_ERR_POD_TYPE, pod_fwup_run(&pc, &img, &ops, false, &rep));
     setup();

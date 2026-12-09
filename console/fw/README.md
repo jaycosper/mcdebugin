@@ -118,6 +118,9 @@ error), then the console, then the pod:
   SRAM 0x20000000-0x20002FFF), set BFB2 to the new bank, reset. First boot of the new image: the
   independent watchdog (~33 s) runs; reaching the command line confirms the image. A second boot
   without a confirm sets BFB2 back and resets into the old image, which reports the rollback.
+  `SystemInit` must set VTOR to 0x08000000 (`USER_VECT_TAB_ADDRESS`, `bsp.cmake`): booted from
+  Bank 2 through the system bootloader, VTOR stays 0 and the first interrupt resets the chip. An
+  image without that (0.1.0) boots from Bank 2 but resets on its first interrupt.
 - **Pod** (`pod_fwup`): §5.2 exactly (the `FW_*` commands are frozen), with the §5.3 recovery
   (pod power off 0.5 s and on, then the `FW_ENTER_UPDATER` stream), progress per phase. The
   `GET_STATUS` poll after `FW_BOOT` is every 20 ms so it lands in the updater's 100 ms window after
@@ -147,8 +150,10 @@ Status: host-tested (`test_fw_pkg`, `test_pod_fwup` and `test_fw_update` against
 updater and configuration-flash model, `test_fw_bank` against a model of the two banks and the
 bootloader's choice, `test_sd_card` against an SD card model, `test_fat_ro` against built and
 `mkfs.fat`-formatted FAT16/FAT32 images). In `make sim`, `update <file> [check|force]` runs the
-whole update from a package file against the fake pod. None of the board side (SDIO driver, flash
-banks, BFB2, rollback) has run on hardware yet.
+whole update from a package file against the fake pod. On the Nucleo (2026-12-09, SPI microSD
+module, MAX 10 kit as the pod): package read and check, console self-update into Bank 2 and back
+into Bank 1 (trial boot, confirm, continue with the pod), pod step "not updatable" / "current".
+Not yet on hardware: the SDIO driver, rollback, a Trion pod update.
 
 Note for probe flashing: after an update into Bank 2, BFB2 = 1 and the bootloader picks the bank
 at every reset, so a probe-flashed image may not be the one that runs (not checked yet). Clear

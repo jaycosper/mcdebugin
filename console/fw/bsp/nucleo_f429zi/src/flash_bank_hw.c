@@ -4,8 +4,8 @@
 // The running bank is the one at 0x08000000; SYSCFG UFB_MODE says which physical bank that is.
 // Erase uses physical sector numbers (bank 2: SNB 16-27); programming and reading go through the
 // address 0x08100000, which always shows the other bank. The bank swap remaps addresses, not
-// erase sector numbers (ST community reports; RM0090 does not say it outright): check on the
-// first board run that erasing the inactive bank leaves the running one intact. With two banks the
+// erase sector numbers (RM0090 does not say it outright; checked on the Nucleo 2026-12-09:
+// Bank 1 erased and programmed while Bank 2 ran with the swap on). With two banks the
 // code keeps running from the active bank while the other is erased or programmed
 // (read-while-write).
 #include "flash_bank_hw.h"

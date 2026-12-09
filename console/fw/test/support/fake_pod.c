@@ -528,6 +528,7 @@ static size_t fw_execute(fake_pod_t *p, const pod_hdr_t *h, const uint32_t *cw, 
     uint32_t w[POD_MAX_PAYLOAD_WORDS] = {0};
     static const int8_t exp_len[8] = {0, 0, 2, 2, 2, 2, 2, 1};
     int exp = exp_len[code - POD_CMD_FW_ENTER_UPDATER];
+    if (f->fw_unknown) return error_rsp(rsp, h, POD_ERR_UNKNOWN_CMD, 0);
     if (!f->flash)
         return error_rsp(
             rsp, h, code == POD_CMD_FW_ENTER_UPDATER ? POD_ERR_NOT_IMPL : POD_ERR_WRONG_MODE, 0);
