@@ -108,10 +108,22 @@ message(STATUS "Pod power at boot: ${MCD_POD_POWER}")
 add_firmware(console ${PROJECT_TOP_DIR}/src/main.c ${PROJECT_TOP_DIR}/src/demo_pod.c
              ${PROJECT_TOP_DIR}/src/screen_${MCD_DISPLAY}.c ${TEST_DIR}/support/fake_pod.c)
 target_include_directories(console PRIVATE ${PROJECT_TOP_DIR}/src ${TEST_DIR}/support)
+# microSD bus: sdio (the console: 4-bit SD bus) or spi (bench only: SPI-only microSD modules on
+# SPI2, console/docs/hw-spec.md §3.3).
+set(MCD_SD_BUS sdio CACHE STRING "microSD bus: sdio or spi (bench)")
+set_property(CACHE MCD_SD_BUS PROPERTY STRINGS sdio spi)
+if(NOT MCD_SD_BUS MATCHES "^(sdio|spi)$")
+    message(FATAL_ERROR "MCD_SD_BUS=${MCD_SD_BUS}: use sdio or spi")
+endif()
+message(STATUS "microSD bus: ${MCD_SD_BUS}")
+if(MCD_SD_BUS STREQUAL "spi")
+    target_compile_definitions(console PRIVATE MCD_SD_SPI=1)
+endif()
+
 string(TOUPPER ${MCD_POD_POWER} MCD_POD_POWER_UPPER)
 target_compile_definitions(console PRIVATE MCD_POD_POWER_BOOT=POD_POWER_MODE_${MCD_POD_POWER_UPPER})
 target_link_libraries(console PRIVATE cli pod_bringup pod_cmd pod_client pod_msg crc32_mpeg2
-                      pod_fwup pod_power ui_screens ui_status display ${MCD_DISPLAY_LIBS_${MCD_DISPLAY}})
+                      fat_ro fw_update pod_fwup pod_power ui_screens ui_status display ${MCD_DISPLAY_LIBS_${MCD_DISPLAY}})
 
 add_firmware(blinky ${PROJECT_TOP_DIR}/src/blinky.c)
 

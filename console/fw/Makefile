@@ -10,6 +10,8 @@
 #   JLINK_SERIAL=<sn>          pick one J-Link when several are connected
 #   DISPLAY_PANEL=st7796|none  display panel in the firmware (default st7796, console/docs/display.md)
 #   POD_POWER=on|auto          pod power mode at boot (default on; auto = USB-C pod detect on CC)
+#   SD_BUS=sdio|spi           microSD bus (default sdio; spi = bench SPI-only module on SPI2)
+#   POD_IMAGE=<app.bin>        'make package': pod application image (default: the pod's T20 build)
 
 HOST_DIR   := _build/host
 TARGET_DIR := _build/target
@@ -19,11 +21,12 @@ HOST_ARGS   := $(if $(SANITIZE),-DMCD_SANITIZE=$(SANITIZE))
 PROBE_ARGS  := $(if $(PROBE),-DMCD_PROBE=$(PROBE)) \
                $(if $(JLINK_SERIAL),-DMCD_JLINK_SERIAL=$(JLINK_SERIAL)) \
                $(if $(DISPLAY_PANEL),-DMCD_DISPLAY=$(DISPLAY_PANEL)) \
-               $(if $(POD_POWER),-DMCD_POD_POWER=$(POD_POWER))
+               $(if $(POD_POWER),-DMCD_POD_POWER=$(POD_POWER)) \
+               $(if $(SD_BUS),-DMCD_SD_BUS=$(SD_BUS))
 TARGET_ARGS := -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/scripts/toolchain-arm-none-eabi.cmake \
                $(if $(ARM_TOOLCHAIN_DIR),-DARM_TOOLCHAIN_DIR=$(ARM_TOOLCHAIN_DIR)) $(PROBE_ARGS)
 
-.PHONY: all init-host init-target test sim build flash format format-check lint precheck clean distclean help
+.PHONY: all init-host init-target test sim build flash package format format-check lint precheck clean distclean help
 
 all: test build
 
@@ -35,6 +38,13 @@ init-host:
 init-target:
 	@test -f $(TARGET_DIR)/CMakeCache.txt || cmake -S . -B $(TARGET_DIR) -G "$(GENERATOR)" $(TARGET_ARGS) \
 		|| { rm -rf $(TARGET_DIR); exit 1; }
+
+# Field update package for the microSD card (pod/docs/fw-update.md §4): this build's console.bin
+# plus the pod application image (its .json manifest beside it), if present.
+POD_IMAGE ?= ../../pod/fw/efinix/outflow/pod_t20_app.bin
+package: build
+	@tools/make_update_pkg.py -o $(TARGET_DIR)/MCDEBUG.UPD --console $(TARGET_DIR)/console.bin \
+		$(if $(wildcard $(POD_IMAGE)),--pod $(POD_IMAGE))
 
 # Build and run every module's unit tests
 test: init-host
@@ -91,6 +101,7 @@ help:
 	@echo "make build          firmware -> _build/target/{console,blinky}.elf (arm-none-eabi-gcc)"
 	@echo "make flash          build and program the link bring-up image (J-Link; PROBE=stlink: openocd)"
 	@echo "make flash-blinky   build and program the LED/console hello world"
+	@echo "make package        microSD update file _build/target/MCDEBUG.UPD (POD_IMAGE=<app.bin>)"
 	@echo "make format         clang-format in place;  make format-check  to only check"
 	@echo "make lint           cppcheck"
 	@echo "make precheck       format-check + lint + test"

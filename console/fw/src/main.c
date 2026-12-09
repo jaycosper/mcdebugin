@@ -25,7 +25,9 @@
 // Field update (pod/docs/fw-update.md §5): at boot, fw_bank finishes or rolls back a console
 // self-update (watchdog during a new image's first boot, confirmed once the command line runs);
 // then the console waits for the pod's application (the pod's updater boots it ~0.3 s after the
-// FPGA loads). Installing a package needs the microSD reader (not yet); "make sim" runs "update".
+// FPGA loads). "update [check|force]" installs MCDEBUG.UPD from the microSD card (SDIO, read-only
+// FAT, bsp sdio_hw.h for the pins); after a console self-update the new firmware goes on with the
+// pod from the same card at boot (fw-update.md §5.1 step 3). "sd" shows the card.
 #include <stdio.h>
 #include <string.h>
 
@@ -35,7 +37,9 @@
 #include "crc32_mpeg2.h"
 #include "crc_hw.h"
 #include "demo_pod.h"
+#include "fat_ro.h"
 #include "flash_bank_hw.h"
+#include "fw_update.h"
 #include "mcd_version.h"
 #include "pod_bringup.h"
 #include "pod_fwup.h"
@@ -43,6 +47,11 @@
 #include "pod_power_hw.h"
 #include "pod_uart.h"
 #include "screen.h"
+#if MCD_SD_SPI
+#include "sd_spi_hw.h"  // bench: SPI-only microSD module
+#else
+#include "sdio_hw.h"
+#endif
 #include "ui_screens.h"
 #include "ui_status.h"
 
@@ -427,36 +436,6 @@ static void screen_select_command(cli_t *c, int argc, char **argv) {
                screen->height);
 }
 
-static bool app_commands(cli_t *c, int argc, char **argv) {
-    if (strcmp(argv[0], "bringup") == 0) {
-        run_suite();
-    } else if (strcmp(argv[0], "soak") == 0) {
-        uint32_t n = 0;
-        if (argc > 1 && !cli_parse_num(argv[1], &n)) {
-            cli_printf(c, "usage: soak [batches of %u]\r\n", RANDOM_BATCH);
-            return true;
-        }
-        soak(n);
-    } else if (strcmp(argv[0], "stats") == 0) {
-        print_totals(NULL);
-    } else if (strcmp(argv[0], "link") == 0) {
-        link_command(c, argc, argv);
-    } else if (strcmp(argv[0], "power") == 0) {
-        power_command(c, argc, argv);
-    } else if (strcmp(argv[0], "pod") == 0) {
-        pod_command(c, argc, argv);
-    } else if (strcmp(argv[0], "rate") == 0) {
-        rate_command(c, argc, argv);
-    } else if (strcmp(argv[0], "lcd") == 0) {
-        lcd_command(c, argc, argv);
-    } else if (strcmp(argv[0], "screen") == 0) {
-        screen_select_command(c, argc, argv);
-    } else {
-        return false;
-    }
-    return true;
-}
-
 // ---- Field update ----
 
 static void report_boot(fw_bank_boot_t b, const fw_bank_trial_t *t) {
@@ -499,6 +478,195 @@ static void wait_pod_app(void) {
     }
 }
 
+// ---- microSD and the update command ----
+
+#define UPDATE_FILE "MCDEBUG.UPD"
+
+static fat_t fat;
+static fat_file_t pkg_file;
+
+#if MCD_SD_SPI
+static sd_spi_t sd;
+
+static bool sd_blk_read(void *ctx, uint32_t lba, void *buf, uint32_t count) {
+    (void)ctx;
+    return sd_spi_read(&sd, lba, buf, count) == SD_OK;
+}
+
+static sd_result_t sd_start(bool verbose) {
+    sd_result_t r = sd_spi_init(&sd, sd_spi_hw_bus(), SD_SPI_HW_DATA_HZ);
+    if (r == SD_OK && verbose) {
+        console_printf("sd: %s, %lu MB, SPI mode (bench), %lu retries, %lu CRC errors\r\n",
+                       sd.high_capacity ? "SDHC/SDXC" : (sd.v2 ? "SDSC v2" : "SDSC v1"),
+                       (unsigned long)(sd.blocks / 2048u), (unsigned long)sd.retries,
+                       (unsigned long)sd.crc_errors);
+    }
+    return r;
+}
+#else
+static sd_card_t sd;
+
+static bool sd_blk_read(void *ctx, uint32_t lba, void *buf, uint32_t count) {
+    (void)ctx;
+    return sd_card_read(&sd, lba, buf, count) == SD_OK;
+}
+
+static sd_result_t sd_start(bool verbose) {
+    sd_result_t r = sd_card_init(&sd, sdio_hw_host(), SDIO_HW_DATA_HZ);
+    if (r != SD_OK) {
+        console_printf("sd: card detect %s\r\n", sdio_hw_card_detect() ? "closed" : "open");
+    } else if (verbose) {
+        console_printf("sd: %s, %lu MB, %s bus, %lu read retries\r\n",
+                       sd.high_capacity ? "SDHC/SDXC" : (sd.v2 ? "SDSC v2" : "SDSC v1"),
+                       (unsigned long)(sd.blocks / 2048u), sd.wide ? "4-bit" : "1-bit",
+                       (unsigned long)sd.retries);
+    }
+    return r;
+}
+#endif
+
+static const fat_blk_t sd_blk = {NULL, sd_blk_read};
+
+// Card, file system and the package file; prints what fails. verbose: card details too.
+static bool open_package(bool verbose) {
+    sd_result_t r = sd_start(verbose);
+    if (r != SD_OK) {
+        console_printf("sd: %s\r\n", sd_result_str(r));
+        return false;
+    }
+    fat_result_t f = fat_mount(&fat, &sd_blk);
+    if (f == FAT_OK) {
+        if (verbose) {
+            console_printf("sd: FAT%u, %lu clusters of %u KB\r\n", fat.type,
+                           (unsigned long)fat.clusters, fat.sec_per_clus / 2u);
+        }
+        f = fat_open(&fat, UPDATE_FILE, &pkg_file);
+    }
+    if (f != FAT_OK) {
+        console_printf("sd: %s: %s\r\n", UPDATE_FILE, fat_result_str(f));
+        return false;
+    }
+    console_printf("sd: %s, %lu bytes\r\n", UPDATE_FILE, (unsigned long)pkg_file.size);
+    return true;
+}
+
+static bool pkg_read(void *ctx, uint32_t off, void *buf, uint32_t n) {
+    return fat_read(ctx, off, buf, n) == FAT_OK;
+}
+
+static pod_power_mode_t power_mode_before;
+
+// pod_fwup recovery: pod power off, then back to the mode it had (on if it was off).
+static void update_pod_power(void *ctx, bool on) {
+    (void)ctx;
+    if (!on) {
+        power_mode_before = power.mode;
+        pod_power_set_mode(&power, POD_POWER_MODE_OFF);
+    } else {
+        pod_power_set_mode(&power, power_mode_before == POD_POWER_MODE_OFF ? POD_POWER_MODE_ON
+                                                                           : power_mode_before);
+    }
+}
+
+static void update_out(void *ctx, const char *s, size_t n) {
+    (void)ctx;
+    console_write(s, n);
+}
+
+static void update_tick(void *ctx) {
+    (void)ctx;
+    flash_bank_watchdog_kick();
+    bsp_led_toggle(BSP_LED_GREEN);
+}
+
+// Run the update from the card. Does not return after a console self-update (reset).
+static bool run_update(bool check_only, bool force) {
+    if (!open_package(false)) {
+        return false;
+    }
+    if (!check_only && using_fake) {
+        console_printf("pod: the fake pod is selected: 'pod real' first\r\n");
+        return false;
+    }
+    if (!check_only && !power.on) {
+        console_printf("pod power is off: 'power on' first\r\n");
+        return false;
+    }
+    const fw_pkg_reader_t rd = {&pkg_file, pkg_file.size, pkg_read};
+    const pod_fwup_ops_t ops = {NULL, delay_kick, update_pod_power, NULL};
+    const fw_update_cfg_t cfg = {
+        .pkg = &rd,
+        .cmd = &cmd,
+        .pod_ops = &ops,
+        .bank_hw = flash_bank_hw(),
+        .trial = flash_bank_trial(),
+        .console_version =
+            FW_PKG_VERSION(MCD_FW_VERSION_MAJOR, MCD_FW_VERSION_MINOR, MCD_FW_VERSION_PATCH),
+        .console_git_id = MCD_GIT_ID,
+        .force = force,
+        .check_only = check_only,
+        .write = update_out,
+        .tick = update_tick,
+    };
+    fw_update_result_t r = fw_update_run(&cfg);
+    link_base.valid = false;  // the pod restarted
+    bool ok = r == FW_UPDATE_DONE || r == FW_UPDATE_NOTHING;
+    console_printf("update: %s\r\n",
+                   ok ? (r == FW_UPDATE_DONE ? "done" : "nothing to do") : "FAILED");
+    error_led(!ok);
+    return ok;
+}
+
+// update [check|force]
+static void update_command(cli_t *c, int argc, char **argv) {
+    bool check = argc == 2 && strcmp(argv[1], "check") == 0;
+    bool force = argc == 2 && strcmp(argv[1], "force") == 0;
+    if (argc > 2 || (argc == 2 && !check && !force)) {
+        cli_printf(c, "usage: update [check|force]\r\n");
+        c->errors++;
+        return;
+    }
+    if (!run_update(check, force)) {
+        c->errors++;
+    }
+}
+
+static bool app_commands(cli_t *c, int argc, char **argv) {
+    if (strcmp(argv[0], "bringup") == 0) {
+        run_suite();
+    } else if (strcmp(argv[0], "soak") == 0) {
+        uint32_t n = 0;
+        if (argc > 1 && !cli_parse_num(argv[1], &n)) {
+            cli_printf(c, "usage: soak [batches of %u]\r\n", RANDOM_BATCH);
+            return true;
+        }
+        soak(n);
+    } else if (strcmp(argv[0], "stats") == 0) {
+        print_totals(NULL);
+    } else if (strcmp(argv[0], "link") == 0) {
+        link_command(c, argc, argv);
+    } else if (strcmp(argv[0], "power") == 0) {
+        power_command(c, argc, argv);
+    } else if (strcmp(argv[0], "pod") == 0) {
+        pod_command(c, argc, argv);
+    } else if (strcmp(argv[0], "rate") == 0) {
+        rate_command(c, argc, argv);
+    } else if (strcmp(argv[0], "lcd") == 0) {
+        lcd_command(c, argc, argv);
+    } else if (strcmp(argv[0], "screen") == 0) {
+        screen_select_command(c, argc, argv);
+    } else if (strcmp(argv[0], "sd") == 0) {
+        if (!open_package(true)) {
+            c->errors++;
+        }
+    } else if (strcmp(argv[0], "update") == 0) {
+        update_command(c, argc, argv);
+    } else {
+        return false;
+    }
+    return true;
+}
+
 static void console_out(void *ctx, const char *s, size_t n) {
     (void)ctx;
     console_write(s, n);
@@ -508,6 +676,11 @@ int main(void) {
     bsp_init();
     crc_hw_init();
     pod_uart_init();
+#if MCD_SD_SPI
+    sd_spi_hw_init();
+#else
+    sdio_hw_init();
+#endif
     pod_power_hw_init();
     pod_power_init(&power, pod_power_hw());
     bsp_led_set(BSP_LED_BLUE, !bsp_clock_from_hse());
@@ -545,13 +718,18 @@ int main(void) {
             "  link [on|off] | link tx|rx on|off   LVDS transceiver enables\r\n"
             "  power [on|off|auto]            pod power (cable +5 V); auto = USB-C pod detect\r\n"
             "  pod [real|fake]                talk to the real pod (link) or a fake "
-            "one\r\n" DEMO_POD_HELP,
+            "one\r\n"
+            "  sd                             microSD card, file system, " UPDATE_FILE
+            "\r\n"
+            "  update [check|force]           field update from " UPDATE_FILE
+            " on the microSD card\r\n" DEMO_POD_HELP,
     };
     cli_init(&cli, &io, &cmd);
     cli.link_base = &link_base;
     if (boot == FW_BANK_BOOT_TRIAL) {
         fw_bank_confirm(trial);  // got this far: keep the new firmware
-        console_printf("update: new firmware confirmed\r\n");
+        console_printf("update: new firmware confirmed, continuing with the pod\r\n");
+        run_update(false, false);  // §5.1 step 3: the pod from the same package
     }
     console_printf("type help for commands\r\n");
     cli_prompt(&cli);

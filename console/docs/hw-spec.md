@@ -375,6 +375,72 @@ I2C-style names for the SPI pins. Bus pins: §2.2. `make flash` builds for this 
 - If the module also has touch (T_CLK, T_CS, T_DIN, T_DO, T_IRQ: 14-pin versions), leave those
   pins open for now.
 
+## 3. microSD (field update)
+
+### 3.1 Summary
+
+| Item | Choice | Status |
+|------|--------|--------|
+| Interface | SDIO, 4-bit, 11.25 MHz (45 MHz / 4) | Proposed (bench check) |
+| Pins | PC8-PC11 D0-D3, PC12 CK, PD2 CMD, PD3 card detect: same as the console schematic | Decided |
+| Use | read `MCDEBUG.UPD` from the root of a FAT16/FAT32 card (`pod/docs/fw-update.md`) | Decided |
+
+Firmware: `modules/sd_card` (protocol), `modules/fat_ro` (read-only FAT), `bsp/.../sdio_hw.c`
+(register-level SDIO, FIFO polled with interrupts off per burst of up to 16 blocks, no DMA). The
+data clock is conservative for jumper wires; the console board can try 22.5 MHz (div 0).
+
+### 3.2 Bench wiring (Nucleo-F429ZI)
+
+All SDIO pins are on CN8 (left Zio connector, outer row). The breakout must bring out all six
+lines: SPI-only modules (CS/SCK/MOSI/MISO, often with a 5 V regulator and level shifter) do not
+work.
+
+| microSD | Signal | Nucleo pin | Connector |
+|---------|--------|------------|-----------|
+| CLK | SDIO_CK | PC12 (D47) | CN8 pin 10 |
+| CMD | SDIO_CMD | PD2 (D48) | CN8 pin 12 |
+| DAT0 | SDIO_D0 | PC8 (D43) | CN8 pin 2 |
+| DAT1 | SDIO_D1 | PC9 (D44) | CN8 pin 4 |
+| DAT2 | SDIO_D2 | PC10 (D45) | CN8 pin 6 |
+| DAT3 / CD | SDIO_D3 | PC11 (D46) | CN8 pin 8 |
+| VDD | +3.3 V | +3V3 | CN8 pin 7 |
+| VSS | ground | GND | CN8 pin 11 or 13 |
+| card detect (optional) | switch to GND when a card is in | PD3 (D55) | CN9 pin 10 |
+
+- **3.3 V only.** The card's supply and signals are 3.3 V.
+- **Pull-ups:** the firmware enables the STM32's internal pull-ups (~40 kΩ) on CMD, D0-D3 and
+  card detect, so a bare socket works. 10-47 kΩ external pull-ups on CMD and D0-D3 (the console
+  board has 47 kΩ) are better if the breakout has room. No pull-up on CLK.
+- Keep the wires short (< 10 cm) and close to a ground wire.
+- **Card detect** is only reported (`sd` prints it when the card does not answer); a breakout
+  without the switch reads "open" and still works.
+- **Check:** `sd` prints the card type, size, bus width, the FAT type and `MCDEBUG.UPD`'s size.
+
+### 3.3 Bench only: SPI-only microSD modules
+
+Common microSD modules bring out only CS/SCK/MOSI/MISO (SPI mode). They are **not** the console's
+interface (§3.1, SDIO), but a build option lets the update be tried with one on the Nucleo:
+`make flash SD_BUS=spi` (cached; `make flash SD_BUS=sdio` goes back). Firmware: `modules/sd_spi`
+(SPI-mode protocol, data CRC16 checked) and `bsp/.../sd_spi_hw.c` (SPI2, polled, 5.6 MHz after
+identification at 351 kHz).
+
+| Module | Signal | Nucleo pin | Connector |
+|--------|--------|------------|-----------|
+| SCK | SPI2_SCK | PB13 (D18) | CN7 pin 5 |
+| MOSI | SPI2_MOSI | PB15 (D17) | CN7 pin 3 |
+| MISO | SPI2_MISO | PC2 (A7) | CN10 pin 9 |
+| CS | GPIO | PB12 (D19) | CN7 pin 7 |
+| VCC | +5 V | +5V | CN8 pin 9 |
+| GND | ground | GND | CN8 pin 11 |
+
+- **VCC 5 V** for modules with a 3.3 V regulator (AMS1117) and a 74LVC125 level shifter, which
+  is most of them: on 3.3 V the regulator leaves the card at ~2.2 V. A module without either
+  chip takes 3.3 V (CN8 pin 7).
+- PB13 is also the Nucleo's Ethernet RMII_TXD1 (JP7 ON by default): an input on the PHY, so it
+  only adds load. Remove JP7 if the clock looks bad.
+- These pins do not clash with the display (SPI1, CN7 upper part), the pod link (CN10 D0-D4) or
+  pod power (PE11, PE13).
+
 ## References
 
 - TI SN65LVDS180 product page and datasheet SLLS301R: https://www.ti.com/product/SN65LVDS180
