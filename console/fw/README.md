@@ -152,8 +152,10 @@ bootloader's choice, `test_sd_card` against an SD card model, `test_fat_ro` agai
 `mkfs.fat`-formatted FAT16/FAT32 images). In `make sim`, `update <file> [check|force]` runs the
 whole update from a package file against the fake pod. On the Nucleo (2026-12-09, SPI microSD
 module, MAX 10 kit as the pod): package read and check, console self-update into Bank 2 and back
-into Bank 1 (trial boot, confirm, continue with the pod), pod step "not updatable" / "current".
-Not yet on hardware: the SDIO driver, rollback, a Trion pod update.
+into Bank 1 (trial boot, confirm, continue with the pod), pod step "not updatable" / "current";
+rollback with a `MCD_TEST_NO_CONFIRM=ON` image in Bank 2 (hang, watchdog reset after ~33 s, second
+boot points BFB2 back, Bank 1 reports "did not start: rolled back").
+Not yet on hardware: the SDIO driver, a Trion pod update.
 
 Note for probe flashing: after an update into Bank 2, BFB2 = 1 and the bootloader picks the bank
 at every reset, so a probe-flashed image may not be the one that runs (not checked yet). Clear

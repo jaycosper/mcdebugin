@@ -727,6 +727,11 @@ int main(void) {
     cli_init(&cli, &io, &cmd);
     cli.link_base = &link_base;
     if (boot == FW_BANK_BOOT_TRIAL) {
+#if MCD_TEST_NO_CONFIRM
+        console_printf("update: TEST BUILD, not confirming; watchdog reset in ~33 s\r\n");
+        for (;;) {
+        }
+#endif
         fw_bank_confirm(trial);  // got this far: keep the new firmware
         console_printf("update: new firmware confirmed, continuing with the pod\r\n");
         run_update(false, false);  // §5.1 step 3: the pod from the same package
