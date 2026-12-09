@@ -93,12 +93,78 @@ static void test_model_polls_details(void) {
 
 static void test_next_screen(void) {
     setup(480, 320);
-    TEST_ASSERT_EQ_INT(UI_SCREEN_HOME, scr.screen);
+    TEST_ASSERT_EQ_INT(UI_SCREEN_MENU, scr.screen);  // starts on the menu
     ui_screens_next(&scr);
-    TEST_ASSERT_EQ_INT(UI_SCREEN_Z80, scr.screen);
+    TEST_ASSERT_EQ_INT(UI_SCREEN_STATUS, scr.screen);
     TEST_ASSERT(scr.full);
     ui_screens_next(&scr);
-    TEST_ASSERT_EQ_INT(UI_SCREEN_HOME, scr.screen);
+    TEST_ASSERT_EQ_INT(UI_SCREEN_MP, scr.screen);
+    ui_screens_next(&scr);
+    TEST_ASSERT_EQ_INT(UI_SCREEN_MENU, scr.screen);
+}
+
+// Menu: F1 STATUS, F2 MP; status and mp: F4 BACK; other keys do nothing.
+static void test_fkeys(void) {
+    setup(480, 320);
+    TEST_ASSERT(strcmp(ui_screens_softkey(UI_SCREEN_MENU, 0), "STATUS") == 0);
+    TEST_ASSERT(strcmp(ui_screens_softkey(UI_SCREEN_MENU, 1), "MP") == 0);
+    TEST_ASSERT(ui_screens_softkey(UI_SCREEN_MENU, 3) == NULL);
+    TEST_ASSERT(ui_screens_softkey(UI_SCREEN_MENU, 4) == NULL);
+    TEST_ASSERT(!ui_screens_fkey(&scr, 2));
+    TEST_ASSERT(!ui_screens_fkey(&scr, 3));
+    TEST_ASSERT_EQ_INT(UI_SCREEN_MENU, scr.screen);
+    TEST_ASSERT(ui_screens_fkey(&scr, 0));
+    TEST_ASSERT_EQ_INT(UI_SCREEN_STATUS, scr.screen);
+    TEST_ASSERT(!ui_screens_fkey(&scr, 0));
+    TEST_ASSERT(!ui_screens_fkey(&scr, 1));
+    TEST_ASSERT(ui_screens_fkey(&scr, 3));
+    TEST_ASSERT_EQ_INT(UI_SCREEN_MENU, scr.screen);
+    TEST_ASSERT(ui_screens_fkey(&scr, 1));
+    TEST_ASSERT_EQ_INT(UI_SCREEN_MP, scr.screen);
+    TEST_ASSERT(strcmp(ui_screens_softkey(UI_SCREEN_MP, 3), "BACK") == 0);
+    TEST_ASSERT(ui_screens_fkey(&scr, 3));
+    TEST_ASSERT_EQ_INT(UI_SCREEN_MENU, scr.screen);
+}
+
+// Is there a pixel of colour c in the rectangle?
+static bool has_color(int x0, int y0, int w, int h, display_color_t c) {
+    for (int y = y0; y < y0 + h; y++) {
+        for (int x = x0; x < x0 + w; x++) {
+            if (display_fb16_pixel(&fb, x, y) == c) return true;
+        }
+    }
+    return false;
+}
+
+// Menu on 480 x 320: title bar, logo, version line, key bar with STATUS and MP under F1/F2 only.
+static void test_menu_tft(void) {
+    setup(480, 320);
+    ui_status_poll(&m, 0, true);
+    ui_screens_draw(&scr, &m, &d);
+    TEST_ASSERT_EQ_U32(DISPLAY_GREEN, display_fb16_pixel(&fb, 479, 0));  // title bar
+    TEST_ASSERT(strstr(scr.field[1].text, "console abc1234  pod 0.3.0") != NULL);
+    // logo: bun in the middle, the chip's pins and body left and right of it
+    TEST_ASSERT(has_color(200, 60, 80, 60, DISPLAY_RGB(222, 146, 48)));
+    TEST_ASSERT(has_color(60, 100, 120, 120, DISPLAY_RGB(214, 214, 220)));
+    TEST_ASSERT(has_color(320, 140, 100, 80, DISPLAY_RGB(34, 34, 38)));
+    // key bar: F1 and F2 slots blue, F3 and F4 empty
+    const int y = 320 - UI_SOFTKEY_BAR_H + 6;
+    TEST_ASSERT_EQ_U32(DISPLAY_BLUE, display_fb16_pixel(&fb, 8, y));
+    TEST_ASSERT_EQ_U32(DISPLAY_BLUE, display_fb16_pixel(&fb, 128, y));
+    TEST_ASSERT_EQ_U32(DISPLAY_WHITE, display_fb16_pixel(&fb, 248, y));
+    TEST_ASSERT_EQ_U32(DISPLAY_WHITE, display_fb16_pixel(&fb, 368, y));
+    // nothing changed: nothing redrawn
+    ops = 0;
+    ui_status_poll(&m, UI_STATUS_POLL_US, true);
+    ui_screens_draw(&scr, &m, &d);
+    TEST_ASSERT_EQ_INT(0, ops);
+    // status and mp: only BACK, under F4
+    ui_screens_fkey(&scr, 0);
+    ui_screens_draw(&scr, &m, &d);
+    TEST_ASSERT_EQ_U32(DISPLAY_WHITE, display_fb16_pixel(&fb, 8, y));
+    TEST_ASSERT_EQ_U32(DISPLAY_BLUE, display_fb16_pixel(&fb, 368, y));
+    TEST_ASSERT(
+        !has_color(0, 320 - UI_SOFTKEY_BAR_H + 1, 240, UI_SOFTKEY_BAR_H - 1, DISPLAY_BLACK));
 }
 
 // Bounces shorter than the debounce time are ignored; one press is reported once, on press.
@@ -127,17 +193,20 @@ static void test_button_debounce(void) {
 
 static void test_screen_names(void) {
     ui_screen_t s;
-    TEST_ASSERT(ui_screen_parse("z80", &s) && s == UI_SCREEN_Z80);
-    TEST_ASSERT(ui_screen_parse("home", &s) && s == UI_SCREEN_HOME);
+    TEST_ASSERT(ui_screen_parse("menu", &s) && s == UI_SCREEN_MENU);
+    TEST_ASSERT(ui_screen_parse("status", &s) && s == UI_SCREEN_STATUS);
+    TEST_ASSERT(ui_screen_parse("mp", &s) && s == UI_SCREEN_MP);
+    TEST_ASSERT(ui_screen_parse("z80", &s) && s == UI_SCREEN_MP);       // earlier name
+    TEST_ASSERT(ui_screen_parse("home", &s) && s == UI_SCREEN_STATUS);  // earlier name
     TEST_ASSERT(!ui_screen_parse("x", &s));
-    TEST_ASSERT(strcmp(ui_screen_name(UI_SCREEN_Z80), "z80") == 0);
+    TEST_ASSERT(strcmp(ui_screen_name(UI_SCREEN_MP), "mp") == 0);
 }
 
 // Z80 monitor on 480 x 320: badge green at the top right, pin boxes red (high) on both rows,
 // nothing redrawn when nothing changed, one pin redrawn when one changes.
 static void test_z80_tft(void) {
     setup(480, 320);
-    ui_screens_select(&scr, UI_SCREEN_Z80);
+    ui_screens_select(&scr, UI_SCREEN_MP);
     ui_status_poll(&m, 0, true);
     ui_screens_draw(&scr, &m, &d);
     TEST_ASSERT(ops > 100);
@@ -178,7 +247,7 @@ static void test_z80_tft(void) {
 
 static void test_z80_no_pod(void) {
     setup(480, 320);
-    ui_screens_select(&scr, UI_SCREEN_Z80);
+    ui_screens_select(&scr, UI_SCREEN_MP);
     pod.drop_responses = 1000;
     ui_status_poll(&m, 0, true);
     ui_screens_draw(&scr, &m, &d);
@@ -188,6 +257,7 @@ static void test_z80_no_pod(void) {
 
 static void test_home_tft(void) {
     setup(480, 320);
+    ui_screens_select(&scr, UI_SCREEN_STATUS);
     ui_status_poll(&m, 0, true);
     scr.uptime_s = 3725;
     ui_screens_draw(&scr, &m, &d);
@@ -205,7 +275,7 @@ static void test_home_tft(void) {
 // An 84 x 48 display gets the compact screens.
 static void test_other_sizes(void) {
     setup(480, 320);
-    ui_screens_select(&scr, UI_SCREEN_Z80);
+    ui_screens_select(&scr, UI_SCREEN_MP);
     ui_status_poll(&m, 0, true);
     static uint8_t mbuf[84 * 6];
     static display_mono_t mono;
@@ -213,9 +283,12 @@ static void test_other_sizes(void) {
     ui_screens_draw(&scr, &m, &mono.display);
     TEST_ASSERT(strcmp(scr.field[3].text, "M1 MR IO RD WR") == 0);
     TEST_ASSERT(strcmp(scr.field[4].text, "H  H  H  H  H ") == 0);
-    ui_screens_select(&scr, UI_SCREEN_HOME);
+    ui_screens_select(&scr, UI_SCREEN_STATUS);
     ui_screens_draw(&scr, &m, &mono.display);  // compact status screen
     TEST_ASSERT(display_mono_pixel(&mono, 83, 0));
+    ui_screens_select(&scr, UI_SCREEN_MENU);
+    ui_screens_draw(&scr, &m, &mono.display);  // compact menu, no logo
+    TEST_ASSERT(strcmp(scr.field[1].text, "F1 STATUS     ") == 0);
 }
 
 int main(void) {
@@ -224,6 +297,8 @@ int main(void) {
     RUN_TEST(test_model_polls_details);
     RUN_TEST(test_screen_names);
     RUN_TEST(test_next_screen);
+    RUN_TEST(test_fkeys);
+    RUN_TEST(test_menu_tft);
     RUN_TEST(test_button_debounce);
     RUN_TEST(test_z80_tft);
     RUN_TEST(test_z80_no_pod);

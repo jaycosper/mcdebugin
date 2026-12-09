@@ -131,7 +131,7 @@ endif()
 string(TOUPPER ${MCD_POD_POWER} MCD_POD_POWER_UPPER)
 target_compile_definitions(console PRIVATE MCD_POD_POWER_BOOT=POD_POWER_MODE_${MCD_POD_POWER_UPPER})
 target_link_libraries(console PRIVATE cli pod_bringup pod_cmd pod_client pod_msg crc32_mpeg2
-                      fat_ro fw_update pod_fwup pod_power ui_screens ui_status display ${MCD_DISPLAY_LIBS_${MCD_DISPLAY}})
+                      fat_ro fw_update keypad pod_fwup pod_power ui_screens ui_status display ${MCD_DISPLAY_LIBS_${MCD_DISPLAY}})
 
 add_firmware(blinky ${PROJECT_TOP_DIR}/src/blinky.c)
 

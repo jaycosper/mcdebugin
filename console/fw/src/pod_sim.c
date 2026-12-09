@@ -24,6 +24,7 @@
 #include "demo_pod.h"
 #include "display.h"
 #include "fw_update.h"
+#include "keypad.h"
 #include "mcd_version.h"
 #include "ui_screens.h"
 #include "ui_status.h"
@@ -236,11 +237,24 @@ static bool sim_commands(cli_t *c, int argc, char **argv) {
         if (argc == 2 && ui_screen_parse(argv[1], &sc)) {
             ui_screens_select(&screens, sc);
         } else if (argc != 1) {
-            cli_printf(c, "usage: screen [home|z80]\r\n");
+            cli_printf(c, "usage: screen [menu|status|mp]\r\n");
             c->errors++;
             return true;
         }
         cli_printf(c, "screen %s\r\n", ui_screen_name(screens.screen));
+        return true;
+    }
+    if (strcmp(argv[0], "key") == 0) {
+        keypad_key_t k;
+        if (argc != 2 || !keypad_key_parse(argv[1], &k)) {
+            cli_printf(c, "usage: key F1|F2|F3|F4|0-F|a0-a2|ESC|ENTER\r\n");
+            c->errors++;
+            return true;
+        }
+        if (k >= KEY_F1 && k <= KEY_F4) {
+            ui_screens_fkey(&screens, (int)(k - KEY_F1));
+        }
+        cli_printf(c, "key %s, screen %s\r\n", keypad_key_name(k), ui_screen_name(screens.screen));
         return true;
     }
     if (strcmp(argv[0], "pod") == 0) {
@@ -300,7 +314,8 @@ int main(void) {
         .extra = sim_commands,
         .extra_help =
             "  pod                            fake pod info\r\n"
-            "  screen [home|z80]              select the display screen\r\n"
+            "  screen [menu|status|mp]        select the display screen\r\n"
+            "  key <F1..F4|...>               press a keypad key (F1-F4: the screen's key bar)\r\n"
             "  lcd [ppm <file>]               screen at 84x48, or a 480x320 TFT "
             "image\r\n"
             "  update <file> [check|force]    field update from a package (fake pod's "

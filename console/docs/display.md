@@ -104,14 +104,29 @@ while the pod answers, GET_CLOCK, GET_PINS, GET_TEST_STATUS and GET_IDLE follow 
 all). GET_PINS (command set v0.3) gives each line's level and its *activity*: set if the pod saw
 the line change since the previous GET_PINS (within about the last second), which the screens
 show as *toggling*. Polled every 0.5 s, every change is reported exactly once; a line that
-changed once and stayed reads toggling for one poll. The pod's own bus cycles count too. `screen home|z80` selects what
-`ui_screens_draw()` shows (on the Nucleo, the user button B1 also switches: home → z80 → home,
-debounced 20 ms by `ui_button_update()`):
+changed once and stayed reads toggling for one poll. The pod's own bus cycles count too.
+
+The console starts on `menu`. The function keys F1-F4 sit right under the display; on the TFT a
+bar along the bottom edge (`UI_SOFTKEY_BAR_H`, 26 px) shows what each does on the current screen,
+under the key it belongs to (four equal slots):
+
+| Screen | F1 | F2 | F3 | F4 |
+|--------|----|----|----|----|
+| `menu` | STATUS | MP | | |
+| `status` | | | | BACK (to menu) |
+| `mp` | | | | BACK (to menu) |
+
+`ui_screens_fkey()` acts on a key, `ui_screens_softkey()` gives the labels. The keypad matrix is
+scanned every millisecond (`modules/keypad`, bsp `keypad_hw.c`, debounced 20 ms; F1-F4 are
+column 4 of the matrix, `hw-spec.md` §4 has the bench wiring). From the command line, `key F1`
+presses a key and `screen menu|status|mp` selects a screen (`home` and `z80` still work for status
+and mp). On the Nucleo, the user button B1 also steps through them: menu → status → mp → menu.
 
 | Screen | TFT (≥ 240 px wide) | Small display (e.g. 84 × 48) |
 |--------|---------------------|----------------------|
-| `home` | title bar with link badge; POD (type, firmware, mode, pod link errors since the last bring-up run), TARGET (power, clock source and frequency, losses/glitches, bus A/D and probe, CPU inputs), TEST (kind, state, passes, errors, CRC or first error), IDLE (kick, refresh), LINK (console counters, polls), CONSOLE (firmware, uptime) | the compact `ui_status` screen |
-| `z80` | the sketch of 2026-12-06: CLK frequency top left, link badge top right (LINKED OK / FAKE POD / NO POD / LINK ERR / LINK OFF), a 40-pin DIP (notch left, pin 1 bottom left, pin numbers between the state boxes and the 76 px body, names inside with overbars for active-low pins) with a state box per pin, VCC / MODE / bus / test bottom left, connected board (name, HW, FW) bottom right | title, clock, A/D, M1 MREQ IORQ RD WR states, VCC and mode |
+| `menu` | title bar with link badge, the logo (a hamburger whose patty is a 40-pin DIP, isometric, "McDebugin" in script on the bun, 360 × 250, `tools/make_logo.py` → `ui_logo.c`, drawn as colour runs), console and pod version | McDebugin, F1 STATUS, F2 MP (no logo) |
+| `status` | title bar with link badge; POD (type, firmware, mode, pod link errors since the last bring-up run), TARGET (power, clock source and frequency, losses/glitches, bus A/D and probe, CPU inputs), TEST (kind, state, passes, errors, CRC or first error), IDLE (kick, refresh), LINK (console counters, polls), CONSOLE (firmware, uptime) | the compact `ui_status` screen |
+| `mp` | the sketch of 2026-12-06: CLK frequency top left, link badge top right (LINKED OK / FAKE POD / NO POD / LINK ERR / LINK OFF), a 40-pin DIP (notch left, pin 1 bottom left, pin numbers between the state boxes and the 76 px body, names inside with overbars for active-low pins) with a state box per pin, VCC / MODE / bus / test bottom left, connected board (name, HW, FW) bottom right | title, clock, A/D, M1 MREQ IORQ RD WR states, VCC and mode |
 
 Pin states: **H** red (high, no activity), **L** green (low, no activity), **↕** yellow
 (toggling: activity since the last poll), **?** light grey (no data, or the pod is not answering: stale data is not shown);
@@ -123,7 +138,8 @@ Drawing is incremental: static parts (labels, chip outline) on the first draw af
 only if its text or colours changed, a pin box only if its state changed. Text fields are padded
 to a fixed width, so the old text is always covered.
 
-Preview without hardware: `make sim`, then `screen z80` and `lcd ppm /tmp/z80.ppm` (480 × 320);
+Preview without hardware: `make sim`, then `screen mp` (or `key F2` from the menu) and
+`lcd ppm /tmp/mp.ppm` (480 × 320);
 `lcd` alone draws the 84 × 48 version in the terminal. The screens are laid out for landscape
 480 × 320 only (`lcd rotate 1` or 3 on the ST7796); portrait is not supported.
 
