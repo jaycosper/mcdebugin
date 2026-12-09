@@ -7,6 +7,7 @@ set(MCD_VERSION_HEADER ${MCD_VERSION_DIR}/mcd_version.h)
 
 add_custom_target(version
     COMMAND ${CMAKE_COMMAND} -DOUT=${MCD_VERSION_HEADER} -DSRC_DIR=${PROJECT_TOP_DIR}
+            -DVERSION=${PROJECT_VERSION}
             -P ${SCRIPTS_DIR}/gen-version.cmake
     BYPRODUCTS ${MCD_VERSION_HEADER}
     COMMENT "Generating mcd_version.h"

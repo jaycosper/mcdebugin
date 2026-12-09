@@ -22,6 +22,10 @@
 // z80: pin monitor; "screen" switches), drawn from modules/ui_status, which polls the pod every
 // 0.5 s while the command line is idle. The panel is chosen at build time (MCD_DISPLAY); "lcd"
 // shows and sets its options.
+// Field update (pod/docs/fw-update.md §5): at boot, fw_bank finishes or rolls back a console
+// self-update (watchdog during a new image's first boot, confirmed once the command line runs);
+// then the console waits for the pod's application (the pod's updater boots it ~0.3 s after the
+// FPGA loads). Installing a package needs the microSD reader (not yet); "make sim" runs "update".
 #include <stdio.h>
 #include <string.h>
 
@@ -31,8 +35,10 @@
 #include "crc32_mpeg2.h"
 #include "crc_hw.h"
 #include "demo_pod.h"
+#include "flash_bank_hw.h"
 #include "mcd_version.h"
 #include "pod_bringup.h"
+#include "pod_fwup.h"
 #include "pod_power.h"
 #include "pod_power_hw.h"
 #include "pod_uart.h"
@@ -220,6 +226,7 @@ static void print_totals(const pod_bringup_stats_t *s) {
 // Esc or Ctrl-C stops a waiting test or soak; other type-ahead stays for the command line.
 static bool abort_key(void *ctx) {
     (void)ctx;
+    flash_bank_watchdog_kick();  // polled by every long-running command
     return console_abort_requested();
 }
 
@@ -450,6 +457,48 @@ static bool app_commands(cli_t *c, int argc, char **argv) {
     return true;
 }
 
+// ---- Field update ----
+
+static void report_boot(fw_bank_boot_t b, const fw_bank_trial_t *t) {
+    const char *what = b == FW_BANK_BOOT_TRIAL         ? "first boot (watchdog on)"
+                       : b == FW_BANK_BOOT_ROLLED_BACK ? "did not start: rolled back"
+                       : b == FW_BANK_BOOT_NOT_STARTED ? "was not started by the bootloader"
+                                                       : NULL;
+    if (what == NULL) {
+        return;
+    }
+    console_printf("update: new firmware %lu.%lu.%lu %s, running bank %u\r\n",
+                   (unsigned long)(t->version >> 16 & 0xFFu),
+                   (unsigned long)(t->version >> 8 & 0xFFu), (unsigned long)(t->version & 0xFFu),
+                   what, flash_bank_hw()->active_bank(NULL));
+    error_led(b != FW_BANK_BOOT_TRIAL);
+}
+
+static void delay_kick(void *ctx, uint32_t us) {
+    (void)ctx;
+    bsp_delay_us(us);
+    flash_bank_watchdog_kick();
+}
+
+// After pod power-on: the pod's updater checks its application and boots it (fw-update.md §5.3).
+static void wait_pod_app(void) {
+    if (using_fake || !power.on) {
+        return;
+    }
+    const pod_fwup_ops_t ops = {NULL, delay_kick, NULL, NULL};
+    uint32_t t0 = bsp_now_us();
+    pod_fwup_wait_t w = pod_fwup_wait_app(&cmd, &ops, POD_FWUP_WAIT_LIMIT_US);
+    uint32_t ms = (bsp_now_us() - t0) / 1000u;
+    if (w == POD_FWUP_WAIT_APP) {
+        console_printf("pod application answers after %lu ms\r\n", (unsigned long)ms);
+    } else if (w == POD_FWUP_WAIT_UPDATER) {
+        console_printf("pod: only its updater answers (no valid application): update it\r\n");
+        error_led(true);
+    } else {
+        console_printf("pod: no answer within %lu ms\r\n", (unsigned long)ms);
+    }
+}
+
 static void console_out(void *ctx, const char *s, size_t n) {
     (void)ctx;
     console_write(s, n);
@@ -462,6 +511,9 @@ int main(void) {
     pod_power_hw_init();
     pod_power_init(&power, pod_power_hw());
     bsp_led_set(BSP_LED_BLUE, !bsp_clock_from_hse());
+    fw_bank_trial_t *trial = flash_bank_trial();
+    fw_bank_trial_t trial_copy = *trial;  // fw_bank_boot clears what it reports
+    fw_bank_boot_t boot = fw_bank_boot(flash_bank_hw(), trial);  // resets on a rollback
 
     console_printf("\r\nMcDebugin console %s%s - pod link bring-up, USART6 %lu bit/s, clock %s\r\n",
                    MCD_GIT_SHA, MCD_GIT_DIRTY ? "-dirty" : "", (unsigned long)POD_UART_BAUD,
@@ -470,9 +522,11 @@ int main(void) {
     screen = screen_init();
     ui_screens_init(&screens, MCD_GIT_DIRTY ? MCD_GIT_SHA "+" : MCD_GIT_SHA);
     pod_power_set_mode(&power, MCD_POD_POWER_BOOT);  // on: link + switch, then config wait
+    report_boot(boot, &trial_copy);
     console_printf("pod power %s (mode %s)\r\n", power.on ? "on" : "off",
                    pod_power_mode_str(power.mode));
     select_pod(false);
+    wait_pod_app();
     ui_screens_draw(&screens, &ui, screen);
     run_suite();
 
@@ -495,6 +549,10 @@ int main(void) {
     };
     cli_init(&cli, &io, &cmd);
     cli.link_base = &link_base;
+    if (boot == FW_BANK_BOOT_TRIAL) {
+        fw_bank_confirm(trial);  // got this far: keep the new firmware
+        console_printf("update: new firmware confirmed\r\n");
+    }
     console_printf("type help for commands\r\n");
     cli_prompt(&cli);
 
@@ -504,6 +562,7 @@ int main(void) {
     uint32_t uptime_mark_us = 0;  // TIM2 counts from boot
     uint32_t power_poll_us = bsp_now_us();
     for (;;) {
+        flash_bank_watchdog_kick();
         // the fake pod's time follows real time while idle (background tests, watchdog kicks)
         uint32_t now_us = bsp_now_us();
         if (using_fake && now_us - last_us >= 1000u) {

@@ -10,7 +10,8 @@ _Min_Stack_Size = 0x2000;
 
 MEMORY
 {
-    FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 2048K
+    /* One bank: the other 1 MB holds the next or previous image (fw_bank, field update) */
+    FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 1024K
     RAM   (xrw) : ORIGIN = 0x20000000, LENGTH = 192K
     CCMRAM (rw) : ORIGIN = 0x10000000, LENGTH = 64K
 }
@@ -111,7 +112,8 @@ SECTIONS
         . = ALIGN(8);
     } >RAM
 
-    /* Not initialised by the startup code; not reachable by DMA */
+    /* Not initialised by the startup code; not reachable by DMA. Kept across resets and not used
+       by the system bootloader (which uses SRAM 0x20000000-0x20002FFF): fw_bank's trial record */
     .ccmram (NOLOAD) :
     {
         . = ALIGN(4);
