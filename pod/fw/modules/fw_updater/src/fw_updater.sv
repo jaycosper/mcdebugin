@@ -92,6 +92,7 @@ module fw_updater
         S_RD_DONE,
         S_CRC_DONE,
         S_CM_CRC,
+        S_CM_CHK,      // compare registered (timing: 32-bit compare into the next-state logic)
         S_CM_ERASED,
         S_CM_DONE,
         S_COPY,
@@ -161,6 +162,7 @@ module fw_updater
 
     logic q_len_bad, q_n_bad, q_er_size_bad, q_er_addr_bad, q_wr_addr_bad, q_rd_addr_bad;
     logic q_crc_len_bad, q_crc_addr_bad, q_cm_len_bad, q_boot_bad;
+    logic cm_match;  // COMMIT: slot CRC == p1
 
     logic t_len_bad;
     always_comb begin
@@ -225,6 +227,7 @@ module fw_updater
             q_crc_addr_bad <= 1'b0;
             q_cm_len_bad   <= 1'b0;
             q_boot_bad     <= 1'b0;
+            cm_match       <= 1'b0;
             o_stay         <= 1'b0;
             o_ready        <= 1'b0;
             o_boot         <= 1'b0;
@@ -590,7 +593,11 @@ module fw_updater
 
                 // ── COMMIT: CRC the slot, then write the record ──
                 S_CM_CRC: begin
-                    if (crc_acc != p1) begin
+                    cm_match <= crc_acc == p1;
+                    state    <= S_CM_CHK;
+                end
+                S_CM_CHK: begin
+                    if (!cm_match) begin
                         rsp_err <= 1'b1;
                         rw[0]   <= {16'd0, pFW_ERR_CRC, 8'(ERR_FLASH)};
                         state   <= S_RSPW;

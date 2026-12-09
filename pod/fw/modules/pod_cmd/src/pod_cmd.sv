@@ -258,9 +258,10 @@ module pod_cmd
     // Checks on p1 registered ahead of S_DECODE (timing): p1 is loaded at fetch count 2, three
     // clocks before S_DECODE reads these, and the header (code, len) is stable since S_IDLE.
     // p2 (fetch count 3) likewise, two clocks ahead.
-    // end < base takes two of those clocks, split into bytes.
+    // end < base and end - start + 1 each take two of those clocks.
     logic count_bad_q, end_lt_base_q, wr_len_bad_q, p2_hi_q;
     logic elb_lt_hi, elb_eq_hi, elb_lt_lo;
+    logic [16:0] range_diff_q;  // end - start
     logic [16:0] range_cnt_q;  // RAM_TEST / ROM_CRC: end - start + 1
     always_ff @(posedge i_clk) begin
         count_bad_q   <= count_bad;
@@ -268,7 +269,8 @@ module pod_cmd
         elb_eq_hi     <= p1[15:8] == p0[15:8];
         elb_lt_lo     <= p1[7:0] < p0[7:0];
         end_lt_base_q <= elb_lt_hi || (elb_eq_hi && elb_lt_lo);
-        range_cnt_q   <= 17'(p1[15:0]) - 17'(p0[15:0]) + 17'd1;
+        range_diff_q  <= 17'(p1[15:0]) - 17'(p0[15:0]);
+        range_cnt_q   <= range_diff_q + 17'd1;
         wr_len_bad_q  <= len != wr_len;
         p2_hi_q       <= p2[31:4] != '0;
     end

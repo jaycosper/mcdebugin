@@ -22,7 +22,8 @@ them. Top level `efinix/src/top_efx.sv`, pin plan `efinix/pins_t20f169.csv` (gen
   Z80's 32 output lines fill both halves, so the CPU inputs sit on bank 4A input-only balls and on
   the configuration-strap balls (behind U6, so the straps see the board's strap resistors during
   configuration). With the changes below, 50 signals leave **9 spare balls** (8 side-bank, 1 strap).
-- **Translators (replaces decision 2):** six SN74LVC245A, five fast FPGA pins instead of ten:
+- **Translators (replaces decision 2):** six SN74LVCR2245A (the LVC245A with series resistors built
+  in, decision 5), five fast FPGA pins instead of ten:
 
   | Group | Translators | Signals | Control |
   |-------|-------------|---------|---------|
@@ -90,7 +91,7 @@ them. Top level `efinix/src/top_efx.sv`, pin plan `efinix/pins_t20f169.csv` (gen
                  +--> divider --> FPGA ANAIN1
  GND (pin 29) ---- pod GND
 
- FPGA (3.3 V) <==> U2..U6 SN74LVC245A (VXL)  <==> 33R <==> DIP: D, A, control
+ FPGA (3.3 V) <==> U2..U6 SN74LVCR2245A (VXL, 26R inside) <==> DIP: D, A, control
  FPGA (3.3 V) <==> U7 74LVC1T45 (3.3 V / 5 V) <==> 33R <==> DIP pin 6 (CLK)
 ```
 
@@ -141,9 +142,16 @@ them. Top level `efinix/src/top_efx.sv`, pin plan `efinix/pins_t20f169.csv` (gen
    - **Bleeder: 1 kΩ on VXL.** Target-side pull-ups (below) to 5 V push about 0.2 mA per line back into VXL
      through any LVC245A output driving high, up to about 1.5 mA in total. An LDO can't sink current, so the
      bleeder (3.3 mA) keeps VXL from rising.
-5. **Series resistors, 33 Ω, on every target-side line** (4-element arrays). LVC edges are around 1–2 ns into
-   unterminated 1980s traces; the resistors damp ringing (a ringing CLK or `/WR` is a false edge) and limit
-   current if the pod and a target driver fight. Fitted by default; can be replaced by 0 Ω.
+5. **Series resistors on every target-side line: built into the translators.** LVC edges are around 1–2 ns into
+   unterminated 1980s traces; series resistance damps ringing (a ringing CLK or `/WR` is a false edge) and limits
+   current if the pod and a target driver fight.
+   - The translators are SN74LVCR2245A: pin-compatible with the SN74LVC245A (also in RGY), with an equivalent
+     26 Ω series resistor on every output, A and B, 1.65–3.6 V, inputs to 5.5 V, Ioff ±10 µA (partial power-down),
+     ±12 mA drive (TI SCAS581N).
+   - The CLK translator (74LVC1T45) has none built in, so CLK keeps a discrete 33 Ω.
+   - Changed 2026-12-09 from ten 33 Ω × 4 arrays between the translators and the DIP pins: on the Trion
+     board those arrays added 72 pins and a crossing stage that the 18 mm wide layout could not route
+     (`pod/hw/z80/README.md`, layout).
 6. **Pull-ups to target +5 V:** 10 kΩ on D0–D7 (a read from empty space returns 0xFF instead of a floating
    input), 47 kΩ on `/WAIT` `/INT` `/NMI` `/BUSREQ` `/RESET`. Most boards already have pull-ups on those inputs;
    47 kΩ in parallel is harmless. They are powered by the target, so they can't back-power it.
@@ -205,7 +213,7 @@ them. Top level `efinix/src/top_efx.sv`, pin plan `efinix/pins_t20f169.csv` (gen
 | Ref | Qty | Part | Package | Notes |
 |-----|-----|------|---------|-------|
 | U1 | 1 | Intel MAX 10 10M16SAU169C8G | UBGA-169, 11 x 11 mm, 0.8 mm | FPGA |
-| U2–U6 | 5 | TI SN74LVC245ARGYR | VQFN-20, 4.5 x 3.5 mm | Bus translators (VXL); PW (TSSOP-20) if space allows |
+| U2–U6 | 5 | TI SN74LVCR2245ARGYR | VQFN-20, 4.5 x 3.5 mm | Bus translators (VXL), 26 Ω series resistors built in (decision 5) |
 | U7 | 1 | TI SN74LVC1T45DCKR | SC-70-6 | CLK translator (3.3 V / target 5 V) |
 | U8 | 1 | TI TLV75733PDBVR | SOT-23-5 | Pod 3.3 V, 1 A, from the cable |
 | U9 | 1 | TI TLV70025DDCR | SOT-23-5 | 2.5 V, bank 3 only |
@@ -214,7 +222,7 @@ them. Top level `efinix/src/top_efx.sv`, pin plan `efinix/pins_t20f169.csv` (gen
 | J1 | 1 | JST SM10B-GHS-TB | GH 10-pin, right angle | Cable; see open issue 4 |
 | J2 | – | Tag-Connect TC2050-IDC-NL footprint | – | JTAG, no part |
 | P1 | 2 | 1 x 20 machined-pin male strip, 2.54 mm | through hole | DIP-40 plug, rows 15.24 mm apart |
-| RN1–RN10 | 10 | 33 Ω x 4 array | 0402 x 4 | Series, target side (38 of 40 used) |
+| R | 1 | 33 Ω | 0402 | CLK series resistor (decision 5) |
 | RN11–RN12 | 2 | 10 kΩ x 4 array | 0402 x 4 | D0–D7 pull-ups to target +5 V |
 | RN13–RN14 | 2 | 47 kΩ x 4 array | 0402 x 4 | CPU-input pull-ups (5 used) |
 | R | 2 | 100 Ω 1 % | 0402 | LVDS receive termination |

@@ -1,0 +1,30 @@
+(version 1)
+# JLCPCB multilayer limits (6-layer board) (https://jlcpcb.com/capabilities/pcb-capabilities, read 2026-12-08)
+# on top of the project rules: 0.09 mm track, 0.1 mm pad-to-track, vias >= 0.25/0.15 mm
+# (0.45/0.2 mm is the standard-price via; smaller costs more: the board uses 0.35/0.15 mm for
+# signals and the BGA fan-out, 0.45/0.2 mm for power), 0.2 mm via hole-to-hole.
+
+(rule "JLC SMD pad to pad (different nets) 0.15 mm"
+	(constraint clearance (min 0.15mm))
+	(condition "A.Type == 'Pad' && B.Type == 'Pad' && A.Pad_Type == 'SMD' && B.Pad_Type == 'SMD' && A.Net != B.Net && A.memberOfFootprint != B.memberOfFootprint"))
+
+(rule "JLC via to track 0.1 mm"
+	(constraint clearance (min 0.1mm))
+	(condition "A.Type == 'Via' && B.Type == 'Track'"))
+
+(rule "JLC PTH to track 0.28 mm"
+	(constraint hole_clearance (min 0.28mm))
+	(condition "A.Type == 'Pad' && A.Pad_Type == 'Through-hole' && B.Type == 'Track'"))
+
+(rule "JLC PTH pad hole to hole 0.45 mm"
+	(constraint hole_to_hole (min 0.45mm))
+	(condition "A.Type == 'Pad' && B.Type == 'Pad'"))
+
+(rule "JLC via annular ring 0.1 mm"
+	(constraint annular_width (min 0.1mm))
+	(condition "A.Type == 'Via'"))
+
+(rule "JLC silkscreen to pad 0.15 mm"
+	(layer outer)
+	(constraint silk_clearance (min 0.15mm))
+	(condition "B.Type == 'Pad'"))
