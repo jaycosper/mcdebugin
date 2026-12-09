@@ -86,6 +86,7 @@ module z80_bus
     bus_tstate_t        tstate;
     logic               half_hi;  // in the clock-high half of the T-state
     bus_op_t            op;
+    logic               op_m1;  // op == BUS_M1, registered with op (address mux timing)
     logic        [15:0] addr_q;
     logic        [ 7:0] wdata_q;
     logic        [ 7:0] rdata;
@@ -179,6 +180,7 @@ module z80_bus
             tstate         <= TS_IDLE;
             half_hi        <= 1'b0;
             op             <= BUS_M1;
+            op_m1          <= 1'b1;
             addr_q         <= '0;
             wdata_q        <= '0;
             rdata          <= '0;
@@ -235,6 +237,7 @@ module z80_bus
                 end
                 if (start) begin
                     op         <= pend_op;
+                    op_m1      <= pend_op == BUS_M1;
                     addr_q     <= pend_addr;
                     wdata_q    <= pend_wdata;
                     pend_valid <= 1'b0;
@@ -318,7 +321,7 @@ module z80_bus
     assign o_rfsh_n  = !rfsh;
     assign o_data_oe = oe;
     assign o_data    = wdata_q;
-    assign o_addr    = (op == BUS_M1 && (t3 || t4)) ? {i_ireg, rreg} : addr_q;
+    assign o_addr    = (op_m1 && (t3 || t4)) ? {i_ireg, rreg} : addr_q;
 
 endmodule
 

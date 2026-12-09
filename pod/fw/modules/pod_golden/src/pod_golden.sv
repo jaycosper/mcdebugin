@@ -10,7 +10,7 @@
 module pod_golden
     import protocol_pkg::*;
 #(
-    parameter int pAUTOBOOT   = 25_000_000,   // 200 ms
+    parameter int pAUTOBOOT   = 12_500_000,   // boot window after the checks, 100 ms
     parameter int pFL_TIMEOUT = 375_000_000,  // 3 s
     parameter int pRC_DELAY   = 2048          // response drain before reconfiguration
 ) (

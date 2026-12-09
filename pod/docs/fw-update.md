@@ -42,8 +42,8 @@ At every power-up, and whenever the FPGA reloads image 0, the **updater**:
 
 1. reads the flash JEDEC ID and the commit record;
 2. if the record is valid (magic, CRC vs. ~CRC, length within the slot), CRCs the slot over the recorded length (0.17 s for a T20 image) and compares;
-3. answers commands from then on (≤ ~0.3 s after it starts);
-4. from 0.2 s after start, if the CRC matched and no `FW_*` command has arrived, **boots the application** (reload with image 1).
+3. answers commands from then on; a command that arrived during the checks is held by the link layer and handled now, before the boot decision (its response is up to 0.17 s late);
+4. **boot window:** 100 ms after the checks, if the CRC matched and no `FW_*` command has arrived, **boots the application** (reload with image 1). The updater therefore always answers for at least 100 ms after every start, also after the FPGA fell back from a rejected image, which lets the console tell "rejected" from "no pod".
 
 `GET_STATUS` and `ECHO` do not stop the boot: the console can poll the pod during start-up. Any `FW_*` command does (`FW_ENTER_UPDATER` is the one to use). Every `FW_ERASE` / `FW_WRITE` erases the commit record first, so a partly written slot is never booted; only `FW_COMMIT`, after checking the CRC of what is in the slot, writes a new record.
 
@@ -120,7 +120,7 @@ The `FW_*` commands and the updater's behaviour are frozen: the updater in the f
 5. **Write** the image in 128-byte chunks at 128-byte boundaries: `FW_WRITE` w0 = `0x100000` + offset, w1 = 128 (the last chunk shorter), data. Skip chunks that are all `0xFF` (already erased). Time-out ~10 ms; a lost response can be resent as is.
 6. **Verify.** `FW_CRC` w0 = `0x100000`, w1 = length (time-out 1 s): must equal the entry CRC. On a mismatch, go back to step 4 (once), then stop and report.
 7. **Commit.** `FW_COMMIT` w0 = length, w1 = CRC (time-out 1.5 s). From here on the pod boots the new image at every power-up.
-8. **Boot.** `FW_BOOT` w0 = 1. Then poll `GET_STATUS` every 50 ms with a short time-out. Success: w2 [7:4] = 0 and w0/w1 equal the package entry. If the updater answers instead (w2 [7:4] = 1), the FPGA rejected the image (its own bitstream check) and fell back; report the failure. Allow up to 45 s: a rejected image is retried 6 times before the fallback (AN 010).
+8. **Boot.** `FW_BOOT` w0 = 1. Then poll `GET_STATUS` every 20 ms with a ~5 ms time-out (at least 5 polls land in the updater's 100 ms window after a fallback). Success: w2 [7:4] = 0 and w0/w1 equal the package entry. If the updater answers instead (w2 [7:4] = 1), the FPGA rejected the image (its own bitstream check) and fell back; report the failure. Allow up to 45 s: a rejected image is retried 6 times before the fallback (AN 010).
 
 At 10 Mbit/s a 128-byte `FW_WRITE` is ~0.15 ms on the wire plus ~0.4 ms programming, so a T20 image (5,302 chunks) takes ~3–4 s to write, plus ~1.5 s of erase (typical; up to ~20 s worst case) and 0.2 s of CRC. Show progress: erase, write (percent), verify, boot.
 
@@ -129,7 +129,7 @@ At 10 Mbit/s a 128-byte `FW_WRITE` is ~0.15 ms on the wire plus ~0.4 ms programm
 | Situation | What the console sees | Recovery |
 |-----------|-----------------------|----------|
 | Power or cable lost during erase / write / commit | Pod comes back in the updater (no valid record), stays there | Run 5.2 from step 2 |
-| New application has a bug and never answers | No response after power-up | Switch pod power off ≥ 0.5 s and on (TPS2553), then step 2: the `FW_ENTER_UPDATER` stream catches the updater within its 0.2 s window. Reinstall the same or an older package |
+| New application has a bug and never answers | No response after power-up | Switch pod power off ≥ 0.5 s and on (TPS2553), then step 2: the `FW_ENTER_UPDATER` stream catches the updater during its checks or its 100 ms window. Reinstall the same or an older package |
 | FPGA rejects the image (bad bitstream with a good CRC, e.g. a T13 image on a T20) | After `FW_BOOT`, the updater answers again after up to ~41 s; at every power-up the pod then retries the image for up to ~41 s before the updater window | Step 2 during the window, then reinstall a correct image |
 | Console update failed | Console runs the old bank | Re-run from 5.1 |
 | Updater (golden) corrupted | Nothing answers, ever | Not possible in the field (never written); factory reprogramming |
