@@ -5,6 +5,10 @@
 // the board); Ctrl-C discards the line, Ctrl-D or "quit" exits, and Esc or Ctrl-C stops a waiting
 // test. With input from a pipe or file the lines are run in order, e.g.
 //   printf 'rd 0 40\nromcrc 0 1fff 1\n' | _build/host/pod_sim
+//
+// "update <file>" runs the field update (modules/fw_update) from a package file (tools/
+// make_update_pkg.py) against the fake pod's updater model and configuration flash; the console
+// entry is only reported (no flash banks here). Simulated time, so it takes no real time.
 #define _POSIX_C_SOURCE 200809L  // clock_gettime, poll
 
 #include <poll.h>
@@ -19,6 +23,8 @@
 #include "crc32_mpeg2.h"
 #include "demo_pod.h"
 #include "display.h"
+#include "fw_update.h"
+#include "mcd_version.h"
 #include "ui_screens.h"
 #include "ui_status.h"
 
@@ -142,7 +148,81 @@ static bool key_pressed(void *ctx) {
     return false;
 }
 
+// ---- update <file> [check|force] ----
+
+static uint8_t pod_flash[POD_FW_FLASH_SIZE];
+
+// The fake pod gets a configuration flash on first use: a small application reporting the
+// demo pod's status words.
+static void fake_pod_flash(void) {
+    if (pod.fw.flash != NULL) {
+        return;
+    }
+    static uint8_t img[4096];
+    memset(img, 0x3C, sizeof img);
+    const uint32_t w0 = 1u | (0u << 8) | (1u << 16), w1 = 0x0000000Fu;  // Z80 pod 0.1.0
+    for (int i = 0; i < 4; i++) {
+        img[i] = (uint8_t)(w0 >> (8 * i));
+        img[4 + i] = (uint8_t)(w1 >> (8 * i));
+    }
+    fake_pod_fw_factory(&pod, pod_flash, img, sizeof img);
+    fake_pod_power(&pod, true);
+    fake_pod_advance(&pod, 1500000u);  // through the updater's boot window
+}
+
+static bool file_read(void *ctx, uint32_t off, void *buf, uint32_t n) {
+    FILE *f = ctx;
+    return fseek(f, (long)off, SEEK_SET) == 0 && fread(buf, 1, n, f) == n;
+}
+
+static void sim_delay(void *ctx, uint32_t us) { fake_pod_advance(ctx, us); }
+static void sim_power(void *ctx, bool on) { fake_pod_power(ctx, on); }
+
+static void cli_write(void *ctx, const char *s, size_t n) { cli_printf(ctx, "%.*s", (int)n, s); }
+
+static void update_command(cli_t *c, int argc, char **argv) {
+    bool check = argc == 3 && strcmp(argv[2], "check") == 0;
+    bool force = argc == 3 && strcmp(argv[2], "force") == 0;
+    if (argc < 2 || argc > 3 || (argc == 3 && !check && !force)) {
+        cli_printf(c, "usage: update <package file> [check|force]\r\n");
+        c->errors++;
+        return;
+    }
+    FILE *f = fopen(argv[1], "rb");
+    if (f == NULL) {
+        cli_printf(c, "cannot open %s\r\n", argv[1]);
+        c->errors++;
+        return;
+    }
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fw_pkg_reader_t rd = {f, size > 0 ? (uint32_t)size : 0u, file_read};
+    fake_pod_flash();
+    const pod_fwup_ops_t ops = {&pod, sim_delay, sim_power, NULL};
+    const fw_update_cfg_t cfg = {
+        .pkg = &rd,
+        .cmd = c->cmd,
+        .pod_ops = &ops,
+        .console_version =
+            FW_PKG_VERSION(MCD_FW_VERSION_MAJOR, MCD_FW_VERSION_MINOR, MCD_FW_VERSION_PATCH),
+        .console_git_id = MCD_GIT_ID,
+        .force = force,
+        .check_only = check,
+        .ctx = c,
+        .write = cli_write,
+    };
+    fw_update_result_t r = fw_update_run(&cfg);
+    fclose(f);
+    if (r != FW_UPDATE_DONE && r != FW_UPDATE_NOTHING) {
+        c->errors++;
+    }
+}
+
 static bool sim_commands(cli_t *c, int argc, char **argv) {
+    if (strcmp(argv[0], "update") == 0) {
+        update_command(c, argc, argv);
+        return true;
+    }
     if (strcmp(argv[0], "quit") == 0 || strcmp(argv[0], "exit") == 0) {
         quit = true;
         return true;
@@ -222,7 +302,9 @@ int main(void) {
             "  pod                            fake pod info\r\n"
             "  screen [home|z80]              select the display screen\r\n"
             "  lcd [ppm <file>]               screen at 84x48, or a 480x320 TFT "
-            "image\r\n" DEMO_POD_HELP "  quit                           exit (or Ctrl-D)\r\n",
+            "image\r\n"
+            "  update <file> [check|force]    field update from a package (fake pod's "
+            "flash)\r\n" DEMO_POD_HELP "  quit                           exit (or Ctrl-D)\r\n",
     };
     cli_init(&cli, &io, &cmd);
 

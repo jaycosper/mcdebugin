@@ -24,6 +24,7 @@ directly, never copied or edited here.
 | `test/support/` | `mcd_test.h` (unit-test harness), `fake_pod` (pod link model for host tests) |
 | `prj/sources.cmake` | module list: a module is only built/tested once listed here |
 | `scripts/` | CMake helpers, ARM toolchain file, CMSIS fetch, version header generator |
+| `tools/` | `make_update_pkg.py`: writes and lists field update packages |
 
 Modules:
 
@@ -40,6 +41,10 @@ Modules:
 | `st7796` | 3.5" ST7796S TFT driver (480 × 320, RGB565, direct drawing) on a `display_bus_t` |
 | `ui_status` | display model: polls the pod every 0.5 s (status, clock, pins ×8, test, idle); compact status screen |
 | `ui_screens` | screens on any `display_t`: home (all status) and z80 (DIP-40 pin monitor), incremental redraw |
+| `fw_pkg` | field update package `MCDEBUG.UPD` reader: header, entries, file and entry CRCs, chunked reads |
+| `pod_fwup` | pod field update over the `FW_*` commands (fw-update.md §5.2/§5.3), start-up wait for the pod application |
+| `fw_bank` | console self-update on the STM32F42x's two flash banks: install into the inactive bank, BFB2, trial boot, rollback |
+| `fw_update` | the whole update from a package: check, console (`fw_bank`), then pod (`pod_fwup`), text progress |
 
 Modules have no hardware dependencies: the CRC is passed in as a function and the UART is
 reached through `pod_transport_t` (`pod_client.h`). So they are unit-tested on the host against
@@ -79,6 +84,54 @@ missing). The first target configure clones CMSIS 5.9.0 and ST `cmsis_device_f4`
 ```sh
 sudo apt install cmake ninja-build gcc-arm-none-eabi libnewlib-arm-none-eabi openocd clang-format cppcheck
 ```
+
+## Field update
+
+Design: `../../pod/docs/fw-update.md` (package format §4, console sequence §5). One package file,
+`MCDEBUG.UPD`, holds the console firmware and the pod application image:
+
+```sh
+tools/make_update_pkg.py -o MCDEBUG.UPD --console _build/target/console.bin \
+    --pod ../../pod/fw/efinix/outflow/pod_t20_app.bin   # manifest: pod_t20_app.json beside it
+tools/make_update_pkg.py --list MCDEBUG.UPD            # entries, versions, CRC check
+```
+
+The console entry's version is the CMake `project()` version (`CMakeLists.txt`) plus the git id
+from `mcd_version.h` (`_build/target/generated/`, found next to the binary's build tree; or
+`--console-version-header`). Bump the project version for every release: the console updates
+itself whenever the version or git id differs.
+
+Sequence (`fw_update`): check the whole package (file and entry CRCs; nothing is changed on an
+error), then the console, then the pod:
+
+- **Console** (`fw_bank`, `bsp/.../flash_bank_hw.c`). The image is linked for 0x08000000 and limited
+  to one 1 MB bank. The running bank is always the one at 0x08000000: with option bit BFB2 = 1, the
+  system bootloader boots Bank 2 if its first word is a stack pointer in SRAM (else Bank 1) and
+  sets the bank swap (SYSCFG UFB_MODE) for it (AN2606, figure 53). Install: erase the inactive
+  bank's sectors, program it (the first 8 bytes last, so a cut-short image never boots), check its
+  CRC from flash, write a trial record into CCM RAM (kept across a reset; the bootloader only uses
+  SRAM 0x20000000-0x20002FFF), set BFB2 to the new bank, reset. First boot of the new image: the
+  independent watchdog (~33 s) runs; reaching the command line confirms the image. A second boot
+  without a confirm sets BFB2 back and resets into the old image, which reports the rollback.
+- **Pod** (`pod_fwup`): §5.2 exactly (the `FW_*` commands are frozen), with the §5.3 recovery
+  (pod power off 0.5 s and on, then the `FW_ENTER_UPDATER` stream), progress per phase. The
+  `GET_STATUS` poll after `FW_BOOT` is every 20 ms so it lands in the updater's 100 ms window after
+  a fallback.
+
+At start-up the console polls `GET_STATUS` until the pod's application answers (`pod_fwup_wait_app`,
+up to 3 s; normally ~0.3 s after the FPGA loads, as the updater checks the application first) and
+says so if only the updater answers (no valid application: update the pod).
+
+Status: host-tested (`test_fw_pkg`, `test_pod_fwup` and `test_fw_update` against `fake_pod`'s
+updater and configuration-flash model, `test_fw_bank` against a model of the two banks and the
+bootloader's choice). In `make sim`, `update <file> [check|force]` runs the whole update against the
+fake pod. On the board, the boot side runs (trial, rollback, watchdog, start-up wait), but there is
+no package source yet: installing needs the microSD reader (SDIO + FAT), which is not written. The
+flash driver has not run on a board yet.
+
+Note for probe flashing: after an update into Bank 2, BFB2 = 1 and the bootloader picks the bank
+at every reset, so a probe-flashed image may not be the one that runs (not checked yet). Clear
+BFB2 first (STM32CubeProgrammer: `STM32_Programmer_CLI -c port=SWD -ob BFB2=0`).
 
 ## Nucleo-F429ZI bring-up
 

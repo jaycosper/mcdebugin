@@ -73,6 +73,46 @@ typedef struct {
     uint32_t n_last, windows;
 } fake_pod_sig_t;
 
+// Field firmware update model (pod/docs/fw-update.md, pod-commands.md §9a): the Trion pod's
+// configuration flash, the updater (golden image) and its boot policy, FPGA reloads (the link is
+// silent while the FPGA loads) and the pod's power. With flash == NULL the pod is a MAX 10 build:
+// FW_ENTER_UPDATER -> NOT_IMPL. The running application reports the version words stored in the
+// first 8 bytes of the image it was booted from (LSB first: GET_STATUS w0, w1); test images put
+// them there.
+typedef struct {
+    uint8_t *flash;  // POD_FW_FLASH_SIZE bytes owned by the test, or NULL
+    uint8_t image;   // POD_IMAGE_APP or POD_IMAGE_UPDATER, once loaded
+    bool powered;    // default true
+    bool loading;    // FPGA configuration in progress: no answers
+    uint8_t loading_image;
+    uint32_t load_done_at;
+    uint32_t answer_at;       // updater: checks done, answers from here
+    uint32_t boot_at;         // updater: automatic boot from here, if armed and not kept
+    bool boot_armed;          // updater: record valid and slot CRC matched at start
+    bool kept;                // updater: a FW_* command arrived
+    bool img_ok;              // FW_INFO w3 bit 1
+    uint32_t app_w0, app_w1;  // GET_STATUS w0/w1 of the running application
+    uint32_t upd_w0, upd_w1;  // ... and of the updater
+
+    // timing, us
+    uint32_t load_us;  // FPGA configuration (default 300 ms)
+    // Updater start-up checks: CRC of the committed image at 256 ns per byte (0.174 s for a
+    // 678,650-byte image), under 1 ms without a valid record. A FW_* command received meanwhile
+    // is handled after them and keeps the updater.
+    uint32_t window_us;  // boot window after the checks (default 100 ms)
+    uint32_t reject_us;  // a rejected image falls back to the updater after this (default 2 s)
+
+    // faults
+    bool app_dead;           // the application never answers
+    bool reject_image;       // the FPGA rejects application images (bad bitstream)
+    unsigned erase_fail;     // next erases fail: ERR_FLASH 2
+    unsigned write_corrupt;  // next writes program one bit wrong (CRC mismatch later)
+    unsigned enter_ignored;  // the application drops the next FW_ENTER_UPDATER commands
+
+    // counts
+    unsigned erases_4k, erases_64k, writes, power_cycles, boots;
+} fake_pod_fw_t;
+
 typedef struct {
     // simulated clock
     uint32_t now;
@@ -127,6 +167,8 @@ typedef struct {
 
     fake_pod_sig_t sig;
 
+    fake_pod_fw_t fw;
+
     // pod state
     uint8_t mode;
     uint32_t clock_cfg[3];
@@ -162,5 +204,13 @@ void fake_pod_run_test(fake_pod_t *p, unsigned n);
 // Let us microseconds of simulated time pass (background tests and idle kicks run), as each
 // now_us() call does for tick_us. Interactive hosts call it with real elapsed time while idle.
 void fake_pod_advance(fake_pod_t *p, uint32_t us);
+
+// Give the pod a configuration flash (POD_FW_FLASH_SIZE bytes) holding the image as its committed
+// application (factory state), and run that application. flash == NULL: a MAX 10 pod.
+void fake_pod_fw_factory(fake_pod_t *p, uint8_t *flash, const uint8_t *image, uint32_t len);
+
+// Pod power (the console's TPS2553): off drops everything; on loads the updater, which then
+// follows its boot policy.
+void fake_pod_power(fake_pod_t *p, bool on);
 
 #endif  // FAKE_POD_H

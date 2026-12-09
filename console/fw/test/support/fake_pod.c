@@ -400,6 +400,233 @@ static void test_status_words(const fake_pod_t *p, uint32_t *w) {
     w[7] = POD_BS_INTERNAL;
 }
 
+// ---- Field update model (pod-commands.md §9a, fw_updater.sv) ----
+
+static uint32_t fw_le32(const uint8_t *b) {
+    return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+}
+
+static void fw_put32(uint8_t *b, uint32_t v) {
+    for (int i = 0; i < 4; i++) b[i] = (uint8_t)(v >> (8 * i));
+}
+
+static bool time_reached(const fake_pod_t *p, uint32_t t) { return (int32_t)(p->now - t) >= 0; }
+
+// Commit record: valid if magic, ~CRC and length check out.
+static bool fw_record(const fake_pod_t *p, uint32_t *len, uint32_t *crc) {
+    const uint8_t *r = p->fw.flash + POD_FW_REC_ADDR;
+    *len = fw_le32(r + 4);
+    *crc = fw_le32(r + 8);
+    return fw_le32(r) == POD_FW_REC_MAGIC && fw_le32(r + 12) == (*crc ^ 0xFFFFFFFFu) && *len > 0u &&
+           *len <= POD_FW_SLOT_SIZE;
+}
+
+static bool fw_record_blank(const fake_pod_t *p) {
+    for (uint32_t i = 0; i < POD_FW_SECTOR; i++)
+        if (p->fw.flash[POD_FW_REC_ADDR + i] != 0xFFu) return false;
+    return true;
+}
+
+static void fw_erase_record(fake_pod_t *p) {
+    memset(p->fw.flash + POD_FW_REC_ADDR, 0xFF, POD_FW_SECTOR);
+    p->fw.img_ok = false;
+}
+
+// Start an FPGA reload (CONFIG): silent until the image is loaded.
+static void fw_load(fake_pod_t *p, uint8_t image) {
+    fake_pod_fw_t *f = &p->fw;
+    f->loading = true;
+    f->loading_image = image;
+    f->load_done_at = p->now + f->load_us;
+    if (image == POD_IMAGE_APP && f->reject_image) {  // retried, then the fallback to image 0
+        f->loading_image = POD_IMAGE_UPDATER;
+        f->load_done_at = p->now + f->reject_us;
+    }
+    p->q_count = 0;  // nothing more comes out of the old design
+}
+
+static void fw_tick(fake_pod_t *p) {
+    fake_pod_fw_t *f = &p->fw;
+    if (!f->flash || !f->powered) return;
+    if (f->loading && time_reached(p, f->load_done_at)) {
+        f->loading = false;
+        f->image = f->loading_image;
+        if (f->image == POD_IMAGE_UPDATER) {
+            uint32_t len, crc;
+            f->img_ok = fw_record(p, &len, &crc) &&
+                        pod_fw_crc(POD_CRC_INIT, f->flash + POD_FW_SLOT_BASE, len) == crc;
+            f->kept = false;
+            f->boot_armed = f->img_ok;
+            uint32_t check_us = f->img_ok ? (uint32_t)((uint64_t)len * 32u / 125u) : 1000u;
+            f->answer_at = p->now + check_us;
+            f->boot_at = f->answer_at + f->window_us;
+        } else {
+            f->app_w0 = fw_le32(f->flash + POD_FW_SLOT_BASE);
+            f->app_w1 = fw_le32(f->flash + POD_FW_SLOT_BASE + 4u);
+            f->boots++;
+            p->mode = POD_MODE_TEST;
+        }
+    }
+    if (!f->loading && f->image == POD_IMAGE_UPDATER && f->boot_armed && !f->kept &&
+        time_reached(p, f->boot_at) && time_reached(p, f->answer_at)) {
+        fw_load(p, POD_IMAGE_APP);
+    }
+}
+
+// True while the pod cannot answer: off, loading, updater checks, or a dead application.
+static bool fw_silent(fake_pod_t *p) {
+    fake_pod_fw_t *f = &p->fw;
+    if (!f->flash) return false;
+    if (!f->powered || f->loading) return true;
+    if (f->image == POD_IMAGE_UPDATER) return !time_reached(p, f->answer_at);
+    return f->app_dead;
+}
+
+void fake_pod_fw_factory(fake_pod_t *p, uint8_t *flash, const uint8_t *image, uint32_t len) {
+    fake_pod_fw_t *f = &p->fw;
+    f->flash = flash;
+    if (!flash) return;
+    memset(flash, 0xFF, POD_FW_FLASH_SIZE);
+    memset(flash, 0xA5, 4096);  // something for the updater image
+    memcpy(flash + POD_FW_SLOT_BASE, image, len);
+    uint32_t crc = pod_fw_crc(POD_CRC_INIT, image, len);
+    uint8_t *r = flash + POD_FW_REC_ADDR;
+    fw_put32(r, POD_FW_REC_MAGIC);
+    fw_put32(r + 4, len);
+    fw_put32(r + 8, crc);
+    fw_put32(r + 12, crc ^ 0xFFFFFFFFu);
+    f->image = POD_IMAGE_APP;
+    f->img_ok = true;
+    f->app_w0 = fw_le32(image);
+    f->app_w1 = fw_le32(image + 4);
+}
+
+void fake_pod_power(fake_pod_t *p, bool on) {
+    fake_pod_fw_t *f = &p->fw;
+    if (on == f->powered) return;
+    f->powered = on;
+    p->q_count = 0;
+    if (on) {
+        f->power_cycles++;
+        if (f->flash) fw_load(p, POD_IMAGE_UPDATER);
+        p->mode = POD_MODE_TEST;
+    }
+}
+
+static size_t error_rsp(uint32_t *rsp, const pod_hdr_t *h, uint8_t err, uint8_t detail);
+static size_t ok_rsp(uint32_t *rsp, const pod_hdr_t *h, const uint32_t *w, uint8_t len);
+
+static bool fw_in_slot(uint32_t a, uint32_t n) {
+    return a >= POD_FW_SLOT_BASE && a <= POD_FW_REC_ADDR && n <= POD_FW_REC_ADDR - a;
+}
+
+// FW_* commands (0x50-0x57).
+static size_t fw_execute(fake_pod_t *p, const pod_hdr_t *h, const uint32_t *cw, uint32_t *rsp) {
+    fake_pod_fw_t *f = &p->fw;
+    uint8_t code = h->code;
+    uint8_t len = h->len_words;
+    uint32_t w[POD_MAX_PAYLOAD_WORDS] = {0};
+    static const int8_t exp_len[8] = {0, 0, 2, 2, 2, 2, 2, 1};
+    int exp = exp_len[code - POD_CMD_FW_ENTER_UPDATER];
+    if (!f->flash)
+        return error_rsp(
+            rsp, h, code == POD_CMD_FW_ENTER_UPDATER ? POD_ERR_NOT_IMPL : POD_ERR_WRONG_MODE, 0);
+    if (code == POD_CMD_FW_WRITE ? len < exp : len != exp)
+        return error_rsp(rsp, h, POD_ERR_BAD_LENGTH, 0);
+    if (f->image == POD_IMAGE_APP) {
+        if (code != POD_CMD_FW_ENTER_UPDATER) return error_rsp(rsp, h, POD_ERR_WRONG_MODE, 0);
+        if (p->mode != POD_MODE_TEST) return error_rsp(rsp, h, POD_ERR_WRONG_MODE, 0);
+        if (p->test.busy) return error_rsp(rsp, h, POD_ERR_BUSY, 0);
+        fw_load(p, POD_IMAGE_UPDATER);
+        return ok_rsp(rsp, h, w, 0);
+    }
+    f->kept = true;  // any FW_* command stops the automatic boot
+    switch (code) {
+        case POD_CMD_FW_ENTER_UPDATER: return ok_rsp(rsp, h, w, 0);
+        case POD_CMD_FW_INFO: {
+            uint32_t rlen, rcrc;
+            bool valid = fw_record(p, &rlen, &rcrc);
+            w[0] = 0xEF4015u;
+            w[1] = POD_FW_SLOT_BASE;
+            w[2] = POD_FW_SLOT_SIZE;
+            w[3] = (valid ? POD_FWI_REC_VALID : 0u) | (f->img_ok ? POD_FWI_IMAGE_OK : 0u) |
+                   POD_FWI_RECONFIG_ERR | (fw_record_blank(p) ? POD_FWI_REC_BLANK : 0u);
+            w[4] = valid ? rlen : 0u;
+            w[5] = valid ? rcrc : 0u;
+            return ok_rsp(rsp, h, w, 6);
+        }
+        case POD_CMD_FW_ERASE: {
+            uint32_t a = cw[0], n = cw[1];
+            if (n != POD_FW_SECTOR && n != POD_FW_BLOCK)
+                return error_rsp(rsp, h, POD_ERR_BAD_PARAM, 1);
+            if ((a & (n - 1u)) != 0u || !fw_in_slot(a, n))
+                return error_rsp(rsp, h, POD_ERR_BAD_PARAM, 0);
+            if (f->erase_fail) {
+                f->erase_fail--;
+                return error_rsp(rsp, h, POD_ERR_FLASH, POD_FW_ERR_TIMEOUT);
+            }
+            fw_erase_record(p);
+            memset(f->flash + a, 0xFF, n);
+            if (n == POD_FW_SECTOR)
+                f->erases_4k++;
+            else
+                f->erases_64k++;
+            return ok_rsp(rsp, h, w, 0);
+        }
+        case POD_CMD_FW_WRITE: {
+            uint32_t a = cw[0], n = cw[1];
+            if (n == 0u || n > 128u) return error_rsp(rsp, h, POD_ERR_BAD_PARAM, 1);
+            if (len != 2u + (n + 3u) / 4u) return error_rsp(rsp, h, POD_ERR_BAD_LENGTH, 0);
+            if (!fw_in_slot(a, n) || (a & 0xFFu) + n > POD_FW_PAGE)
+                return error_rsp(rsp, h, POD_ERR_BAD_PARAM, 0);
+            fw_erase_record(p);
+            const uint8_t *d = (const uint8_t *)&cw[2];
+            for (uint32_t i = 0; i < n; i++) f->flash[a + i] &= d[i];  // NOR: program clears bits
+            if (f->write_corrupt) {
+                f->write_corrupt--;
+                f->flash[a] ^= 0x01u;
+            }
+            f->writes++;
+            return ok_rsp(rsp, h, w, 0);
+        }
+        case POD_CMD_FW_READ: {
+            uint32_t a = cw[0], n = cw[1];
+            if (n == 0u || n > 128u) return error_rsp(rsp, h, POD_ERR_BAD_PARAM, 1);
+            if (a > POD_FW_FLASH_SIZE || n > POD_FW_FLASH_SIZE - a)
+                return error_rsp(rsp, h, POD_ERR_BAD_PARAM, 0);
+            memcpy(w, f->flash + a, n);
+            return ok_rsp(rsp, h, w, (uint8_t)((n + 3u) / 4u));
+        }
+        case POD_CMD_FW_CRC: {
+            uint32_t a = cw[0], n = cw[1];
+            if (n == 0u || n > POD_FW_FLASH_SIZE) return error_rsp(rsp, h, POD_ERR_BAD_PARAM, 1);
+            if (a > POD_FW_FLASH_SIZE || n > POD_FW_FLASH_SIZE - a)
+                return error_rsp(rsp, h, POD_ERR_BAD_PARAM, 0);
+            w[0] = pod_fw_crc(POD_CRC_INIT, f->flash + a, n);
+            return ok_rsp(rsp, h, w, 1);
+        }
+        case POD_CMD_FW_COMMIT: {
+            uint32_t n = cw[0];
+            if (n == 0u || n > POD_FW_SLOT_SIZE) return error_rsp(rsp, h, POD_ERR_BAD_PARAM, 0);
+            if (pod_fw_crc(POD_CRC_INIT, f->flash + POD_FW_SLOT_BASE, n) != cw[1])
+                return error_rsp(rsp, h, POD_ERR_FLASH, POD_FW_ERR_CRC);
+            fw_erase_record(p);
+            uint8_t *r = f->flash + POD_FW_REC_ADDR;
+            fw_put32(r, POD_FW_REC_MAGIC);
+            fw_put32(r + 4, n);
+            fw_put32(r + 8, cw[1]);
+            fw_put32(r + 12, cw[1] ^ 0xFFFFFFFFu);
+            f->img_ok = true;
+            return ok_rsp(rsp, h, w, 0);
+        }
+        default:  // FW_BOOT
+            if (cw[0] != 1u) return error_rsp(rsp, h, POD_ERR_BAD_PARAM, 0);
+            if (!f->img_ok) return error_rsp(rsp, h, POD_ERR_FLASH, POD_FW_ERR_NO_IMAGE);
+            fw_load(p, POD_IMAGE_APP);
+            return ok_rsp(rsp, h, w, 0);
+    }
+}
+
 // ---- Command model (protocol/pod-commands.md v0.2, check order as in pod_cmd.sv) ----
 
 static size_t error_rsp(uint32_t *rsp, const pod_hdr_t *h, uint8_t err, uint8_t detail) {
@@ -448,6 +675,13 @@ static size_t execute(fake_pod_t *p, const pod_hdr_t *h, const uint32_t *cw, uin
     uint8_t len = h->len_words;
     if (code == POD_CMD_ECHO) {
         return ok_rsp(rsp, h, cw, len);
+    }
+    if (code >= POD_CMD_FW_ENTER_UPDATER && code <= POD_CMD_FW_BOOT) {
+        return fw_execute(p, h, cw, rsp);
+    }
+    bool updater = p->fw.flash && p->fw.image == POD_IMAGE_UPDATER;
+    if (updater && code != POD_CMD_GET_STATUS && code != POD_CMD_GET_MODE) {
+        return error_rsp(rsp, h, POD_ERR_WRONG_MODE, 0);
     }
     int exp = expected_len(code);
     if (exp < 0) {
@@ -524,15 +758,18 @@ static size_t execute(fake_pod_t *p, const pod_hdr_t *h, const uint32_t *cw, uin
     }
     switch (code) {
         case POD_CMD_GET_STATUS:
-            w[0] = 1u | (0u << 8) | (3u << 16) | (0u << 24);  // Z80, firmware 0.3.0
-            w[1] = 0;
-            w[2] = p->mode | POD_ST_CLK_INTERNAL | (p->test.busy ? POD_ST_TEST_RUNNING : 0u) |
+            w[0] = updater ? p->fw.upd_w0 : p->fw.app_w0;
+            w[1] = updater ? p->fw.upd_w1 : p->fw.app_w1;
+            w[2] = (updater ? (POD_MODE_UPDATE | (POD_IMAGE_UPDATER << 4)) : p->mode) |
+                   POD_ST_CLK_INTERNAL | (p->test.busy ? POD_ST_TEST_RUNNING : 0u) |
                    (p->tgt_power ? POD_ST_TGT_POWER : 0u) | ((uint32_t)p->tgt_mv << 16);
             // w3: 7:0 UART framing errors (none here), 15:8 commands dropped (CRC, header,
             // truncated), 23:16 responses dropped (none)
             w[3] = ((p->rx_crc_errors + p->rx_dropped) & 0xFFu) << 8;
             return ok_rsp(rsp, h, w, 4);
-        case POD_CMD_GET_MODE: w[0] = p->mode; return ok_rsp(rsp, h, w, 1);
+        case POD_CMD_GET_MODE:
+            w[0] = updater ? POD_MODE_UPDATE : p->mode;
+            return ok_rsp(rsp, h, w, 1);
         case POD_CMD_SET_MODE: {
             uint32_t m = cw[0] & 0xFu;
             if (m == POD_MODE_RUN) return error_rsp(rsp, h, POD_ERR_NOT_IMPL, 0);
@@ -607,6 +844,21 @@ static bool fake_send(void *ctx, const uint32_t *words, size_t nwords) {
     p->last_rx_bytes = nbytes;
     memcpy(p->last_rx, words, nbytes);
 
+    fw_tick(p);
+    if (fw_silent(p)) {
+        // The updater's link receives during its start-up checks and handles the held command
+        // afterwards, before its boot decision: a FW_* command then keeps it (its late response
+        // is not modelled; the console has timed out by then).
+        fake_pod_fw_t *f = &p->fw;
+        pod_hdr_t hh;
+        if (f->powered && !f->loading && f->image == POD_IMAGE_UPDATER &&
+            pod_msg_decode(words, nbytes, crc32_mpeg2_words, &hh) == POD_RES_OK &&
+            hh.code >= POD_CMD_FW_ENTER_UPDATER && hh.code <= POD_CMD_FW_BOOT) {
+            f->kept = true;
+        }
+        return true;  // nobody answers now
+    }
+
     if (p->drop_commands) {
         p->drop_commands--;
         return true;
@@ -625,6 +877,11 @@ static bool fake_send(void *ctx, const uint32_t *words, size_t nwords) {
         return true;
     }
     p->rx_good++;
+    if (h.code == POD_CMD_FW_ENTER_UPDATER && p->fw.enter_ignored && p->fw.flash &&
+        p->fw.image == POD_IMAGE_APP) {
+        p->fw.enter_ignored--;
+        return true;
+    }
 
     uint32_t rsp[POD_MSG_MAX_WORDS];
     size_t n = execute(p, &h, words + 1, rsp);
@@ -683,6 +940,7 @@ void fake_pod_advance(fake_pod_t *p, uint32_t us) {
     p->now += us;
     fake_pod_run_test(p, us * p->test_cycles_per_us);
     idle_tick(p, us);
+    fw_tick(p);
 }
 
 static uint32_t fake_now_us(void *ctx) {
@@ -704,6 +962,13 @@ void fake_pod_init(fake_pod_t *p) {
     p->test_cycles_per_us = 1;
     p->tick_us = 1;
     p->response_delay_us = 20;
+    p->fw.powered = true;
+    p->fw.app_w0 = 1u | (0u << 8) | (3u << 16) | (0u << 24);  // Z80, firmware 0.3.0
+    p->fw.upd_w0 = 1u | (0u << 8) | (5u << 16) | (0u << 24);  // updater 0.5.0
+    p->fw.upd_w1 = 0x1234560u;
+    p->fw.load_us = 300000u;
+    p->fw.window_us = 100000u;
+    p->fw.reject_us = 2000000u;
     p->transport = (pod_transport_t){
         .ctx = p,
         .send = fake_send,

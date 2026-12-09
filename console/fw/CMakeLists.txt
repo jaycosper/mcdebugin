@@ -4,7 +4,8 @@ cmake_minimum_required(VERSION 3.22)
 #   _build/host    native compiler, unit tests (MCD_PLATFORM=host)
 #   _build/target  arm-none-eabi via scripts/toolchain-arm-none-eabi.cmake (MCD_PLATFORM from
 #                  the toolchain file, nucleo_f429zi for now): firmware image
-project(mcdebugin_console LANGUAGES C)
+# Console firmware version (fw update packages, pod/docs/fw-update.md §4): raise it for a release.
+project(mcdebugin_console VERSION 0.1.0 LANGUAGES C)
 
 set(PROJECT_TOP_DIR ${CMAKE_CURRENT_LIST_DIR})
 set(MODULES_DIR ${PROJECT_TOP_DIR}/modules)

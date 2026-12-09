@@ -21,6 +21,7 @@ set(BSP_SOURCES
     ${BOARD_DIR}/src/board.c
     ${BOARD_DIR}/src/console.c
     ${BOARD_DIR}/src/crc_hw.c
+    ${BOARD_DIR}/src/flash_bank_hw.c
     ${BOARD_DIR}/src/lcd_spi.c
     ${BOARD_DIR}/src/pod_power_hw.c
     ${BOARD_DIR}/src/pod_uart.c
@@ -28,7 +29,7 @@ set(BSP_SOURCES
 )
 add_library(bsp OBJECT ${BSP_SOURCES})
 target_include_directories(bsp PUBLIC ${BOARD_DIR}/inc)
-target_link_libraries(bsp PUBLIC cmsis_f4 pod_client display pod_power PRIVATE mcd_warnings)
+target_link_libraries(bsp PUBLIC cmsis_f4 pod_client display pod_power fw_bank PRIVATE mcd_warnings)
 
 set(BSP_LINKER_SCRIPT ${BOARD_DIR}/STM32F429ZITX_FLASH.ld)
 set(BSP_OPENOCD_CFG board/st_nucleo_f4.cfg)  # ST-LINK firmware on the on-board probe
