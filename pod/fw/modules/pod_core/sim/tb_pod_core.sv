@@ -181,13 +181,17 @@ module tb_pod_core;
     // ────────────────────────────────────────────────
     logic link_active, tgt_present, src_internal;
     pod_mode_t mode;
+    logic enter_updater;
+    int n_enter = 0;
+    always @(posedge clk) if (enter_updater) n_enter++;
 
     pod_core #(
         .pCLK_HZ            (lpCLK_HZ),
         .pBAUD              (lpBAUD),
         .pACTIVE_HOLD_CYCLES(1000),
         .pPIN_ACT_CYCLES    (lpPIN_ACT_CYCLES),
-        .pRUN_RESET_MS      (1)
+        .pRUN_RESET_MS      (1),
+        .pHAS_UPDATER       (1'b1)
     ) dut (
         .i_clk         (clk),
         .i_rst_n       (rst_n),
@@ -228,7 +232,8 @@ module tb_pod_core;
         .o_link_active (link_active),
         .o_tgt_present (tgt_present),
         .o_src_internal(src_internal),
-        .o_mode        (mode)
+        .o_mode        (mode),
+        .o_enter_updater(enter_updater)
     );
 
     // ────────────────────────────────────────────────
@@ -376,6 +381,7 @@ module tb_pod_core;
 
     // pl = up to 5 words (queue literals avoided: Verilator 5.032)
     words_t pl;
+    words_t pl0;  // empty payload
     task automatic set_pl(int n, logic [31:0] a = 0, logic [31:0] b = 0, logic [31:0] c = 0,
                           logic [31:0] d = 0, logic [31:0] e = 0);
         pl.delete();
@@ -618,8 +624,8 @@ module tb_pod_core;
         // ─────────────────────────────────────────────
         $display("Test 8: error responses");
         pl.delete();
-        cmd(8'h55, pl);
-        expect_err(8'h55, ERR_UNKNOWN_CMD, 0, "unassigned code");
+        cmd(8'h66, pl);
+        expect_err(8'h66, ERR_UNKNOWN_CMD, 0, "unassigned code");
         set_pl(1, 32'h0);
         cmd(CMD_GET_STATUS, pl);
         expect_err(CMD_GET_STATUS, ERR_BAD_LENGTH, 0, "GET_STATUS with a payload");
@@ -1255,6 +1261,29 @@ module tb_pod_core;
         set_pl(1, 32'(MODE_TEST));
         cmd(CMD_SET_MODE, pl);
         read_check(16'h5100, SPACE_MEM, 2);
+
+        // ─────────────────────────────────────────────
+        $display("Test 24: field update: FW_ENTER_UPDATER");
+        cmd(CMD_FW_INFO, pl0);
+        expect_err(CMD_FW_INFO, ERR_WRONG_MODE, 0, "FW_INFO in the application");
+        cmd(CMD_FW_WRITE, pl0);
+        expect_err(CMD_FW_WRITE, ERR_WRONG_MODE, 0, "FW_WRITE in the application");
+        cmd(CMD_GET_STATUS, pl0);
+        check(rpl.size() == 4 && rpl[2][7:4] == pIMAGE_APP, "GET_STATUS image: application");
+        set_pl(1, 32'd0);
+        cmd(CMD_FW_ENTER_UPDATER, pl);
+        expect_err(CMD_FW_ENTER_UPDATER, ERR_BAD_LENGTH, 0, "FW_ENTER_UPDATER length");
+        set_pl(1, 32'(MODE_STOP));
+        cmd(CMD_SET_MODE, pl);
+        cmd(CMD_FW_ENTER_UPDATER, pl0);
+        expect_err(CMD_FW_ENTER_UPDATER, ERR_WRONG_MODE, 0, "FW_ENTER_UPDATER in STOP");
+        set_pl(1, 32'(MODE_TEST));
+        cmd(CMD_SET_MODE, pl);
+        check(n_enter == 0, "reconfiguration requested by an error");
+        cmd(CMD_FW_ENTER_UPDATER, pl0);
+        expect_ok(CMD_FW_ENTER_UPDATER, 0, "FW_ENTER_UPDATER");
+        #1000;
+        check(n_enter == 1, "FW_ENTER_UPDATER: no reconfiguration request");
 
         // Final report
         $display("");

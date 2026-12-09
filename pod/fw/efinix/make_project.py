@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Write the Efinity project file (pod_t20.xml for the pod) for top_efx (efinix/README.md).
 
-Usage: make_project.py [--board pod|t20dk] [--device T20F169] [--grade I4] [--name pod_t20]
+Usage: make_project.py [--board pod|t20dk] [--design app|golden] [--device T20F169] [--grade I4]
+                       [--name pod_t20]
 
 --board picks the defaults: pod = the pod board (T20F169, I4, pod_t20); t20dk = the Trion T20 BGA256
-Development Kit (T20F256, C4, pod_t20dk).
+Development Kit (T20F256, C4, pod_t20dk). --design golden writes the updater image's project
+instead (top_golden, files_golden.f, golden.sdc; name <name>_golden; pod/docs/fw-update.md).
 
 The project format is Efinity's XML (efx:project); checked against the schema shipped with
 Efinity 2026.2 (bin/enf_proj.xsd).
@@ -22,15 +24,20 @@ ap.add_argument("--board", choices=BOARDS, default="pod")
 ap.add_argument("--device")
 ap.add_argument("--grade")
 ap.add_argument("--name")
+ap.add_argument("--design", choices=("app", "golden"), default="app")
 ap.add_argument("--sw-version", default="2026.2.305", help="Efinity release that writes the project")
 args = ap.parse_args()
 dev, grade, name = BOARDS[args.board]
 args.device = args.device or dev
 args.grade = args.grade or grade
-args.name = args.name or name
+golden = args.design == "golden"
+args.name = args.name or (name + ("_golden" if golden else ""))
+top = "top_golden" if golden else "top_efx"
+flist = "files_golden.f" if golden else "files.f"
+sdc = "golden.sdc" if golden else "pod_trion.sdc"
 
 files = []
-for line in (here / "files.f").read_text().splitlines():
+for line in (here / flist).read_text().splitlines():
     line = line.strip()
     if not line or line.startswith("#"):
         continue
@@ -45,20 +52,20 @@ design = "\n".join(
 )
 
 xml = f"""<?xml version="1.0" encoding="UTF-8"?>
-<efx:project name="{args.name}" description="McDebugin pod trial (top_efx + T80pa)" last_change_date="" location={quoteattr(str(here))} sw_version="{args.sw_version}" xmlns:efx="http://www.efinixinc.com/enf_proj" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.efinixinc.com/enf_proj enf_proj.xsd">
+<efx:project name="{args.name}" description="McDebugin pod ({top})" last_change_date="" location={quoteattr(str(here))} sw_version="{args.sw_version}" xmlns:efx="http://www.efinixinc.com/enf_proj" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.efinixinc.com/enf_proj enf_proj.xsd">
     <efx:device_info>
         <efx:family name="Trion"/>
         <efx:device name="{args.device}"/>
         <efx:timing_model name="{args.grade}"/>
     </efx:device_info>
     <efx:design_info def_veri_version="sv_09" def_vhdl_version="vhdl_2008">
-        <efx:top_module name="top_efx"/>
+        <efx:top_module name="{top}"/>
 {design}
         <efx:top_vhdl_arch name=""/>
     </efx:design_info>
     <efx:constraint_info>
         <efx:sdc_file name={quoteattr(str(here / "interface" / (args.name + ".pt.sdc")))}/>
-        <efx:sdc_file name={quoteattr(str(here / "pod_trion.sdc"))}/>
+        <efx:sdc_file name={quoteattr(str(here / sdc))}/>
         <efx:inter_file name=""/>
     </efx:constraint_info>
     <efx:sim_info/>

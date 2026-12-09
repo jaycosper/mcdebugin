@@ -188,7 +188,8 @@ module top_pod
         .o_link_active(link_active),
         .o_tgt_present(),
         .o_src_internal(),
-        .o_mode()
+        .o_mode(),
+        .o_enter_updater()  // no field update on MAX 10 (FW_ENTER_UPDATER: NOT_IMPL)
     );
 
     // ────────────────────────────────────────────────

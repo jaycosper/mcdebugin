@@ -70,7 +70,13 @@ module top_efx
     output logic o_xlat_dir_bus,   // DIR shared by the bus and control groups
     output logic o_xlat_oe_n_bus,  // A0-A15, /MREQ /IORQ /RD /WR
     output logic o_xlat_oe_n_ctl,  // /M1 /RFSH /HALT /BUSACK
-    output logic o_led_n
+    output logic o_led_n,
+
+    // Interface Designer reconfiguration block (field update, pod/docs/fw-update.md)
+    output logic [1:0] o_rc_cbsel,
+    output logic       o_rc_ena,
+    output logic       o_rc_config,
+    input  wire        i_rc_error
 );
 
     localparam int lpG_DATA = 0;  // D0-D7
@@ -157,7 +163,12 @@ module top_efx
     logic [31:0] pt_value;
     logic [ 3:0] xlat_ready;
 
-    pod_core u_pod_core (
+    logic enter_updater;
+    logic rc_busy;  // reconfiguring into the updater: release the target first
+
+    pod_core #(
+        .pHAS_UPDATER(1'b1)
+    ) u_pod_core (
         .i_clk         (sys_clk),
         .i_rst_n       (sys_rst_n),
         .i_fw_version  (lpFW_VERSION),
@@ -196,8 +207,23 @@ module top_efx
         .o_link_active (link_active),
         .o_tgt_present (),
         .o_src_internal(),
-        .o_mode        ()
+        .o_mode        (),
+        .o_enter_updater(enter_updater)
     );
+
+    // FW_ENTER_UPDATER: reload the golden image (0), which runs the updater
+    reconfig_ctl u_reconfig_ctl (
+        .i_clk    (sys_clk),
+        .i_rst_n  (sys_rst_n),
+        .i_trigger(enter_updater),
+        .i_image  (2'd0),
+        .o_cbsel  (o_rc_cbsel),
+        .o_ena    (o_rc_ena),
+        .o_config (o_rc_config),
+        .o_busy   (rc_busy)
+    );
+    logic unused_rc_error;
+    assign unused_rc_error = i_rc_error;  // the updater reports it (FW_INFO)
 
     // ────────────────────────────────────────────────
     // Translator sequencing (as top_pod.sv)
@@ -247,21 +273,23 @@ module top_efx
         core_m1_n
     };
 
+    // FW_ENTER_UPDATER: every translator off and every pin undriven during reconfig_ctl's delay,
+    // so CDI1 (/WR) is free for the configuration flash when the golden image loads
     always_ff @(posedge sys_clk) begin
         xdir_q  <= xlat_dir;
-        xoe_n_q <= xlat_oe_n;
+        xoe_n_q <= rc_busy ? '1 : xlat_oe_n;
     end
 
     assign o_tgt_a_out = pt_active ? pt_value[15:0] : core_addr;
-    assign o_tgt_a_oe  = {16{xlat_pad_oe[lpG_BUS]}};
+    assign o_tgt_a_oe  = {16{xlat_pad_oe[lpG_BUS] && !rc_busy}};
     assign o_tgt_d_out = pt_active ? pt_value[23:16] : core_data;
-    assign o_tgt_d_oe  = {8{xlat_pad_oe[lpG_DATA]}};
+    assign o_tgt_d_oe  = {8{xlat_pad_oe[lpG_DATA] && !rc_busy}};
     assign o_link_tx2 = o_link_tx;
     assign o_tgt_c_out = pt_active ? pt_value[31:24] : core_ctrl;
     logic [7:0] c_oe_bus, c_oe_ctl;
     assign c_oe_bus        = lpC_BUS & {8{xlat_pad_oe[lpG_BUS]}};
     assign c_oe_ctl        = ~lpC_BUS & {8{xlat_pad_oe[lpG_CTL]}};
-    assign o_tgt_c_oe      = c_oe_bus | c_oe_ctl;
+    assign o_tgt_c_oe      = rc_busy ? '0 : (c_oe_bus | c_oe_ctl);
     assign o_xlat_dir_d    = xdir_q[lpG_DATA];
     assign o_xlat_oe_n_d   = xoe_n_q[lpG_DATA];
     assign o_xlat_dir_bus  = xdir_q[lpG_BUS];

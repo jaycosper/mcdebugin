@@ -27,7 +27,8 @@ module pod_core
     parameter int pBAUD               = 10_000_000,
     parameter int pACTIVE_HOLD_CYCLES = 2 ** 26,
     parameter int pPIN_ACT_CYCLES     = pCLK_HZ,      // GET_PINS activity window (1 s)
-    parameter int pRUN_RESET_MS       = 100           // RUN option: board /RESET pulse
+    parameter int pRUN_RESET_MS       = 100,          // RUN option: board /RESET pulse
+    parameter bit pHAS_UPDATER        = 1'b0          // FW_ENTER_UPDATER implemented (Trion)
 ) (
     input wire i_clk,
     input wire i_rst_n,
@@ -80,7 +81,10 @@ module pod_core
     output logic      o_link_active,
     output logic      o_tgt_present,
     output logic      o_src_internal,
-    output pod_mode_t o_mode
+    output pod_mode_t o_mode,
+
+    // field update: pulse to reconfigure into the updater (golden) image, pod/docs/fw-update.md
+    output logic o_enter_updater
 );
 
     // ────────────────────────────────────────────────
@@ -283,7 +287,8 @@ module pod_core
     // Command dispatcher
     // ────────────────────────────────────────────────
     pod_cmd #(
-        .pCLK_HZ(pCLK_HZ)
+        .pCLK_HZ     (pCLK_HZ),
+        .pHAS_UPDATER(pHAS_UPDATER)
     ) u_pod_cmd (
         .i_clk             (i_clk),
         .i_rst_n           (i_rst_n),
@@ -392,6 +397,7 @@ module pod_core
         .i_run_busy        (run_active),
         .i_run_w           (run_w),
         .i_regs_w          (regs_w),
+        .o_enter_updater   (o_enter_updater),
         .o_active          (cmd_active),
         .o_mode            (o_mode)
     );

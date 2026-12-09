@@ -99,33 +99,42 @@ package protocol_pkg;
     // Command set (protocol/pod-commands.md). Mirrored in protocol/pod_link.h.
     // ────────────────────────────────────────────────
     typedef enum logic [7:0] {
-        CMD_GET_STATUS      = 8'h01,
-        CMD_GET_MODE        = 8'h02,
-        CMD_SET_MODE        = 8'h03,
-        CMD_GET_IDLE        = 8'h04,
-        CMD_SET_IDLE        = 8'h05,
-        CMD_GET_PINS        = 8'h06,
-        CMD_GET_CLOCK       = 8'h08,
-        CMD_GET_CLOCK_CFG   = 8'h09,
-        CMD_SET_CLOCK_CFG   = 8'h0A,
-        CMD_GET_BUS         = 8'h0B,
-        CMD_SET_BUS         = 8'h0C,
-        CMD_READ            = 8'h10,
-        CMD_WRITE           = 8'h11,
-        CMD_FILL            = 8'h12,
-        CMD_RAM_TEST        = 8'h20,
-        CMD_ROM_CRC         = 8'h21,
-        CMD_READ_LOOP       = 8'h22,
-        CMD_WRITE_LOOP      = 8'h23,
-        CMD_GET_TEST_STATUS = 8'h28,
-        CMD_STOP_TEST       = 8'h29,
-        CMD_GET_TEST_ERRORS = 8'h2A,
-        CMD_PIN_SHORT_TEST  = 8'h30,
-        CMD_SIG_CONFIG      = 8'h38,
-        CMD_GET_SIGNATURE   = 8'h39,
-        CMD_GET_RUN_STATUS  = 8'h40,
-        CMD_GET_CPU_REGS    = 8'h41,
-        CMD_ECHO            = 8'h7F
+        CMD_GET_STATUS       = 8'h01,
+        CMD_GET_MODE         = 8'h02,
+        CMD_SET_MODE         = 8'h03,
+        CMD_GET_IDLE         = 8'h04,
+        CMD_SET_IDLE         = 8'h05,
+        CMD_GET_PINS         = 8'h06,
+        CMD_GET_CLOCK        = 8'h08,
+        CMD_GET_CLOCK_CFG    = 8'h09,
+        CMD_SET_CLOCK_CFG    = 8'h0A,
+        CMD_GET_BUS          = 8'h0B,
+        CMD_SET_BUS          = 8'h0C,
+        CMD_READ             = 8'h10,
+        CMD_WRITE            = 8'h11,
+        CMD_FILL             = 8'h12,
+        CMD_RAM_TEST         = 8'h20,
+        CMD_ROM_CRC          = 8'h21,
+        CMD_READ_LOOP        = 8'h22,
+        CMD_WRITE_LOOP       = 8'h23,
+        CMD_GET_TEST_STATUS  = 8'h28,
+        CMD_STOP_TEST        = 8'h29,
+        CMD_GET_TEST_ERRORS  = 8'h2A,
+        CMD_PIN_SHORT_TEST   = 8'h30,
+        CMD_SIG_CONFIG       = 8'h38,
+        CMD_GET_SIGNATURE    = 8'h39,
+        CMD_GET_RUN_STATUS   = 8'h40,
+        CMD_GET_CPU_REGS     = 8'h41,
+        // field firmware update (pod/docs/fw-update.md); all but FW_ENTER_UPDATER in the updater
+        CMD_FW_ENTER_UPDATER = 8'h50,
+        CMD_FW_INFO          = 8'h51,
+        CMD_FW_ERASE         = 8'h52,
+        CMD_FW_WRITE         = 8'h53,
+        CMD_FW_READ          = 8'h54,
+        CMD_FW_CRC           = 8'h55,
+        CMD_FW_COMMIT        = 8'h56,
+        CMD_FW_BOOT          = 8'h57,
+        CMD_ECHO             = 8'h7F
     } cmd_code_t;
 
     parameter logic [7:0] pRSP_ERROR_FLAG = 8'h80;  // response cmd_rsp = command code | flag
@@ -137,13 +146,15 @@ package protocol_pkg;
         ERR_WRONG_MODE  = 8'd4,
         ERR_BUSY        = 8'd5,
         ERR_NOT_IMPL    = 8'd6,
-        ERR_NO_POWER    = 8'd7   // target supply not good (PIN_SHORT_TEST, SET_MODE RUN)
+        ERR_NO_POWER    = 8'd7,  // target supply not good (PIN_SHORT_TEST, SET_MODE RUN)
+        ERR_FLASH       = 8'd8   // updater: flash timeout, CRC mismatch or no valid image
     } err_code_t;
 
     typedef enum logic [3:0] {
-        MODE_TEST = 4'd0,
-        MODE_RUN  = 4'd1,
-        MODE_STOP = 4'd2
+        MODE_TEST   = 4'd0,
+        MODE_RUN    = 4'd1,
+        MODE_STOP   = 4'd2,
+        MODE_UPDATE = 4'd3   // the updater (golden image) is running; not settable
     } pod_mode_t;
 
     // bus address word space field
@@ -166,6 +177,21 @@ package protocol_pkg;
 
     parameter int pMAX_RW_BYTES = 128;  // READ/WRITE byte count limit
     parameter logic [7:0] pPOD_TYPE_Z80 = 8'd1;
+
+    // GET_STATUS word 2 [7:4]: which configuration image is running
+    parameter logic [3:0] pIMAGE_APP = 4'd0;
+    parameter logic [3:0] pIMAGE_UPDATER = 4'd1;
+
+    // Field update flash map (W25Q16JV, 2 MB; pod/docs/fw-update.md). The golden (updater) image
+    // is at 0, the application at the slot base, which the image merger writes into every image's
+    // header (efinix/make_flash_image.py). The last 4 KB sector holds the commit record:
+    // bytes 0-3 magic, 4-7 image length, 8-11 image CRC, 12-15 ~CRC, each LSB first.
+    parameter logic [23:0] pFW_SLOT_BASE = 24'h10_0000;
+    parameter logic [23:0] pFW_REC_ADDR = 24'h1F_F000;  // slot ends here
+    parameter logic [31:0] pFW_REC_MAGIC = 32'h4944_4F50;  // "PODI"
+    parameter logic [7:0] pFW_ERR_CRC = 8'd1;  // ERR_FLASH details
+    parameter logic [7:0] pFW_ERR_TIMEOUT = 8'd2;
+    parameter logic [7:0] pFW_ERR_NO_IMAGE = 8'd3;
 
 endpackage
 

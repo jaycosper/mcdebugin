@@ -14,7 +14,8 @@
 module pod_cmd
     import protocol_pkg::*;
 #(
-    parameter int pCLK_HZ = 125_000_000
+    parameter int pCLK_HZ      = 125_000_000,
+    parameter bit pHAS_UPDATER = 1'b0          // FW_ENTER_UPDATER (Trion; else NOT_IMPL)
 ) (
     input wire i_clk,
     input wire i_rst_n,
@@ -156,6 +157,9 @@ module pod_cmd
     input  wire  [7:0][31:0] i_run_w,            // GET_RUN_STATUS words
     input  wire  [6:0][31:0] i_regs_w,           // GET_CPU_REGS words
 
+    // field update: pulse once the FW_ENTER_UPDATER response is sent (reconfig_ctl, image 0)
+    output logic o_enter_updater,
+
     output logic      o_active,  // a command is in progress (holds off the idle behaviours)
     output pod_mode_t o_mode
 );
@@ -229,7 +233,9 @@ module pod_cmd
         c_sig_cfg,
         c_range,
         c_ram_test,
-        c_write;  // registered code compares
+        c_write,
+        c_fw_enter,
+        c_fw_other;  // registered code compares
     // decode table outputs before their registers
     logic t_known, t_is_bus, t_is_test, t_uses_ba, t_ba_write, t_is_set, t_any_len;
     logic [7:0] t_exp_len, t_d_rsp_len;
@@ -278,24 +284,24 @@ module pod_cmd
         t_exp_len   = 8'd0;
         t_d_rsp_len = 8'd0;
         case (code)
-            CMD_GET_STATUS:      t_d_rsp_len = 8'd4;
-            CMD_GET_MODE:        t_d_rsp_len = 8'd1;
+            CMD_GET_STATUS: t_d_rsp_len = 8'd4;
+            CMD_GET_MODE: t_d_rsp_len = 8'd1;
             CMD_SET_MODE: begin
                 t_exp_len   = 8'd1;
                 t_d_rsp_len = 8'd1;
                 t_is_set    = 1'b1;
             end
-            CMD_GET_CLOCK:       t_d_rsp_len = 8'd7;
-            CMD_GET_CLOCK_CFG:   t_d_rsp_len = 8'd3;
+            CMD_GET_CLOCK: t_d_rsp_len = 8'd7;
+            CMD_GET_CLOCK_CFG: t_d_rsp_len = 8'd3;
             CMD_SET_CLOCK_CFG: begin
                 t_exp_len = 8'd3;
                 t_is_set  = 1'b1;
             end
-            CMD_GET_IDLE:        t_d_rsp_len = 8'd4;
-            CMD_SET_IDLE:        t_exp_len = 8'd3;
-            CMD_GET_PINS:        t_d_rsp_len = 8'd6;
-            CMD_GET_BUS:         t_d_rsp_len = 8'd1;
-            CMD_SET_BUS:         t_exp_len = 8'd1;
+            CMD_GET_IDLE: t_d_rsp_len = 8'd4;
+            CMD_SET_IDLE: t_exp_len = 8'd3;
+            CMD_GET_PINS: t_d_rsp_len = 8'd6;
+            CMD_GET_BUS: t_d_rsp_len = 8'd1;
+            CMD_SET_BUS: t_exp_len = 8'd1;
             CMD_READ: begin
                 t_exp_len   = 8'd2;
                 t_is_bus    = 1'b1;
@@ -336,18 +342,23 @@ module pod_cmd
                 t_ba_write = 1'b1;
             end
             CMD_GET_TEST_STATUS: t_d_rsp_len = 8'd8;
-            CMD_STOP_TEST:       t_d_rsp_len = 8'd8;
+            CMD_STOP_TEST: t_d_rsp_len = 8'd8;
             CMD_GET_TEST_ERRORS: t_d_rsp_len = 8'(i_test_log_count);
-            CMD_PIN_SHORT_TEST:  t_d_rsp_len = 8'd4;
-            CMD_SIG_CONFIG:      t_exp_len = 8'd3;
-            CMD_GET_SIGNATURE:   t_d_rsp_len = 8'd4;
-            CMD_GET_RUN_STATUS:  t_d_rsp_len = 8'd8;
-            CMD_GET_CPU_REGS:    t_d_rsp_len = 8'd7;
+            CMD_PIN_SHORT_TEST: t_d_rsp_len = 8'd4;
+            CMD_SIG_CONFIG: t_exp_len = 8'd3;
+            CMD_GET_SIGNATURE: t_d_rsp_len = 8'd4;
+            CMD_GET_RUN_STATUS: t_d_rsp_len = 8'd8;
+            CMD_GET_CPU_REGS: t_d_rsp_len = 8'd7;
+            CMD_FW_ENTER_UPDATER: begin
+            end
+            CMD_FW_INFO, CMD_FW_ERASE, CMD_FW_WRITE, CMD_FW_READ, CMD_FW_CRC, CMD_FW_COMMIT,
+                CMD_FW_BOOT:
+            t_any_len = 1'b1;  // updater only: WRONG_MODE
             CMD_ECHO: begin
                 t_any_len   = 1'b1;
                 t_d_rsp_len = len;
             end
-            default:             t_known = 1'b0;
+            default: t_known = 1'b0;
         endcase
 
     end
@@ -371,6 +382,8 @@ module pod_cmd
         c_range    <= (code == CMD_RAM_TEST) || (code == CMD_ROM_CRC);
         c_ram_test <= code == CMD_RAM_TEST;
         c_write    <= code == CMD_WRITE;
+        c_fw_enter <= code == CMD_FW_ENTER_UPDATER;
+        c_fw_other <= (code > CMD_FW_ENTER_UPDATER) && (code <= CMD_FW_BOOT);
     end
 
     always_comb begin
@@ -380,9 +393,21 @@ module pod_cmd
         if (!known) begin
             d_err      = 1'b1;
             d_err_code = ERR_UNKNOWN_CMD;
+        end else if (c_fw_other) begin
+            d_err      = 1'b1;  // the updater's commands
+            d_err_code = ERR_WRONG_MODE;
+        end else if (c_fw_enter && !pHAS_UPDATER) begin
+            d_err      = 1'b1;
+            d_err_code = ERR_NOT_IMPL;
         end else if (len_bad) begin
             d_err      = 1'b1;
             d_err_code = ERR_BAD_LENGTH;
+        end else if (c_fw_enter && o_mode != MODE_TEST) begin
+            d_err      = 1'b1;
+            d_err_code = ERR_WRONG_MODE;
+        end else if (c_fw_enter && (i_test_busy || i_run_busy)) begin
+            d_err      = 1'b1;
+            d_err_code = ERR_BUSY;
         end else if ((is_bus || is_test || is_pt) && (o_mode != MODE_TEST)) begin
             d_err      = 1'b1;
             d_err_code = ERR_WRONG_MODE;
@@ -435,6 +460,7 @@ module pod_cmd
     // ────────────────────────────────────────────────
     // Bus command execution
     // ────────────────────────────────────────────────
+    logic             enter_pend;  // FW_ENTER_UPDATER accepted: reconfigure once answered
     logic      [ 7:0] cur_code;
     logic      [16:0] n_bytes;
     logic             dq_is_bus;  // registered decode: bus command
@@ -681,7 +707,8 @@ module pod_cmd
     // commands whose success response has no payload
     logic no_payload;
     assign no_payload = (code == CMD_SET_CLOCK_CFG) || (code == CMD_SET_BUS) ||
-        (code == CMD_SET_IDLE) || (code == CMD_SIG_CONFIG) || is_test_cmd;
+        (code == CMD_SET_IDLE) || (code == CMD_SIG_CONFIG) || (code == CMD_FW_ENTER_UPDATER) ||
+        is_test_cmd;
 
     logic pt_go;  // pin test started
     // S_EXEC's next state, decoded in S_DECODE (timing)
@@ -736,6 +763,8 @@ module pod_cmd
             o_idle_set         <= 1'b0;
             o_sig_set          <= 1'b0;
             o_pt_start         <= 1'b0;
+            o_enter_updater    <= 1'b0;
+            enter_pend         <= 1'b0;
             o_cmd_complete     <= 1'b0;
             o_rsp_wr_en        <= 1'b0;
             o_rsp_wr_addr      <= '0;
@@ -765,15 +794,16 @@ module pod_cmd
             o_test_walt        <= 1'b0;
             o_test_stop        <= 1'b0;
         end else begin
-            o_cmd_complete <= 1'b0;
-            o_rsp_wr_en    <= 1'b0;
-            o_rsp_ready    <= 1'b0;
-            o_clk_clear    <= 1'b0;
-            o_test_start   <= 1'b0;
-            o_test_stop    <= 1'b0;
-            o_idle_set     <= 1'b0;
-            o_sig_set      <= 1'b0;
-            o_pt_start     <= 1'b0;
+            o_cmd_complete  <= 1'b0;
+            o_rsp_wr_en     <= 1'b0;
+            o_rsp_ready     <= 1'b0;
+            o_clk_clear     <= 1'b0;
+            o_test_start    <= 1'b0;
+            o_test_stop     <= 1'b0;
+            o_idle_set      <= 1'b0;
+            o_sig_set       <= 1'b0;
+            o_pt_start      <= 1'b0;
+            o_enter_updater <= 1'b0;
             if (wq_v) begin
                 o_rsp_wr_en   <= 1'b1;
                 o_rsp_wr_addr <= lpAW'(wq_addr);
@@ -872,9 +902,10 @@ module pod_cmd
                                         TEST_WRITE_LOOP;
                                 end
                             end
-                            CMD_STOP_TEST:  o_test_stop <= 1'b1;
-                            CMD_SET_IDLE:   o_idle_set <= 1'b1;
-                            CMD_SIG_CONFIG: o_sig_set <= 1'b1;
+                            CMD_STOP_TEST:        o_test_stop <= 1'b1;
+                            CMD_FW_ENTER_UPDATER: enter_pend <= 1'b1;
+                            CMD_SET_IDLE:         o_idle_set <= 1'b1;
+                            CMD_SIG_CONFIG:       o_sig_set <= 1'b1;
                             default: begin
                             end
                         endcase
@@ -1011,7 +1042,9 @@ module pod_cmd
 
                 default: begin  // S_WAIT
                     if (i_rsp_sent) begin
-                        state <= S_IDLE;
+                        o_enter_updater <= enter_pend;
+                        enter_pend      <= 1'b0;
+                        state           <= S_IDLE;
                     end
                 end
             endcase
