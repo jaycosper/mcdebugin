@@ -139,7 +139,7 @@ class Sheet:
 
     # ---- parts ----
     def part(self, lib, name, x, y, conns, value=None, fp=None, ref=None, props=None,
-             default=None, rot=0, dnp=False, fields=None):
+             default=None, rot=0, dnp=False, fields=None, in_bom=True):
         """Place a part; conns maps pin number (or pin name) -> net, 'NC', or a power net."""
         x, y = snap(x), snap(y)
         sym = LIBS.get(lib, name)
@@ -202,7 +202,8 @@ class Sheet:
             down = any((p['a'] + rot) % 360 == 90 for p in pins)  # pins on the bottom edge
             val_at = (body[0], snap(body[3] + (11.43 if down else 1.27)), 'left top')
         self._instance(lib, name, x, y, rot, ref, value, fp, props or {}, pins,
-                       ref_at=ref_at, val_at=val_at, dnp=dnp, hide_val=hide_val)
+                       ref_at=ref_at, val_at=val_at, dnp=dnp, hide_val=hide_val,
+                       in_bom=in_bom)
         return ref
 
     def connect(self, net, px, py, outward):
@@ -298,6 +299,9 @@ def body_box(sym, x, y, rot):
 # Netlist
 # ---------------------------------------------------------------------------------------------
 
+N_HOLES = 10
+
+
 def power_sheet(s):
     s.text('Power input and 3.3 V\n\n'
            '5 V DC in (requirements: DC input < 10 W, power switch, indicator; battery optional).\n'
@@ -309,7 +313,7 @@ def power_sheet(s):
     s.part('Connector', 'Barrel_Jack', G * 12, y, {'1': 'VIN_RAW', '2': 'GND'}, '5V DC',
            'Connector_BarrelJack:BarrelJack_Horizontal')
     s.part('Switch', 'SW_SPDT', G * 24, y, {'2': 'VIN_RAW', '1': 'VIN_SW', '3': 'NC'}, 'POWER',
-           'Button_Switch_SMD:SW_SPDT_PCM12')
+           'Button_Switch_THT:SW_E-Switch_EG1224_SPDT_Angled')
     s.part('Device', 'Polyfuse', G * 34, y, {'1': 'VIN_SW', '2': 'VIN_FUSED'}, '2A hold',
            'Fuse:Fuse_1206_3216Metric')
     s.part('Transistor_FET', 'AO3401A', G * 44, y, {'3': 'VIN_FUSED', '2': '+5V', '1': 'Q1_G'})
@@ -326,6 +330,13 @@ def power_sheet(s):
     s.part('Device', 'LED', G * 110, y + G * 8, {'2': 'PWR_LED_A', '1': 'GND'}, 'green',
            'LED_SMD:LED_0603_1608Metric')
 
+    # Mounting holes (board placement in tools/gen_pcb.py): plated, tied to GND
+    s.text('Mounting holes: M3, plated, on GND. 4 corners, 2 beside the keypad and 4 between keys\n'
+           '(where four keys meet) so the keypad area is supported.', G * 10, G * 52)
+    for i in range(N_HOLES):
+        s.part('Mechanical', 'MountingHole_Pad', G * (12 + 10 * i), G * 62, {'1': 'GND'}, 'M3',
+               'MountingHole:MountingHole_3.2mm_M3_Pad_Via', fields='below', in_bom=False)
+
 
 MCU_PINS = {
     # pod link (same pins as the Nucleo bench setup: console/docs/hw-spec.md §1.5, §1.8)
@@ -339,9 +350,10 @@ MCU_PINS = {
     # microSD (SDIO, 4-bit)
     'PC8': 'SD_D0', 'PC9': 'SD_D1', 'PC10': 'SD_D2', 'PC11': 'SD_D3', 'PC12': 'SD_CLK',
     'PD2': 'SD_CMD', 'PD3': 'SD_DET_N',
-    # keypad 5 x 5
+    # keypad 5 rows x 6 columns
     'PE2': 'KP_ROW0', 'PE3': 'KP_ROW1', 'PE4': 'KP_ROW2', 'PE5': 'KP_ROW3', 'PE6': 'KP_ROW4',
     'PF0': 'KP_COL0', 'PF1': 'KP_COL1', 'PF2': 'KP_COL2', 'PF3': 'KP_COL3', 'PF4': 'KP_COL4',
+    'PF5': 'KP_COL5',
     # status LEDs (requirements 4.2; the Nucleo LD1-3 pins PB0/PB7/PB14 reused, plus PG2), button
     'PB0': 'LED_LINK', 'PB7': 'LED_CLK', 'PB14': 'LED_TGT_PWR', 'PG2': 'LED_SD',
     'PC13': 'BTN_USER',
@@ -354,7 +366,7 @@ MCU_PINS = {
 def mcu_sheet(s):
     s.text('STM32F429ZIT6 (as on the Nucleo-F429ZI; final part to be chosen)\n\n'
            'Pin assignment keeps the Nucleo bench pins, so the BSP carries over\n'
-           '(console/fw/bsp/nucleo_f429zi). New: microSD on SDIO, keypad 5x5 on PE2-6/PF0-4,\n'
+           '(console/fw/bsp/nucleo_f429zi). New: microSD on SDIO, keypad 5x6 on PE2-6/PF0-5,\n'
            'probe comparators on PA0/PA1 (TIM5_CH1/CH2: logic probe, pulse counting), card detect PD3,\n'
            'status LEDs PB0/PB7/PB14/PG2.\n'
            'Decoupling per AN4488: 100 nF per VDD pin + 4.7 uF; VCAP 2.2 uF each; VDDA filtered.\n'
@@ -524,23 +536,22 @@ KEYPAD = [
     ['4', '5', '6', '7', 'F2'],
     ['8', '9', 'A', 'B', 'F3'],
     ['C', 'D', 'E', 'F', 'F4'],
-    ['a0', 'a1', 'a2', 'ESC', 'ENTER'],
+    ['A1', 'A2', 'A3', 'A4', 'A5', 'ENTER'],
 ]
 KEY_FP = {'0': 'Button_Switch_Keyboard:SW_Cherry_MX_2.00u_PCB',
           'ENTER': 'Button_Switch_Keyboard:SW_Cherry_MX_2.00u_Vertical_PCB'}
 
 
 def keypad_sheet(s):
-    s.text('Keypad: 25 keys, 5 x 5 matrix (requirements 4.3), not charlieplexed\n\n'
+    s.text('Keypad: 26 keys, 5 x 6 matrix (requirements 4.3), not charlieplexed\n\n'
            'Rows KP_ROW0-4 (PE2-PE6): outputs, driven low one at a time (open-drain).\n'
-           'Columns KP_COL0-4 (PF0-PF4): inputs with the MCU pull-ups. A pressed key pulls its column\n'
+           'Columns KP_COL0-5 (PF0-PF5): inputs with the MCU pull-ups. A pressed key pulls its column\n'
            'low through its diode; one diode per key, so any number of keys can be held without ghosting.\n'
            'Key at (row r, column c): hex digit n at r = n / 4, c = n % 4; F1-F4 in column 4; row 4 =\n'
-           'a0, a1, a2, ESC, ENTER. a0-a2 assignment open (CLEAR, STATUS/CONTROL, MORE, RUN, STOP).\n'
-           'Front-panel layout (requirements 4.3):   F1 F2 F3 F4 / D E F a0 / A B C a1 / 7 8 9 a2 /\n'
-           '4 5 6 ENTER / 1 2 3 ENTER / 0 0 ESC ENTER  (0 double width, ENTER 3 rows tall).\n'
-           'Switches: Cherry MX footprints (mechanical preferred); 0 = 2u, ENTER = 2u vertical\n'
-           '(3 rows tall needs a custom stabiliser or a 2u key: to decide with the case).',
+           'A1-A5, ENTER. A5 = NEXT (tab); A1-A4 from CLEAR, MORE, STATUS, RUN, STOP, LINK (open).\n'
+           'Front-panel layout (requirements 4.3):   F1 F2 F3 F4 / D E F A1 / A B C A2 / 7 8 9 A3 /\n'
+           '4 5 6 A4 / 1 2 3 ENTER / 0 0 A5 ENTER  (0 double width, ENTER two rows tall).\n'
+           'Switches: Cherry MX footprints (mechanical preferred); 0 = 2u, ENTER = 2u vertical.',
            G * 6, G * 6)
     x0, y0 = G * 14, G * 40
     for r, row in enumerate(KEYPAD):
@@ -568,7 +579,7 @@ def probe_sheet(s):
            G * 6, G * 6)
     y = G * 50
     s.part('Connector', 'Conn_Coaxial', G * 12, y, {'1': 'PROBE_TIP', '2': 'GND'}, 'PROBE (BNC)',
-           'Connector_Coaxial:BNC_Amphenol_031-6575_Horizontal')
+           'Connector_Coaxial:BNC_TEConnectivity_1478035_Horizontal')
     s.R(G * 24, y, 'PROBE_TIP', 'PROBE_X', '1M', props={'Description': '1%'})
     s.C(G * 30, y, 'PROBE_TIP', 'PROBE_X', '22p', props={'Description': 'C0G; trim'})
     s.R(G * 38, y, '+3V3', 'PROBE_X', '2.37M', props={'Description': '1%'})
@@ -610,7 +621,7 @@ def emit_labels(s, global_nets):
 
 
 def title_block(title, page_comments):
-    tb = ['title_block', ['title', Q(title)], ['date', Q('2026-12-07')], ['rev', Q('0.2')],
+    tb = ['title_block', ['title', Q(title)], ['date', Q('2026-12-07')], ['rev', Q('0.3')],
           ['company', Q('McDebugin')]]
     for i, c in enumerate(page_comments, 1):
         tb.append(['comment', i, Q(c)])
@@ -662,7 +673,7 @@ def main():
     # root sheet
     root = Sheet('root', 'console.kicad_sch', 1, 'A4', 'McDebugin console, bench board')
     root.file_uuid = ROOT_UUID
-    root.text('McDebugin console, bench board, rev 0.2 (draft, 2026-12-07)\n\n'
+    root.text('McDebugin console, bench board, rev 0.3 (draft, 2026-12-07)\n\n'
               'First schematic of the console without the Nucleo: STM32F429ZIT6 (same part as the\n'
               'Nucleo-F429ZI, final MCU to be chosen) with the pod link on a USB-C cable.\n'
               'Generated by tools/gen_schematic.py; edit in KiCad from here on. Notes: README.md.',

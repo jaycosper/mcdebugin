@@ -121,20 +121,21 @@ Console controls:
 | Pod connection | Low-pin-count cable, ~1 m (§6) | - |
 | LEDs | Unit power, target power, SD access, target clock lock, pod link status | 5 |
 
-## 4.3 Keypad layout (25 keys, numpad style)
+## 4.3 Keypad layout (26 keys, numpad style)
 
 | F1 | F2 | F3 | F4 |
 |----|----|----|----|
-| D | E | F | a0 |
-| A | B | C | a1 |
-| 7 | 8 | 9 | a2 |
-| 4 | 5 | 6 | a3 |
-| 1 | 2 | 3 | a4 |
-| 0 | | ESC | a5 |
+| D | E | F | A1 |
+| A | B | C | A2 |
+| 7 | 8 | 9 | A3 |
+| 4 | 5 | 6 | A4 |
+| 1 | 2 | 3 | ENTER |
+| 0 | | A5 | ENTER |
 
 - The zero key is double width.
-- a3–a5 form one tall ENTER key.
-- a0–a2 are single keys, assigned from: CLEAR, STATUS/CONTROL, MORE, RUN, STOP *(TBD: final assignment)*.
+- ENTER is one key, two rows tall.
+- A5 is NEXT (tab).
+- A1–A4 are single keys, assigned from: CLEAR, MORE, STATUS, RUN, STOP, LINK *(TBD: final assignment)*.
 
 # 5. Pod Requirements
 
@@ -312,7 +313,7 @@ Reference: https://arcarc.xmission.com/Web%20Archives/ionpool.net%20(Dec-31-2020
 | 5 | Cable and connector | Conductor count and type (ribbon, twisted pair), connector at each end, pod-side connector size |
 | 6 | Production MCU and FPGA | Prototype on STM32F429 and MAX 10 10M08 |
 | 7 | SD card size | - |
-| 8 | Keypad a0–a2 key assignment | From CLEAR, STATUS/CONTROL, MORE, RUN, STOP |
+| 8 | Keypad A1–A4 key assignment | From CLEAR, MORE, STATUS, RUN, STOP, LINK (A5 = NEXT) |
 | 9 | Scripting language for custom routines | - |
 | 10 | Battery | Optional; decide for v1 or later |
 | 11 | Level translation | **Decided:** five SN74LVC245A (3.3 V, 5 V-tolerant TTL inputs; supply regulated from the target's +5 V, so they are Hi-Z with the target off) + a 74LVC1T45 (3.3 V / 5 V) for CLK; one DIR + OE_n per 245A (`pod/docs/pod-hardware.md`) |
