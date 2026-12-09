@@ -570,7 +570,7 @@ Command: no payload. Response, 4 words:
 
 ## 9a. Firmware update (`pod/docs/fw-update.md`)
 
-The Trion pod's configuration flash (W25Q16JV, 2 MB) holds two FPGA images: the **updater** (golden image) at address 0, which loads at every power-up, and the **application** in a slot at `0x100000`. The updater checks the application and boots it after ~0.2 s unless the console keeps it (`FW_ENTER_UPDATER`). The application never writes the flash; the updater cannot change itself. So an interrupted update always leaves a working updater, and the console can retry.
+The Trion pod's configuration flash (W25Q16JV, 2 MB) holds two FPGA images: the **updater** (golden image) at address 0, which loads at every power-up, and the **application** in a slot at `0x100000`. The updater checks the application and boots it ~0.27 s after it starts unless the console keeps it (`FW_ENTER_UPDATER`). The application never writes the flash; the updater cannot change itself. So an interrupted update always leaves a working updater, and the console can retry.
 
 | Address | Size | Content |
 |---------|------|---------|
@@ -580,7 +580,7 @@ The Trion pod's configuration flash (W25Q16JV, 2 MB) holds two FPGA images: the 
 
 **Image CRC** (`FW_CRC`, `FW_COMMIT`, the record): CRC-32/MPEG-2 over the bytes in flash order, each byte MSB first. This is the link CRC with the image bytes packed big-endian into words, i.e. on the STM32 CRC unit feed `__REV()` of each little-endian word; a tail of 1–3 bytes needs a software step (or compute the whole CRC in software).
 
-**Boot policy (updater, at every power-up or reload):** read the JEDEC ID and the record; if the record is valid (magic, ~CRC, length in the slot), CRC the slot over the recorded length (~0.2 s for 678,650 bytes). From 0.2 s after start, if the CRC matched and no `FW_*` command has arrived, reload with the application. Commands are answered once those checks are done (≤ ~0.3 s after the updater starts). `GET_STATUS` and `ECHO` do not stop the boot. Any `FW_ERASE` / `FW_WRITE` first erases the record, so a slot that is being rewritten is never booted.
+**Boot policy (updater, at every power-up or reload):** read the JEDEC ID and the record; if the record is valid (magic, ~CRC, length in the slot), CRC the slot over the recorded length (0.17 s for 678,650 bytes; under 1 ms without a valid record). Commands are answered from then on. Then the **boot window**: 100 ms after the checks, if the CRC matched and no `FW_*` command has arrived, reload with the application. So the updater always answers for at least 100 ms after each start, including after the FPGA fell back from a rejected image. A command that arrives during the checks is held and handled when they end, before the boot decision (its response comes late: up to 0.17 s). `GET_STATUS` and `ECHO` do not stop the boot. Any `FW_ERASE` / `FW_WRITE` first erases the record, so a slot that is being rewritten is never booted.
 
 **Errors common to the updater:** any command other than `GET_STATUS`, `GET_MODE`, `ECHO` and `FW_*` → `WRONG_MODE`. In the application, `FW_INFO` … `FW_BOOT` → `WRONG_MODE`.
 
@@ -588,7 +588,7 @@ The Trion pod's configuration flash (W25Q16JV, 2 MB) holds two FPGA images: the 
 
 Command: no payload. Response: no payload.
 
-- **Application** (TEST mode, nothing running): answers, then releases the target (translators off), and ~16 µs later reloads the FPGA from the updater image. The link is silent while the FPGA reloads (5.4 Mbit over x1 SPI: roughly 0.1–0.6 s depending on the configuration clock; to be measured on the board) and while the updater checks the application (≤ ~0.3 s). In RUN or STOP → `WRONG_MODE`; a test running or leaving RUN → `BUSY`; MAX 10 builds → `NOT_IMPL`.
+- **Application** (TEST mode, nothing running): answers, then releases the target (translators off), and ~16 µs later reloads the FPGA from the updater image. The link is silent while the FPGA reloads (5.4 Mbit over x1 SPI: roughly 0.1–0.6 s depending on the configuration clock; to be measured on the board) and while the updater checks the application (≤ 0.17 s). In RUN or STOP → `WRONG_MODE`; a test running or leaving RUN → `BUSY`; MAX 10 builds → `NOT_IMPL`.
 - **Updater:** answers; no automatic boot from then on until the next power-up or reload.
 - To get into the updater reliably, send `FW_ENTER_UPDATER` every ~20 ms (each with a short time-out, ~5 ms) until `GET_STATUS` w2 [7:4] = 1 (updater). This also works from power-up, which is the recovery path when the application does not answer: cycle the pod power and repeat `FW_ENTER_UPDATER` (`pod/docs/fw-update.md` §4).
 

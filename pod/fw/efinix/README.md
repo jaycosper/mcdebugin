@@ -96,12 +96,12 @@ EFINITY_HOME=<efinity>/2026.2 efinix/run.sh --design golden
 
 | | Application `pod_t20` | Updater `pod_t20_golden` |
 |---|---|---|
-| Logic elements (XLR) | 10,481 of 19,728 (53 %) | 2,928 (15 %) |
+| Logic elements (XLR) | 10,510 of 19,728 (53 %) | 2,941 (15 %) |
 | RAM blocks | 6 | 4 |
-| Fmax `i_sys_clk` | **127.0 MHz**: setup +0.126 ns, hold +0.218 ns at 125 MHz | 131.4 MHz: +0.388 / +0.119 ns |
+| Fmax `i_sys_clk` | **132.6 MHz**: setup +0.458 ns, hold +0.217 ns at 125 MHz | 127.6 MHz: +0.161 / +0.217 ns |
 | Bitstream | 678,650 bytes | 678,650 bytes |
 
-Kit (T20F256C4): application 126.0 MHz (+0.066 / +0.288 ns), updater 128.6 MHz (+0.221 / +0.086 ns),
+Kit (T20F256C4): application 135.5 MHz (+0.619 / +0.116 ns), updater 127.0 MHz (+0.129 / +0.119 ns),
 same sizes.
 
 The merger places the updater at `0x000000` (CBSEL `2'b00`) and the application at `0x100000`

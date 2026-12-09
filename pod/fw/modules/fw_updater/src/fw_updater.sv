@@ -7,14 +7,16 @@
 // reconfig_ctl (o_boot).
 //
 // Power-up: read the JEDEC ID and the commit record; if the record is valid, CRC the application
-// slot over the recorded length (~0.2 s for a T20 image). Then, once pAUTOBOOT clocks have passed
-// since reset, boot the application if its CRC matched, unless an FW_* command arrived first
-// (FW_ENTER_UPDATER is the "stay here" command). Commands are answered once the power-up checks
-// are done. Only one command at a time; each answers when its flash work is complete.
+// slot over the recorded length (0.17 s for a T20 image). Commands are answered from then on.
+// pAUTOBOOT clocks after the checks (the window: the updater always answers for that long, also
+// after the FPGA fell back from a rejected image), boot the application if its CRC matched, unless
+// an FW_* command arrived first (FW_ENTER_UPDATER is the "stay here" command; one that arrived
+// during the checks is held by pod_protocol and handled before the boot decision). Only one
+// command at a time; each answers when its flash work is complete.
 module fw_updater
     import protocol_pkg::*;
 #(
-    parameter int pAUTOBOOT = 25_000_000  // 200 ms at 125 MHz
+    parameter int pAUTOBOOT = 12_500_000  // boot window after the checks: 100 ms at 125 MHz
 ) (
     input wire i_clk,
     input wire i_rst_n,
@@ -142,12 +144,10 @@ module fw_updater
     logic      [       2:0]       m_op;  // ERASE / WRITE operation for S_MAIN
     logic      [       7:0]       n;  // FW_WRITE / FW_READ byte count
 
-    assign code = hdr.cmd_rsp;
-    assign len = hdr.payload_length;
+    assign code          = hdr.cmd_rsp;
+    assign len           = hdr.payload_length;
     assign o_cmd_rd_addr = rd_addr;
-    assign o_ready = (state != S_INIT_ID) && (state != S_INIT_REC) && (state != S_INIT_CHECK) &&
-        (state != S_INIT_CRC);
-    assign o_fl_wr_data = src_rec ? rec[pidx[3:0]*8+:8] : i_cmd_rd_data[pidx[1:0]*8+:8];
+    assign o_fl_wr_data  = src_rec ? rec[pidx[3:0]*8+:8] : i_cmd_rd_data[pidx[1:0]*8+:8];
 
     // ────────────────────────────────────────────────
     // Parameter checks, registered in S_DECODE, used in S_EXEC
@@ -174,13 +174,13 @@ module fw_updater
     end
 
     // ────────────────────────────────────────────────
-    // Automatic boot timer
+    // Automatic boot timer: starts when the power-up checks are done
     // ────────────────────────────────────────────────
     always_ff @(posedge i_clk) begin
         if (!i_rst_n) begin
             ab_cnt  <= '0;
             ab_done <= 1'b0;
-        end else if (!ab_done) begin
+        end else if (!ab_done && o_ready) begin
             ab_cnt  <= ab_cnt + 1'b1;
             ab_done <= ab_cnt == lpAB_W'(pAUTOBOOT);
         end
@@ -226,6 +226,7 @@ module fw_updater
             q_cm_len_bad   <= 1'b0;
             q_boot_bad     <= 1'b0;
             o_stay         <= 1'b0;
+            o_ready        <= 1'b0;
             o_boot         <= 1'b0;
             o_fl_start     <= 1'b0;
             o_fl_op        <= '0;
@@ -303,12 +304,14 @@ module fw_updater
                         fl_go     <= 1'b0;
                         state     <= S_FL;
                     end else begin
-                        state <= S_IDLE;
+                        o_ready <= 1'b1;
+                        state   <= S_IDLE;
                     end
                 end
                 S_INIT_CRC: begin
-                    img_ok <= crc_acc == rec[95:64];
-                    state  <= S_IDLE;
+                    img_ok  <= crc_acc == rec[95:64];
+                    o_ready <= 1'b1;
+                    state   <= S_IDLE;
                 end
 
                 // ── flash operation call ──

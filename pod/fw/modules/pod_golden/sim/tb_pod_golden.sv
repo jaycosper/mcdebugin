@@ -11,7 +11,7 @@ module tb_pod_golden;
 
     localparam int lpCLK_HZ = 125_000_000;
     localparam int lpBAUD = 10_000_000;
-    localparam int lpAUTOBOOT = 50_000;  // 400 us here (200 ms real)
+    localparam int lpAUTOBOOT = 50_000;  // window after the checks: 400 us here (100 ms real)
     localparam int lpFL_TIMEOUT = 40_000;  // 320 us here (3 s real)
     localparam int lpIMG = 1000;  // image bytes (a T20 image is 678,650)
 
@@ -467,9 +467,10 @@ module tb_pod_golden;
         // ── 5. power-up with a valid image: automatic boot ──
         $display("%0t: test 5: automatic boot", $time);
         power_up();
+        wait (u_dut.ready);  // checks done: the window starts
         #(lpAUTOBOOT * 8 - 50_000);
         check(n_boot == 0, "booted before the window ended");
-        #(200_000);
+        #(100_000);
         check(n_boot == 1, "no automatic boot");
 
         // ── 6. FW_ENTER_UPDATER in the window: stays ──
@@ -484,9 +485,14 @@ module tb_pod_golden;
 
         // GET_STATUS alone does not stop the automatic boot
         power_up();
-        cmd(CMD_GET_STATUS, none);
+        cmd(CMD_GET_STATUS, none);  // sent during the checks, answered after them
         expect_ok(CMD_GET_STATUS, 4, "GET_STATUS in the window");
-        #(lpAUTOBOOT * 8);
+        check(n_boot == 0, "booted before the window");
+        #(lpAUTOBOOT * 8 - 100_000);
+        cmd(CMD_GET_STATUS, none);  // late in the window: still the updater
+        check(rpl.size() == 4 && rpl[2][7:4] == pIMAGE_UPDATER && n_boot == 0,
+              "GET_STATUS late in the window");
+        #(150_000);
         check(n_boot == 1, "GET_STATUS stopped the automatic boot");
 
         // ── 7. a write drops the record: no automatic boot ──
@@ -499,7 +505,8 @@ module tb_pod_golden;
         cmd(CMD_FW_INFO, none);
         check(rpl.size() == 6 && rpl[3] == 32'b1100, $sformatf("FW_INFO after erase %p", rpl));
         power_up();
-        #(lpAUTOBOOT * 8 + 200_000);
+        wait (u_dut.ready);
+        #(lpAUTOBOOT * 8 + 100_000);
         check(n_boot == 0, "booted without a record");
 
         // corrupted image under a valid record: no automatic boot
@@ -513,7 +520,8 @@ module tb_pod_golden;
         end
         fmem[21'(int'(lpB)+5)] = ~fmem[21'(int'(lpB)+5)];
         power_up();
-        #(lpAUTOBOOT * 8 + 200_000);
+        wait (u_dut.ready);
+        #(lpAUTOBOOT * 8 + 100_000);
         check(n_boot == 0, "booted a corrupted image");
         cmd(CMD_FW_INFO, none);
         check(rpl.size() == 6 && rpl[3] == 32'b0101, $sformatf("FW_INFO corrupted %p", rpl));
