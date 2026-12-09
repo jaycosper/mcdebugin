@@ -63,7 +63,8 @@ static pod_fwup_result_t enter_window(const run_t *r) {
             cmd(r, POD_CMD_FW_ENTER_UPDATER, NULL, 0, 0, POD_FWUP_ENTER_TIMEOUT_US, 1);
         if (res == POD_RES_POD_ERROR) {
             uint8_t e = r->cmd->err;
-            if (e == POD_ERR_NOT_IMPL) return POD_FWUP_NOT_UPDATABLE;
+            // NOT_IMPL: a MAX 10 pod; UNKNOWN_CMD: pod firmware older than the FW_* commands
+            if (e == POD_ERR_NOT_IMPL || e == POD_ERR_UNKNOWN_CMD) return POD_FWUP_NOT_UPDATABLE;
             if ((e == POD_ERR_WRONG_MODE || e == POD_ERR_BUSY) && !fixed_mode) {
                 // RUN / STOP or a test running: back to TEST mode, then go on
                 fixed_mode = true;
@@ -243,10 +244,10 @@ const char *pod_fwup_result_str(pod_fwup_result_t r) {
     switch (r) {
         case POD_FWUP_OK: return "updated";
         case POD_FWUP_CURRENT: return "already current";
-        case POD_FWUP_NOT_UPDATABLE: return "pod has no field update (MAX 10)";
+        case POD_FWUP_NOT_UPDATABLE: return "pod has no field update (MAX 10 or old firmware)";
         case POD_FWUP_ERR_IMAGE: return "bad image length";
         case POD_FWUP_ERR_POD_TYPE: return "image is for another pod type";
-        case POD_FWUP_ERR_ENTER: return "updater does not answer";
+        case POD_FWUP_ERR_ENTER: return "no answer from the pod (application or updater)";
         case POD_FWUP_ERR_FLASH_ID: return "unexpected pod flash";
         case POD_FWUP_ERR_ERASE: return "erase failed";
         case POD_FWUP_ERR_WRITE: return "write failed";

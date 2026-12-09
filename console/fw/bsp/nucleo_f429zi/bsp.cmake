@@ -16,6 +16,9 @@ add_library(bsp_vendor OBJECT
     ${CMSIS_DEVICE_F4_DIR}/Source/Templates/system_stm32f4xx.c
 )
 target_link_libraries(bsp_vendor PUBLIC cmsis_f4)
+# SystemInit sets VTOR = 0x08000000. Required for the dual-bank field update: booted from Bank 2
+# through the system bootloader (BFB2 = 1), VTOR stays 0 and every interrupt resets the chip.
+target_compile_definitions(bsp_vendor PRIVATE USER_VECT_TAB_ADDRESS)
 
 set(BSP_SOURCES
     ${BOARD_DIR}/src/board.c
