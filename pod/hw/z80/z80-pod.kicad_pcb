@@ -24323,6 +24323,19 @@
 			)
 		)
 	)
+	(gr_poly
+		(pts
+			(xy 101.35 99.55) (xy 102.449999 98.95) (xy 102.449999 99.33) (xy 103.55 99.33) (xy 103.55 99.77)
+			(xy 102.449999 99.77) (xy 102.449999 100.149999)
+		)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(fill yes)
+		(layer "F.SilkS")
+		(uuid "ac1d20a8-af65-4aac-8769-610841e4f110")
+	)
 	(gr_line
 		(start 98.6 98.6)
 		(end 116.64 98.6)
@@ -24362,6 +24375,31 @@
 		)
 		(layer "Edge.Cuts")
 		(uuid "1354c115-475e-44d7-8217-05e7eb879ee2")
+	)
+	(gr_text "PIN 1"
+		(at 103.85 99.55 0)
+		(layer "F.SilkS")
+		(uuid "74507cd8-adab-460f-b603-e06eb337470a")
+		(effects
+			(font
+				(size 1.1 1.1)
+				(thickness 0.22)
+				(bold yes)
+			)
+			(justify left)
+		)
+	)
+	(gr_text "Z80"
+		(at 108.402856 112.85 0)
+		(layer "F.SilkS")
+		(uuid "89641a47-0222-42e1-936b-8bc74e424ce2")
+		(effects
+			(font
+				(size 2.6 2.6)
+				(thickness 0.52)
+				(bold yes)
+			)
+		)
 	)
 	(segment
 		(start 106.0211 138.2792)
@@ -54685,6 +54723,12 @@
 				(xy 104.694 120.414311) (xy 104.641674 120.392637) (xy 104.62 120.340311) (xy 104.62 119.674) (xy 104.641674 119.621674)
 				(xy 104.694 119.6) (xy 104.8955 119.6)
 			)
+		)
+	)
+	(group "silk_marks"
+		(uuid "4b3ecb1d-b3e4-4c26-a0ee-05ab8fec02f8")
+		(members "74507cd8-adab-460f-b603-e06eb337470a" "89641a47-0222-42e1-936b-8bc74e424ce2"
+			"ac1d20a8-af65-4aac-8769-610841e4f110"
 		)
 	)
 	(embedded_fonts no)

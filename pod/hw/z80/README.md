@@ -196,8 +196,10 @@ Next steps:
   Freerouting routed them as pairs but not to an impedance. Width and gap from JLCPCB's
   calculator for JLC06161H-3313, on F.Cu or B.Cu over the adjacent plane.
 - Check the 50 MHz clock and the +1V2A filter routing.
-- Silkscreen: the reference designators are on the fab layers (there is no room for silkscreen
-  text). Silkscreen keeps the outlines and pin-1 marks.
+- Silkscreen: the reference designators are on the fab layers (there is no room for them).
+  Silkscreen keeps the outlines and pin-1 marks, plus two markings from `tools/silk_marks.py`: a
+  filled arrow and "PIN 1" pointing at the plug's pin 1 (for the Z80 socket), and a large "Z80"
+  above the FPGA. The script checks them against pads, holes and the board edge.
 - 3D clearance: check the bottom parts against a real socket and pin strip.
 
 Like the generator, these scripts are a bootstrap. Once the board has been edited in KiCad, do
@@ -215,6 +217,7 @@ $K kicad-cli sch export netlist --format kicadsexpr -o /tmp/pod.net z80-pod.kica
 $K python3.11 tools/place_pcb.py /tmp/pod.net
 $K python3.11 tools/fanout_bga.py
 FREEROUTING=<freerouting>/bin/freerouting $K python3.11 tools/autoroute.py 60
+$K python3.11 tools/silk_marks.py     # any time after placement; reruns replace the markings
 ```
 
 After step 2, rebuild the firmware (`efinix/run.sh`, both designs): the pin plan changes the
@@ -242,7 +245,7 @@ FPGA's balls.
   - `import_fpga_sym.py`: imports the FPGA symbol (above).
   - `kisexpr.py`: the s-expression reader and writer, a copy of the handheld's.
   - `place_pcb.py`: board placement; `fanout_bga.py`: FPGA fan-out; `autoroute.py`: local
-    Freerouting (above). `route_freerouting.py` is the same through Freerouting's web API.
+    Freerouting; `silk_marks.py`: pin-1 arrow and "Z80" silkscreen (above). `route_freerouting.py` is the same through Freerouting's web API.
   - `assign_pins.py`: translator channels and FPGA balls for routing, with `pod_pins.py` (signal
     names shared with the generator), `t20f169_pools.json` (the firmware's ball rules) and
     `xlat_channels.json` (its output).
