@@ -120,6 +120,14 @@ if(MCD_SD_BUS STREQUAL "spi")
     target_compile_definitions(console PRIVATE MCD_SD_SPI=1)
 endif()
 
+# Bench test of the update rollback only: an image that never confirms its first boot (hangs
+# without kicking the watchdog). Never ship a package built with this.
+option(MCD_TEST_NO_CONFIRM "bench: trial boot hangs instead of confirming (rollback test)" OFF)
+if(MCD_TEST_NO_CONFIRM)
+    message(WARNING "MCD_TEST_NO_CONFIRM: this image never confirms an update (rollback test)")
+    target_compile_definitions(console PRIVATE MCD_TEST_NO_CONFIRM=1)
+endif()
+
 string(TOUPPER ${MCD_POD_POWER} MCD_POD_POWER_UPPER)
 target_compile_definitions(console PRIVATE MCD_POD_POWER_BOOT=POD_POWER_MODE_${MCD_POD_POWER_UPPER})
 target_link_libraries(console PRIVATE cli pod_bringup pod_cmd pod_client pod_msg crc32_mpeg2
