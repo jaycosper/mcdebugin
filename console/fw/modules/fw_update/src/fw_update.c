@@ -34,6 +34,7 @@ static bool entry_read(void *ctx, uint32_t off, void *buf, uint32_t n) {
 
 static void bank_progress(void *ctx, const char *step, uint32_t done, uint32_t total) {
     upd_t *u = ctx;
+    if (u->cfg->tick) u->cfg->tick(u->cfg->ctx);
     uint32_t pct = total ? (uint32_t)((uint64_t)done * 100u / total) : 100u;
     if (pct / 25u != u->last_pct / 25u || done == 0u)
         out(u, "  console: %s %lu%%\r\n", step, (unsigned long)pct);
@@ -43,7 +44,8 @@ static void bank_progress(void *ctx, const char *step, uint32_t done, uint32_t t
 static void pod_progress(void *ctx, pod_fwup_phase_t ph, uint32_t done, uint32_t total) {
     upd_t *u = ctx;
     const pod_fwup_ops_t *o = u->cfg->pod_ops;
-    if (o->progress) o->progress(o->ctx, ph, done, total);  // e.g. a watchdog kick
+    if (o->progress) o->progress(o->ctx, ph, done, total);
+    if (u->cfg->tick) u->cfg->tick(u->cfg->ctx);
     uint32_t pct = total ? (uint32_t)((uint64_t)done * 100u / total) : 0u;
     if (ph != u->last_phase) {
         out(u, "  pod: %s\r\n", pod_fwup_phase_str(ph));

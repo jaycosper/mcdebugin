@@ -45,6 +45,9 @@ Modules:
 | `pod_fwup` | pod field update over the `FW_*` commands (fw-update.md §5.2/§5.3), start-up wait for the pod application |
 | `fw_bank` | console self-update on the STM32F42x's two flash banks: install into the inactive bank, BFB2, trial boot, rollback |
 | `fw_update` | the whole update from a package: check, console (`fw_bank`), then pod (`pod_fwup`), text progress |
+| `sd_card` | SD card protocol over a host interface: identification, SDSC/SDHC, 4-bit bus, block reads |
+| `sd_spi` | bench only: SD card in SPI mode, for SPI-only microSD modules (`SD_BUS=spi`) |
+| `fat_ro` | read-only FAT16/FAT32: MBR or whole-card volume, a root-directory 8.3 file, reads at any offset |
 
 Modules have no hardware dependencies: the CRC is passed in as a function and the UART is
 reached through `pod_transport_t` (`pod_client.h`). So they are unit-tested on the host against
@@ -62,13 +65,15 @@ make build                # firmware -> _build/target/{console,blinky}.elf / .bi
 make flash                # program the link bring-up image through the on-board probe (J-Link)
 make sim                  # command line against a fake pod in this terminal, no board needed
 make flash-blinky         # program the LED/console hello world
+make package              # microSD field update file _build/target/MCDEBUG.UPD (POD_IMAGE=<app.bin>)
 make format | format-check | lint | precheck
 make clean                # rm _build;  make distclean also removes .deps (fetched CMSIS)
 ```
 
 Options: `GENERATOR="Unix Makefiles"` (default Ninja), `ARM_TOOLCHAIN_DIR=<dir with
 arm-none-eabi-gcc>`, `SANITIZE=OFF`, `PROBE=jlink|stlink`, `JLINK_SERIAL=<sn>`,
-`DISPLAY_PANEL=st7796|none`, `POD_POWER=on|auto` (pod power mode at boot). They are cached in
+`DISPLAY_PANEL=st7796|none`, `POD_POWER=on|auto` (pod power mode at boot), `SD_BUS=sdio|spi`
+(microSD bus; `spi` only for bench SPI-only modules). They are cached in
 the build tree until `make clean` (`make flash PROBE=...` updates the cache).
 
 Flashing: this board's on-board probe runs **SEGGER J-Link OB** firmware (USB `1366:0105`), so the
@@ -122,12 +127,28 @@ At start-up the console polls `GET_STATUS` until the pod's application answers (
 up to 3 s; normally ~0.3 s after the FPGA loads, as the updater checks the application first) and
 says so if only the updater answers (no valid application: update the pod).
 
+On the board the package comes from a microSD card (wiring: `../docs/hw-spec.md` §3; for bench
+tests with an SPI-only microSD module, `make flash SD_BUS=spi`, wiring in §3.3):
+
+```sh
+make package POD_IMAGE=<path>/pod_t20_app.bin   # -> _build/target/MCDEBUG.UPD (this build's console.bin)
+```
+
+Copy `MCDEBUG.UPD` to the root directory of a FAT32 (or FAT16) card; cards over 32 GB come
+formatted exFAT and need `mkfs.fat -F 32`. Then on the console: `sd` (card, file system, file),
+`update check` (what would change), `update` (install), `update force` (reinstall the same
+versions). The console updates itself first when its entry differs (reset into the new firmware,
+which continues with the pod from the card at boot), then the pod. A package built from the
+firmware that is running has a "current" console entry, so it updates only the pod; to try the
+console self-update, flash one build and package another (a different commit or `project()`
+version).
+
 Status: host-tested (`test_fw_pkg`, `test_pod_fwup` and `test_fw_update` against `fake_pod`'s
 updater and configuration-flash model, `test_fw_bank` against a model of the two banks and the
-bootloader's choice). In `make sim`, `update <file> [check|force]` runs the whole update against the
-fake pod. On the board, the boot side runs (trial, rollback, watchdog, start-up wait), but there is
-no package source yet: installing needs the microSD reader (SDIO + FAT), which is not written. The
-flash driver has not run on a board yet.
+bootloader's choice, `test_sd_card` against an SD card model, `test_fat_ro` against built and
+`mkfs.fat`-formatted FAT16/FAT32 images). In `make sim`, `update <file> [check|force]` runs the
+whole update from a package file against the fake pod. None of the board side (SDIO driver, flash
+banks, BFB2, rollback) has run on hardware yet.
 
 Note for probe flashing: after an update into Bank 2, BFB2 = 1 and the bootloader picks the bank
 at every reset, so a probe-flashed image may not be the one that runs (not checked yet). Clear

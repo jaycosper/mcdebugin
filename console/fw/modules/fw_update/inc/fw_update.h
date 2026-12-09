@@ -23,6 +23,7 @@ typedef struct {
     bool check_only;  // check the package and report what would change
     void *ctx;
     void (*write)(void *ctx, const char *s, size_t n);
+    void (*tick)(void *ctx);  // optional: called at every progress step (watchdog)
 } fw_update_cfg_t;
 
 typedef enum {
