@@ -105,6 +105,8 @@ Checked at revision 0.1:
   - Minimum total length means no crossing straight lines. Ball to pin went from 732 to 594 mm.
 - **Translators:** SN74LVCR2245A in VQFN-20 (RGY): the SN74LVC245A's pinout with an equivalent
   26 Ω series resistor on every output, so the ten 33 Ω arrays went (`pod-hardware.md` decision 5).
+  - **Not stocked at LCSC:** source it from Mouser or DigiKey through JLCPCB's Global Sourcing, or
+    consign it (`pod-hardware.md` decision 5).
   - The bus group is three parts: A0–A7, A8–A15, and `/MREQ /IORQ /RD /WR`.
   - The control group (`/M1 /RFSH /HALT /BUSACK`) has its own part with its own OE_n.
   - The CPU inputs have one part with DIR tied B→A.

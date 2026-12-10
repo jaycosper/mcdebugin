@@ -149,6 +149,12 @@ them. Top level `efinix/src/top_efx.sv`, pin plan `efinix/pins_t20f169.csv` (gen
      26 Ω series resistor on every output, A and B, 1.65–3.6 V, inputs to 5.5 V, Ioff ±10 µA (partial power-down),
      ±12 mA drive (TI SCAS581N).
    - The CLK translator (74LVC1T45) has none built in, so CLK keeps a discrete 33 Ω.
+   - **Sourcing:** LCSC does not stock the SN74LVCR2245ARGYR (checked 2026-12-09). Buy it from Mouser or
+     DigiKey, either through JLCPCB's Global Sourcing for the assembly order or as consigned parts. Octopart
+     listed Mouser (595-SNLVCR2245ARGYR) and DigiKey (296-SN74LVCR2245ARGYRCT-ND) with stock; check before
+     ordering and allow for their lead time. Decided 2026-12-09 to keep the part rather than go back to
+     LCSC parts: Nexperia's 30 Ω 74LVC2245A is not at LCSC either, and a plain LVC245 (stocked) would
+     either drop the damping or bring back the 33 Ω arrays and their routing problem.
    - Changed 2026-12-09 from ten 33 Ω × 4 arrays between the translators and the DIP pins: on the Trion
      board those arrays added 72 pins and a crossing stage that the 18 mm wide layout could not route
      (`pod/hw/z80/README.md`, layout).
@@ -213,7 +219,7 @@ them. Top level `efinix/src/top_efx.sv`, pin plan `efinix/pins_t20f169.csv` (gen
 | Ref | Qty | Part | Package | Notes |
 |-----|-----|------|---------|-------|
 | U1 | 1 | Intel MAX 10 10M16SAU169C8G | UBGA-169, 11 x 11 mm, 0.8 mm | FPGA |
-| U2–U6 | 5 | TI SN74LVCR2245ARGYR | VQFN-20, 4.5 x 3.5 mm | Bus translators (VXL), 26 Ω series resistors built in (decision 5) |
+| U2–U6 | 5 | TI SN74LVCR2245ARGYR | VQFN-20, 4.5 x 3.5 mm | Bus translators (VXL), 26 Ω series resistors built in (decision 5). Not at LCSC: Mouser/DigiKey via JLCPCB Global Sourcing |
 | U7 | 1 | TI SN74LVC1T45DCKR | SC-70-6 | CLK translator (3.3 V / target 5 V) |
 | U8 | 1 | TI TLV75733PDBVR | SOT-23-5 | Pod 3.3 V, 1 A, from the cable |
 | U9 | 1 | TI TLV70025DDCR | SOT-23-5 | 2.5 V, bank 3 only |
