@@ -1,16 +1,19 @@
 # Console board (KiCad 10)
 
-Schematic of the McDebugin console without the Nucleo. Revision 0.2 is a draft (2026-12-07;
-rev 0.1 started 2026-12-06); there is no PCB layout yet. The firmware is in `../fw/`, and the hardware
+Schematic and first board placement of the McDebugin console without the Nucleo. Revision 0.3
+is a draft (2026-12-07; rev 0.1 started 2026-12-06). The board is placed but not routed (see
+[Board](#board-placement-only)). The firmware is in `../fw/`, and the hardware
 decisions are in `../docs/hw-spec.md`. The pod board will go in `../../pod/hw/z80/`.
 
 Open `console.kicad_pro` in KiCad 10. `kicad-cli` and KiCad's Python are inside the AppImage:
 
 ```sh
 K=/mnt/shared-data/linux-programs/kicad/kicad-10.0.7-x86_64.AppImage
-$K kicad-cli sch erc --severity-all console.kicad_sch     # 0 violations at rev 0.2
+$K kicad-cli sch erc --severity-all console.kicad_sch     # 0 violations at rev 0.3
 $K kicad-cli sch export pdf -o console.pdf console.kicad_sch
 $K kicad-cli sch export bom -o bom.csv --group-by Value,Footprint console.kicad_sch
+$K kicad-cli pcb drc --schematic-parity --refill-zones console.kicad_pcb
+$K kicad-cli pcb render --side top -o console.png console.kicad_pcb
 ```
 
 ## Sheets
@@ -21,7 +24,7 @@ $K kicad-cli sch export bom -o bom.csv --group-by Value,Footprint console.kicad_
 | MCU | STM32F429ZIT6 (LQFP-144, the Nucleo-F429ZI's part), decoupling, 8 MHz crystal, reset, BOOT0, SWD (10-pin 1.27 mm), console UART header, user button, 4 status LEDs |
 | Pod link | USB-C receptacle, SN65LVDS180 (link), SN65LVDS047 (probe level, 2 of 4 drivers), TPS2553 cable +5 V switch, CC Rp, 3 × TPD4E05U06 ESD |
 | UI | Display header (AITRIP 3.5" ST7796S module, 9 pins), microSD (SDIO) |
-| Keypad | 25 keys (Cherry MX footprints), 5 × 5 matrix with a diode per key |
+| Keypad | 26 keys (Cherry MX footprints), 5 × 6 matrix with a diode per key |
 | Probe | BNC, 1 MΩ compensated divider with floating bias, TTL thresholds, two TLV3501 comparators |
 
 The sheets are netlist-style. Every pin has a short wire to a net label, a power symbol or a
@@ -51,7 +54,7 @@ The other I/O pins have no-connect flags and are free.
 
 ## Keypad
 
-25 keys in a 5 × 5 row/column matrix (10 MCU pins). It is not charlieplexed: with 144 pins
+26 keys in a 5 × 6 row/column matrix (11 MCU pins). It is not charlieplexed: with 144 pins
 there is no need to save pins, and a plain matrix is simpler to scan.
 - **Scanning:** the rows are driven low one at a time (open-drain). The columns read through the
   MCU pull-ups.
@@ -60,20 +63,29 @@ there is no need to save pins, and a plain matrix is simpler to scan.
 
 Matrix position (row, column), with hex digit n at (n / 4, n % 4):
 
-| Row (pin) | Col 0 (PF0) | Col 1 (PF1) | Col 2 (PF2) | Col 3 (PF3) | Col 4 (PF4) |
-|-----------|-------------|-------------|-------------|-------------|-------------|
-| 0 (PE2) | 0 | 1 | 2 | 3 | F1 |
-| 1 (PE3) | 4 | 5 | 6 | 7 | F2 |
-| 2 (PE4) | 8 | 9 | A | B | F3 |
-| 3 (PE5) | C | D | E | F | F4 |
-| 4 (PE6) | a0 | a1 | a2 | ESC | ENTER |
+| Row (pin) | Col 0 (PF0) | Col 1 (PF1) | Col 2 (PF2) | Col 3 (PF3) | Col 4 (PF4) | Col 5 (PF5) |
+|-----------|-------------|-------------|-------------|-------------|-------------|-------------|
+| 0 (PE2) | 0 | 1 | 2 | 3 | F1 | - |
+| 1 (PE3) | 4 | 5 | 6 | 7 | F2 | - |
+| 2 (PE4) | 8 | 9 | A | B | F3 | - |
+| 3 (PE5) | C | D | E | F | F4 | - |
+| 4 (PE6) | A1 | A2 | A3 | A4 | A5 | ENTER |
 
-Front-panel layout (`docs/requirements.md` §4.3): F1 F2 F3 F4 / D E F a0 / A B C a1 / 7 8 9 a2 /
-4 5 6 ENTER / 1 2 3 ENTER / 0 0 ESC ENTER. The 0 key is double width and ENTER is three rows
-tall.
-- Footprints: Cherry MX, 2u for 0 and 2u vertical for ENTER. A 3-row ENTER needs a custom
-  stabiliser or a 2u key; decide this with the case.
-- The a0-a2 assignment is still open.
+Front-panel layout (`docs/requirements.md` §4.3, sketch of 2026-12-07):
+
+| | | | |
+|----|----|----|----|
+| F1 | F2 | F3 | F4 |
+| D | E | F | A1 |
+| A | B | C | A2 |
+| 7 | 8 | 9 | A3 |
+| 4 | 5 | 6 | A4 |
+| 1 | 2 | 3 | ENTER |
+| 0 | 0 | A5 | ENTER |
+
+- The 0 key is double width and ENTER is two rows tall. Footprints: Cherry MX, 2u for 0 and 2u
+  vertical for ENTER (standard stabilisers).
+- A5 is NEXT (tab). A1-A4 are assigned from CLEAR, MORE, STATUS, RUN, STOP and LINK (open).
 
 ## Probe front end
 
@@ -136,7 +148,54 @@ BNC tip → 1 MΩ, with a compensation capacitor in parallel → node PROBE_X.
 - **Clock:** an 8 MHz crystal (NX3225GD, CL 8 pF, 10 pF load capacitors). The firmware still runs
   from HSI and needs HSE crystal mode added.
 
-## To check before layout
+## Board (placement only)
+
+`console.kicad_pcb`, 122 × 236 mm, 4 layers (In1 = GND plane, In2 = +3V3 plane), placed from the
+front-panel sketch of 2026-12-07. **No tracks yet.** DRC: no errors apart from the 370 unrouted
+connections and two inside the USB-C library footprint (its alignment-peg holes next to its own
+shell pads); schematic parity clean.
+
+| Area | Parts |
+|------|-------|
+| Top edge, left to right | DC jack (J1, opening up) with the power input parts, probe BNC (J7) with the probe front end beside it, pod link USB-C (J4) |
+| Left side, top | power switch (SW1: E-Switch EG1224 right-angle slide, actuator past the edge) |
+| Under the display | MCU and its decoupling, display header J5 at the module's left end; pod link circuit (LVDS, load switch, ESD) at the top right, below J4 |
+| Left of the display | status LEDs, top to bottom: power, link, target clock, target power, SD |
+| Left edge | microSD (J6), beside the F row; the card sticks out of the edge |
+| Below the display | keypad on the 19.05 mm key pitch, diode in the gap right of each switch; about 5 mm between the display outline and the F1-F4 keycaps for the case's display hood wall; the F1-F4 row is 23 mm above the next row (a 5 mm gap between the keycaps, like the F-key row of a keyboard) |
+| Right of the keypad | SWD (J2), console UART (J3), RESET, USER |
+| Holes | 4 corners, 4 between keys, 1 each side of the keypad |
+
+- **Display:** the 95 × 59 mm module (outline on Dwgs.User) is centred on the board, directly
+  above the keypad, which is centred the same way. It sits over the MCU area on its 9-pin header
+  (use a socket on the board, about 8.5 mm, so the parts under it clear). Its own standoff holes
+  are not on the board yet (positions to be measured).
+- **Mounting holes:** ten M3, plated and on GND (schematic H1-H10, excluded from the BOM).
+  Four in the corners. The keypad area has six: four where four keys meet (the gap between MX
+  switches clears an M3 pad there) and one on each side of the keypad at mid-height, so key
+  presses are carried to the case or standoffs. A switch plate would stiffen it further.
+- **Edge connectors:** the board edge is set from the library drawings (BNC 3 mm past the top edge so the plug's bayonet sleeve reaches through the case wall; DC jack flush,
+  USB-C flush, microSD card protruding, switch body 1.4 mm past the edge). Check them against
+  the part drawings and the case.
+- **Routing:** KiCad has no autorouter. Route by hand, or install Java and Freerouting (export
+  Specctra DSN from the PCB editor, route, import the SES).
+- `tools/gen_pcb.py` made the placement; like the schematic generator, do not rerun it once the
+  board has been edited.
+- **Outline and silkscreen** (`tools/pcb_finish.py`, rerunnable, keeps the placement):
+  - 3 mm rounded corners. JLCPCB mills the outline, so outside corners have no minimum radius;
+    all pads stay at least 0.3 mm inside the arcs (the corner holes H3/H4 included).
+  - Along the bottom edge: "McDebugin Console", the hardware revision from the schematic title
+    block (rev 0.3), and a filled 9 x 6 mm silkscreen box to write a two-digit number on.
+  - Every reference designator on F.Silkscreen at 1.0 mm / 0.15 mm stroke (JLCPCB's minimum),
+    moved off copper, courtyards and other references. C6, C18 and C34 near the MCU are at
+    0.8 mm (JLCPCB's absolute minimum), and C18 and C34 lie over a neighbour's body: the
+    decoupling there is packed too tightly to label otherwise.
+  - Key names (Value) inside each switch outline, under the stem.
+  - Run it again after moving parts: `<kicad>.AppImage python3.11 tools/pcb_finish.py`, board
+    closed in the GUI. DRC then shows no silkscreen errors; the two remaining edge errors are
+    the USB-C receptacle (J4) and the DC jack (J1) sitting on the edge by design.
+
+## To check before routing
 
 - **USB-C footprint:** confirm that the Amphenol 12401610E4-2A is a full 24-pin receptacle and
   that its pad names match the symbol (A1-A12, B1-B12, SH).
@@ -147,19 +206,24 @@ BNC tip → 1 MΩ, with a compensation capacitor in parallel → node PROBE_X.
 - **Budgets:** the 3.3 V current (microSD write peaks) and the 5 V input (pod, display backlight).
 - **MCU:** the final part. The pin map only uses features that the F42x/F43x parts share.
 - **Probe:** trim the compensation, then check the thresholds and the response at 3.3 MHz with a
-  square wave. Confirm the BNC footprint against the chosen connector.
-- **Keys:** the switch type and the ENTER stabiliser.
+  square wave. The BNC footprint is now the TE 1478035 right-angle PCB jack (rev 0.2 had a dual
+  isolated BNC *plug* footprint by mistake); confirm it against the chosen connector.
+- **Keys:** the switch type.
 
 ## Files
 
 - `console.kicad_pro`, `console.kicad_sch` (root), and the `power`, `mcu`, `pod_link`, `ui`,
-  `keypad` and `probe` sheets.
+  `keypad` and `probe` sheets; `console.kicad_pcb` (placement only).
 - `lib/mcdebugin.kicad_sym`: project symbols that are not in KiCad's libraries (SN65LVDS180D,
   TPS2553DBV). `sym-lib-table` points at it.
-- `tools/`: the bootstrap generator that wrote revision 0.1:
+- `tools/`: the bootstrap generators that wrote the schematic (rev 0.1-0.3) and the placement:
   - `gen_schematic.py`: the netlist as Python. It embeds symbols from KiCad's libraries.
   - `make_lib.py`: the project symbols.
   - `kisexpr.py`: the s-expression reader and writer.
+  - `gen_pcb.py`: the first placement, from the netlist (run with KiCad's Python; usage in the
+    file).
+  - `pcb_finish.py`: outline, title, reference and key-name silkscreen on the existing board
+    (rerunnable).
 
   The generator is a record of how this revision was made. **Do not rerun it** once the schematic
   has been edited in KiCad: it rewrites the sheets and discards the edits.
