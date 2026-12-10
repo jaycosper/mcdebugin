@@ -54,6 +54,7 @@ ap.add_argument("--device")
 ap.add_argument("--name")
 ap.add_argument("--pins")
 ap.add_argument("--design", choices=("app", "golden"), default="app")
+ap.add_argument("--dump-pools", metavar="JSON", help="pod: write the ball pools and exit (assign_pins.py)")
 args, _ = ap.parse_known_args()
 dev, nm, pins_csv = BOARDS[args.board]
 golden = args.design == "golden"
@@ -229,6 +230,59 @@ for name in OUTS:
 for name in ("i2c_scl", "i2c_sda"):
     PLAN[name] = place("io", name)
 
+# ── Pin plan from the board (pod) ───────────────────────────────────────────────────────
+# pin_plan_t20f169.json (written by pod/hw/z80/tools/assign_pins.py) overrides the balls of the
+# signals it lists, chosen for routing. It must keep to the same rules as the pools:
+#   bus (tgt_a/d/c), translator controls, LED, I2C: an output-capable ball of bank 4 or a side
+#   bank, at most MAX_OUT outputs per bank-4 sub-bank;
+#   target inputs: also the strap balls (and bank-4 balls beyond the output budget);
+#   target CLK: a side-bank ball.
+# Interface Designer's design check runs on the result too.
+PLAN_FILE = here / "pin_plan_t20f169.json"
+if not kit:
+    b4_sub = {b: row for row, r in b4_free(lvds_used(all_lvds)).items() for *_, b in r}
+    CATS = {f"{bus}[{bit}]": "bus" for bus, width in (("tgt_a", 16), ("tgt_d", 8), ("tgt_c", 8))
+            for bit in range(width)}
+    CATS.update({f"i_tgt_{sig}_in": ("clk" if sig == "clk" else "tgt_in") for sig in TGT_IN})
+    CATS.update({n: "out" for n in OUTS})
+    CATS.update({n: "io" for n in ("i2c_scl", "i2c_sda")})
+    OUTPUT_CATS = ("bus", "out", "io")
+
+    def eligible(cat):
+        side = set(side_balls)
+        if cat == "clk":
+            return side
+        if cat == "tgt_in":
+            return side | set(b4_sub) | set(strap_balls)
+        return side | set(b4_sub)
+
+    if args.dump_pools:
+        import json
+
+        with open(args.dump_pools, "w") as f:
+            json.dump({"max_out": MAX_OUT, "subbank": b4_sub,
+                       "eligible": {c: sorted(eligible(c)) for c in set(CATS.values())},
+                       "category": CATS, "output_categories": OUTPUT_CATS,
+                       "current": {k: v[0] for k, v in PLAN.items()}}, f, indent=1)
+        print(f"wrote {args.dump_pools}")
+        sys.exit(0)
+
+    if PLAN_FILE.exists():
+        import json
+
+        override = json.load(PLAN_FILE.open())["balls"]
+        for sig, b in override.items():
+            assert sig in CATS, f"{PLAN_FILE.name}: unknown signal {sig}"
+            assert b in eligible(CATS[sig]), f"{PLAN_FILE.name}: {sig} cannot use ball {b}"
+            PLAN[sig] = (b, "")
+        taken = [v[0] for v in PLAN.values()]
+        dup = {b for b in taken if taken.count(b) > 1}
+        assert not dup, f"{PLAN_FILE.name}: balls used twice: {sorted(dup)}"
+        for row in ("4A", "4B"):
+            n = sum(1 for k, v in PLAN.items() if CATS[k] in OUTPUT_CATS and b4_sub.get(v[0]) == row)
+            assert n <= MAX_OUT, f"{PLAN_FILE.name}: {n} outputs in sub-bank {row} (max {MAX_OUT})"
+        print(f"pin plan: {PLAN_FILE.name} ({len(override)} signals)")
+
 # ── Design ──────────────────────────────────────────────────────────────────────────────
 d = DesignAPI(False)
 d.create(args.name, args.device, str(here), overwrite=True)
@@ -368,7 +422,12 @@ with open(args.pins, "w", newline="") as f:
     else:
         w.writerow(["signal", "ball", "type"])
         w.writerows(p[:3] for p in pins)
-spare = "" if kit else f"; spare balls { {k: len(v) for k, v in pools.items()} }"
+if kit:
+    spare = ""
+else:
+    used = {v[0] for v in PLAN.values()}
+    free = {"bank 4": set(b4_sub), "strap": set(strap_balls), "side": set(side_balls)}
+    spare = f"; spare balls { {k: len(v - used) for k, v in free.items()} }"
 print(f"wrote {here / (args.name + '.peri.xml')}, {args.pins}: {len(pins)} signals{spare}")
 if not ok:
     raise SystemExit("Interface Designer design check failed")

@@ -1,7 +1,8 @@
 # Z80 pod board (KiCad 10)
 
-Schematic of the McDebugin Z80 pod, the part that plugs into the target's Z80 socket. Revision 0.1
-is a draft started 2026-12-07; there is no PCB layout yet. The FPGA firmware is in
+Schematic and board of the McDebugin Z80 pod, the part that plugs into the target's Z80 socket.
+Revision 0.1 is a draft started 2026-12-07; the board is a placement study, not routed (see
+"Layout"). The FPGA firmware is in
 `../../fw/`, and the hardware decisions are in `pod/docs/pod-hardware.md`
 (section "T20F169 pod board"). The handheld end of the cable is `../../../console/hw/`.
 
@@ -21,7 +22,7 @@ $K kicad-cli sch export bom -o bom.csv --group-by Value,Footprint z80-pod.kicad_
 | Cable | USB-C receptacle, Rd on CC1/CC2, 100 Ω on the spare RX pair, 3 × TPD4E05U06 ESD |
 | Power | TLV75712 (1.2 V) and TLV75733 (3.3 V) from cable VBUS, VCCA ferrite filter, TPS3839K33 on CRESET_N, decoupling |
 | FPGA | Trion T20F169I4, W25Q16JV configuration flash, JTAG (Tag-Connect TC2050), 50 MHz oscillator, REF_RES, LED |
-| Target | Z80 DIP-40 plug, 6 × SN74LVC245A, SN74LVC1T45 (CLK), 33 Ω series arrays, target-side pull-ups, VXL LDO, 74LVC1G07 `/RESET` driver |
+| Target | Z80 DIP-40 plug, 6 × SN74LVCR2245A (26 Ω series resistors built in), SN74LVC1T45 (CLK) with a 33 Ω series resistor, target-side pull-ups, VXL LDO, 74LVC1G07 `/RESET` driver |
 | Housekeeping | TCA6408A I2C expander, ADS1015 target-voltage ADC with its divider, I2C pull-ups |
 
 The sheets are netlist-style, like the handheld's: every pin has a short wire to a net label, a
@@ -31,17 +32,17 @@ editor.
 
 Checked at revision 0.1:
 
-- ERC: 0 violations.
-- A netlist trace: every target line from the DIP plug through its 33 Ω resistor and translator
-  to the FPGA ball matches `pod/fw/efinix/pins_t20f169.csv` (38 lines). The translator
-  DIR and OE_n balls also match.
+- ERC: one warning, expected: the `/RESET` driver U17 (open drain) and the CPU-input translator's
+  B pin share `T_RESET_N`. That B pin is always an input (DIR tied B→A).
+- A netlist check: the FPGA ball of every target line, translator DIR/OE_n, the LED and I2C
+  (46 signals) matches `pod/fw/efinix/pins_t20f169.csv` from the firmware build.
 
 ## Net names
 
 | Pattern | Meaning |
 |---------|---------|
 | `A0_F`, `MREQ_N_F`, ... | FPGA side of a translator (3.3 V) |
-| `X_A0`, ... | Translator target side, before the 33 Ω resistor |
+| `X_CLK` | CLK translator target side, before its 33 Ω resistor |
 | `T_A0`, ... | DIP pin (the target's Z80 socket) |
 | `TGT_5V` | Target +5 V (DIP pin 11) |
 | `VXL` | 3.3 V for the translators, regulated from `TGT_5V` |
@@ -65,9 +66,10 @@ Checked at revision 0.1:
   - SS_N, TEST_N, CBUS0 and CBUS1 have 10 kΩ pull-ups. CBUS2 is not bonded on the F169.
   - CDI0 (J1) goes to flash DI and CDI1 (J2) to flash DO, as on Efinix's T20F169 kit (ETSB-00002).
   - Several configuration balls are user I/O after configuration:
-    - **J2 (CDI1) is `/WR`.** The flash's DO is Hi-Z once SS_N is released (10 kΩ pull-up).
-    - **G13 (CBUS1) is the `/RESET` input.** Its 10 kΩ pull-up stays.
-    - **D1/D2 (CBSEL1/0) are `/WAIT` and `/INT`.** CBSEL only matters for multi-image bitstreams.
+    - **J2 (CDI1) carries D3** (pin plan, below). The flash's DO is Hi-Z once SS_N is released
+      (10 kΩ pull-up), and the data translator is off during configuration.
+    - G13 (CBUS1) and D1/D2 (CBSEL1/0) may carry target inputs; the current plan leaves them
+      unused. CBUS1 keeps its 10 kΩ pull-up (net `CBUS1`, or the signal's net).
   - The CPU-input translator is off during configuration (OE_n pull-up), so nothing drives those
     balls then.
 - **REF_RES:** 12 kΩ 1 % to GND, because bank 4 uses an LVDS TX.
@@ -88,9 +90,23 @@ Checked at revision 0.1:
   - CC1 and CC2 each have Rd 5.1 kΩ.
 - **Second link TX from the FPGA instead of a 1:2 LVDS buffer.** Bank-4 pair TX08 (N6/M6),
   `o_link_tx2`, carries the same data as K6/L6, so no buffer IC is needed; board space between the
-  DIP rows is the tight resource. The LVDS spacing rule then blocks the TX06 balls (K5/L5), so A10
-  and A11 moved to side-bank balls J12/H13 (firmware PR "link TX2").
-- **Translators:** SN74LVC245A in VQFN-20 (RGY).
+  DIP rows is the tight resource. The LVDS spacing rule then blocks the TX06 balls (K5/L5).
+- **Pin plan chosen for routing** (`tools/assign_pins.py`, 2026-12-09):
+  - Within each translator, any channel may carry any of its signals (they share DIR and OE_n).
+    The script picks the channel order with the shortest total B-pin to DIP-pin length:
+    `tools/xlat_channels.json`.
+  - The FPGA balls of the 46 signals it handles (target lines, translator DIR/OE_n, LED, I2C) are
+    chosen the same way (ball to translator pin, minimum total length), within the firmware
+    planner's rules: bank-4 LVDS spacing, at most 16 outputs per bank-4 sub-bank, strap balls for
+    target inputs only, CLK on a side bank. They are written to
+    `pod/fw/efinix/pin_plan_t20f169.json`; `make_peri.py` checks the plan against the same rules
+    (its pools: `tools/t20f169_pools.json`, from `make_peri.py --dump-pools`), and the build
+    writes `pins_t20f169.csv`.
+  - Minimum total length means no crossing straight lines. Ball to pin went from 732 to 594 mm.
+- **Translators:** SN74LVCR2245A in VQFN-20 (RGY): the SN74LVC245A's pinout with an equivalent
+  26 Ω series resistor on every output, so the ten 33 Ω arrays went (`pod-hardware.md` decision 5).
+  - **Not stocked at LCSC:** source it from Mouser or DigiKey through JLCPCB's Global Sourcing, or
+    consign it (`pod-hardware.md` decision 5).
   - The bus group is three parts: A0–A7, A8–A15, and `/MREQ /IORQ /RD /WR`.
   - The control group (`/M1 /RFSH /HALT /BUSACK`) has its own part with its own OE_n.
   - The CPU inputs have one part with DIR tied B→A.
@@ -103,24 +119,111 @@ Checked at revision 0.1:
 - **Power budget.** The 1.2 V LDO drops 3.8 V from VBUS. Run Efinity's power estimator; if the
   core takes more than about 80 mA, use a buck converter. The handheld's load switch limit
   (TPS2553, 1 A) must cover the pod.
-- **Space.** All of this must fit between the DIP rows (about 13.5 mm wide):
-  - the FPGA (9 × 9 mm);
-  - seven translators;
-  - the expander, ADC, flash, oscillator and LDOs;
-  - the USB-C receptacle.
-
-  Expect a double-sided board. The USB-C receptacle probably has to sit at the pin-1/40 or
-  pin-20/21 end, or on a small riser.
 - **Symbol and footprint.**
   - The FPGA symbol (T20F169I4, 10 units) uses KiCad's `TFBGA-169_9x9mm_Layout13x13_P0.65mm`
     footprint. Check the footprint against the Efinix F169 package drawing; SnapMagic's footprint
     (`BGA169C65P13X13_900X900X100N`, in the same download) is the alternative.
-  - The 74HC245 symbol stands in for the SN74LVC245ARGY. The pin numbers are the same; check the
+  - The 74HC245 symbol stands in for the SN74LVCR2245ARGY. The pin numbers are the same; check the
     RGY footprint's exposed pad.
 - **USB-C receptacle footprint:** same open point as the handheld (Amphenol 12401610E4-2A pad names).
 - **ADS1015 input:** the divider's source impedance is 6.7 kΩ. Check the gain error against the
   ADC's input impedance at ±2.048 V, and the current into AIN0 with the pod unpowered and the target
   on (limited by the 20 kΩ).
+
+## Layout (placed, fanned out, autorouted; not finished)
+
+`z80-pod.kicad_pcb`, made by scripts from the schematic netlist: `tools/place_pcb.py` (placement),
+`tools/fanout_bga.py` (FPGA fan-out) and `tools/autoroute.py` (Freerouting). Everything fits
+between the DIP rows, on both sides; **7 connections are still unrouted** (below).
+
+- **Board:** 18.0 × 57.0 mm, 6 layers. This is the DIP-40 footprint plus about 7 mm at the
+  pin-20/21 end, where the USB-C receptacle overhangs. The receptacle's front sits at the board
+  edge; check this against the Amphenol drawing.
+- **DIP plug:** `lib/pod.pretty/Z80_Plug_DIP-40_W15.24mm`, made by the script. It has the
+  DIP-40 pads, a top courtyard on the pads only, and a bottom courtyard on the two pin strips'
+  bodies (±1.5 mm), so parts can sit between the rows on both sides.
+- **Top side:**
+  - the FPGA, centred;
+  - the translators next to their DIP pins: U11 (A8–A15) and U10 (A0–A7) at the pin-1/40 end,
+    and U9 (D0–D7), U12, U13 and U14 toward the pin-20/21 end;
+  - the CLK translator U15 near pin 6;
+  - the pull-up resistor arrays (the translators' series resistors are built in).
+- **Bottom side:**
+  - the FPGA decoupling, under the BGA;
+  - the cable ESD parts, LDOs and supervisor, at the USB-C end;
+  - the VXL LDO, near pin 11;
+  - the flash, oscillator, expander, ADC and `/RESET` driver;
+  - the Tag-Connect TC2050 pads at the pin-1/40 end. Program the board while it is unplugged.
+  - Bottom parts are low (at most about 1 mm) and must clear the target's socket under the pin
+    strips' plastic bodies (about 2.5 mm).
+- **Rules (in the project):**
+  - 0.1 mm track and clearance (0.09 mm where the router necks down), copper to board edge
+    0.3 mm;
+  - vias 0.35/0.15 mm for signals and LVDS, 0.45/0.2 mm for power. Two 0.35 mm vias on the
+    0.65 mm grid leave 0.3 mm: one 0.1 mm track. The 0.1 mm ring keeps the hole 0.2 mm from other
+    copper at 0.1 mm clearance (JLCPCB's hole clearance).
+  - JLCPCB (1.6 mm multilayer): 0.09 mm track and space, vias from 0.25/0.15 mm. **A 0.15 mm drill
+    costs extra** (any via under 0.45/0.2 mm does); there is no via small enough for a 0.65 mm
+    BGA at the standard price. Filled and capped via-in-pad is the default on 6-layer boards.
+- **FPGA fan-out** (`tools/fanout_bga.py`): every ball with a net, except the outer ring, has a
+  locked 0.35/0.15 mm via in its pad (82). Decoupling parts under the BGA moved where their pads
+  touch only vias of their own nets (16 moved up to 5.3 mm); a part that cannot move gets
+  dog-bones instead (one ball now).
+- **Stack-up:** JLCPCB JLC06161H-3313 (1.6 mm; 0.1 mm 3313 prepreg under each outer layer).
+  - Layers: F.Cu signal / In1 GND / In2 signal / In3 signal / In4 +3V3 with a +1V2 island under
+    the FPGA / B.Cu signal.
+  - In2 and In3 are 0.11 mm apart (2116 prepreg): route them crosswise.
+- **How the board became routable** (Freerouting 2.6.0, one hour each, unrouted of ~450):
+
+  | Change | Unrouted |
+  |--------|----------|
+  | 4 layers, 0.45/0.2 mm vias | 144–320 (no convergence) |
+  | 6 layers | 123 |
+  | + BGA fan-out (via in pad) | 74, then 48 with 0.35/0.15 mm vias |
+  | + pin plan (`assign_pins.py`) and SN74LVCR2245A (no series arrays) | **7** |
+
+  The last step did most of it: the translator nets no longer cross, and a stage of 72 resistor
+  pins is gone.
+- **DRC** (2026-12-09): the board matches the schematic; no courtyard or copper clearance errors.
+  - 8 unconnected items, 7 nets: `LINK_TX_P/N`, `PROBE_N`, `VBUS`, `CBUS1`, `+1V2` (mostly at
+    the USB-C receptacle J1 and the FPGA).
+  - `LINK_TX2_P` on In3 passes 0.18 mm from J1's alignment hole (0.2 mm needed).
+  - 52 dangling track ends and 4 dangling vias left by the router (KiCad: Tools > Cleanup Tracks
+    and Vias).
+
+Next steps:
+
+- Finish by hand: the 7 connections and the hole clearance above, then clean up.
+- **Route the LVDS pairs by hand as 100 Ω differential pairs** (link RX/TX, TX2, probe):
+  Freerouting routed them as pairs but not to an impedance. Width and gap from JLCPCB's
+  calculator for JLC06161H-3313, on F.Cu or B.Cu over the adjacent plane.
+- Check the 50 MHz clock and the +1V2A filter routing.
+- Silkscreen: the reference designators are on the fab layers (there is no room for them).
+  Silkscreen keeps the outlines and pin-1 marks, plus two markings from `tools/silk_marks.py`: a
+  filled arrow and "PIN 1" pointing at the plug's pin 1 (for the Z80 socket), and a large "Z80"
+  above the FPGA. The script checks them against pads, holes and the board edge.
+- 3D clearance: check the bottom parts against a real socket and pin strip.
+
+Like the generator, these scripts are a bootstrap. Once the board has been edited in KiCad, do
+not rerun them (each rewrites the board). The whole flow, from pod/hw/z80:
+
+```sh
+K=<kicad AppImage>
+# 1. FPGA ball rules from the firmware (Efinity Python; only after make_peri.py's pools change)
+#    (cd ../../fw/efinix && python3 make_peri.py --dump-pools ../../hw/z80/tools/t20f169_pools.json)
+# 2. translator channels and FPGA balls from the placed board -> xlat_channels.json, pin plan
+$K python3.11 tools/assign_pins.py
+# 3. schematic, netlist, placement, fan-out, routing
+KICAD_SYMBOL_DIR=<kicad>/share/kicad/symbols python3 tools/gen_schematic.py
+$K kicad-cli sch export netlist --format kicadsexpr -o /tmp/pod.net z80-pod.kicad_sch
+$K python3.11 tools/place_pcb.py /tmp/pod.net
+$K python3.11 tools/fanout_bga.py
+FREEROUTING=<freerouting>/bin/freerouting $K python3.11 tools/autoroute.py 60
+$K python3.11 tools/silk_marks.py     # any time after placement; reruns replace the markings
+```
+
+After step 2, rebuild the firmware (`efinix/run.sh`, both designs): the pin plan changes the
+FPGA's balls.
 
 ## Files
 
@@ -143,6 +246,14 @@ Checked at revision 0.1:
     generator.
   - `import_fpga_sym.py`: imports the FPGA symbol (above).
   - `kisexpr.py`: the s-expression reader and writer, a copy of the handheld's.
+  - `place_pcb.py`: board placement; `fanout_bga.py`: FPGA fan-out; `autoroute.py`: local
+    Freerouting; `silk_marks.py`: pin-1 arrow and "Z80" silkscreen (above). `route_freerouting.py` is the same through Freerouting's web API.
+  - `assign_pins.py`: translator channels and FPGA balls for routing, with `pod_pins.py` (signal
+    names shared with the generator), `t20f169_pools.json` (the firmware's ball rules) and
+    `xlat_channels.json` (its output).
+- `z80-pod.kicad_pcb`; `lib/pod.pretty/` (the DIP plug footprint), and `fp-lib-table`, which
+  points at it. `z80-pod.kicad_dru`: JLCPCB's limits as custom DRC rules. `z80-pod-top.png`,
+  `z80-pod-bottom.png`: 3D renders of the routed board.
 
   **Do not rerun the generator** once the schematic has been edited in KiCad: it rewrites the
   sheets and discards the edits.

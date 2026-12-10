@@ -1,0 +1,4 @@
+(fp_lib_table
+	(version 7)
+	(lib (name "pod") (type "KiCad") (uri "${KIPRJMOD}/lib/pod.pretty") (options "") (descr "McDebugin Z80 pod project footprints"))
+)

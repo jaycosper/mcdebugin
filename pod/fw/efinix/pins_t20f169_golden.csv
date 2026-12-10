@@ -3,12 +3,12 @@ osc_clk (50 MHz),E3,PLL_CLKIN
 i_link_rx,J13/K13,"LVDS RX, 100 ohm on-chip termination"
 o_link_tx,K6/L6,LVDS TX
 o_link_tx2,N6/M6,LVDS TX
-o_xlat_dir_d,H3,output
-o_xlat_oe_n_d,G3,output
-o_xlat_dir_bus,F3,output
-o_xlat_oe_n_bus,C1,output
-o_xlat_oe_n_ctl,B1,output
-o_led_n,D13,output
+o_xlat_dir_d,M3,output
+o_xlat_oe_n_d,L7,output
+o_xlat_dir_bus,K8,output
+o_xlat_oe_n_bus,H11,output
+o_xlat_oe_n_ctl,L13,output
+o_led_n,G11,output
 o_fl_ss_n,L1,output
 o_fl_sck,K1,output
 o_fl_mosi,J1,output

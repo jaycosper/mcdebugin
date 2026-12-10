@@ -14,6 +14,7 @@ emulation mode and only 3 spare balls.
 | `make_project.py` | Writes the Efinity project `pod_t20.xml` (git-ignored, absolute paths); default T20F169, grade I4; `--board t20dk` writes `pod_t20dk.xml` (T20F256, C4) |
 | `make_peri.py` | Writes the Interface Designer file `pod_t20.peri.xml` (pins, PLL, LVDS, I/O registers) through Efinity's Python API, runs its design check, and generates `interface/pod_t20.pt.sdc` (git-ignored); `--board t20dk` does the same for the development kit |
 | `pins_t20f169.csv` | Generated pod pin plan (signal, ball, type) |
+| `pin_plan_t20f169.json` | Balls of the target signals, chosen for routing by `pod/hw/z80/tools/assign_pins.py`; read and checked by `make_peri.py` |
 | `pins_t20f256_dk.csv` | Generated kit pin plan (signal, ball, type, kit connector: header pin, CON3/CON4 pin or LED); the wiring list for the bench prototype |
 | `pod_trion.sdc` | T80 multicycle (5/4, as Quartus), false paths on the unregistered pins; clock and I/O-register timing come from `interface/<name>.pt.sdc` |
 | `run.sh` | `scripts/fetch_t80.sh` (T80pa into `ext/T80`, shared with the CMake build), all of the above, then `efx_run pod_t20.xml --flow compile` (`run.sh --board t20dk`: the kit, `pod_t20dk.xml`; `--design golden`: the updater image below) |
@@ -77,6 +78,13 @@ Verilator use the GHDL netlist of the same sources (`pod/docs/emulation.md` sect
     strap resistor sets the level. Check the strap values in the T20 datasheet before a layout.
   - CLK is on a side-bank ball (it could also drive the target CLK later).
   - 51 signals; 7 spare balls (6 side-bank, 1 strap).
+  - **Board pin plan (2026-12-09):** the pools above are the rules; the balls of the 46 target,
+    translator-control, LED and I2C signals now come from `pin_plan_t20f169.json`, chosen for
+    routing by `pod/hw/z80/tools/assign_pins.py` (shortest total ball-to-translator-pin length).
+    `make_peri.py` checks every entry against the same rules (eligible pool per signal kind, at
+    most 16 outputs per bank-4 sub-bank, no ball twice) and Interface Designer checks the result.
+    Without the file, the pools assign as before. `make_peri.py --dump-pools <json>` writes the
+    pools for the board script. CDI1 (J2) now carries D3 and the strap balls are unused.
 - **RUN mode** (`pod/docs/emulation.md`): on a bus grant the bus group turns to "read" before
   `/BUSACK` goes low; the control group stays driven. The `/RESET` pulse option drives expander P2.
 - The `ramstyle`/`altera_attribute` hints in the shared RTL are Quartus-only and ignored here.
@@ -96,13 +104,16 @@ EFINITY_HOME=<efinity>/2026.2 efinix/run.sh --design golden
 
 | | Application `pod_t20` | Updater `pod_t20_golden` |
 |---|---|---|
-| Logic elements (XLR) | 10,510 of 19,728 (53 %) | 2,941 (15 %) |
+| Logic elements (XLR) | 10,478 of 19,728 (53 %) | 2,868 (15 %) |
 | RAM blocks | 6 | 4 |
-| Fmax `i_sys_clk` | **132.6 MHz**: setup +0.458 ns, hold +0.217 ns at 125 MHz | 127.6 MHz: +0.161 / +0.217 ns |
+| Fmax `i_sys_clk` | **127.0 MHz**: setup +0.127 ns, hold +0.307 ns at 125 MHz | 132.8 MHz: +0.470 / +0.086 ns |
 | Bitstream | 678,650 bytes | 678,650 bytes |
 
-Kit (T20F256C4): application 135.5 MHz (+0.619 / +0.116 ns), updater 127.0 MHz (+0.129 / +0.119 ns),
+Kit (T20F256C4): application 134.2 MHz (+0.548 / +0.116 ns), updater 133.0 MHz (+0.479 / +0.119 ns),
 same sizes.
+With the board pin plan (2026-12-09). The updater's COMMIT CRC compare is registered (`S_CM_CHK`):
+unregistered it missed 125 MHz by 0.66 ns once the new pins moved its placement. `pod_cmd`'s
+RAM_TEST/ROM_CRC range count takes two stages (the MAX 10 dev kit build missed by 0.19 ns).
 
 The merger places the updater at `0x000000` (CBSEL `2'b00`) and the application at `0x100000`
 (`2'b01`), and patches 5 header bytes of each image; `pod_t20_app.bin` is the application as merged.
