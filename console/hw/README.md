@@ -150,7 +150,7 @@ BNC tip → 1 MΩ, with a compensation capacitor in parallel → node PROBE_X.
 
 ## Board (placement only)
 
-`console.kicad_pcb`, 122 × 232 mm, 4 layers (In1 = GND plane, In2 = +3V3 plane), placed from the
+`console.kicad_pcb`, 122 × 236 mm, 4 layers (In1 = GND plane, In2 = +3V3 plane), placed from the
 front-panel sketch of 2026-12-07. **No tracks yet.** DRC: no errors apart from the 370 unrouted
 connections and two inside the USB-C library footprint (its alignment-peg holes next to its own
 shell pads); schematic parity clean.
@@ -162,7 +162,7 @@ shell pads); schematic parity clean.
 | Under the display | MCU and its decoupling, display header J5 at the module's left end; pod link circuit (LVDS, load switch, ESD) at the top right, below J4 |
 | Left of the display | status LEDs, top to bottom: power, link, target clock, target power, SD |
 | Left edge | microSD (J6), beside the F row; the card sticks out of the edge |
-| Below the display | keypad on the 19.05 mm key pitch, diode in the gap right of each switch |
+| Below the display | keypad on the 19.05 mm key pitch, diode in the gap right of each switch; about 5 mm between the display outline and the F1-F4 keycaps for the case's display hood wall; the F1-F4 row is 23 mm above the next row (a 5 mm gap between the keycaps, like the F-key row of a keyboard) |
 | Right of the keypad | SWD (J2), console UART (J3), RESET, USER |
 | Holes | 4 corners, 4 between keys, 1 each side of the keypad |
 
@@ -174,7 +174,7 @@ shell pads); schematic parity clean.
   Four in the corners. The keypad area has six: four where four keys meet (the gap between MX
   switches clears an M3 pad there) and one on each side of the keypad at mid-height, so key
   presses are carried to the case or standoffs. A switch plate would stiffen it further.
-- **Edge connectors:** the board edge is set from the library drawings (BNC and DC jack flush,
+- **Edge connectors:** the board edge is set from the library drawings (BNC 3 mm past the top edge so the plug's bayonet sleeve reaches through the case wall; DC jack flush,
   USB-C flush, microSD card protruding, switch body 1.4 mm past the edge). Check them against
   the part drawings and the case.
 - **Routing:** KiCad has no autorouter. Route by hand, or install Java and Freerouting (export

@@ -42,8 +42,8 @@ DISP_X, DISP_Y = (W - DISP_W) / 2, TOP + 2.0
 # Keypad (requirements 4.3): 4 columns on the 19.05 mm key pitch, centred under the display.
 U = 19.05
 KEY_CX = DISP_X + DISP_W / 2 - 1.5 * U
-KEY_Y0 = DISP_Y + DISP_H + 11.0      # F row centre
-KEY_GAP = 3.0                        # extra gap between the F row and the rest
+KEY_Y0 = DISP_Y + DISP_H + 14.0      # F row centre (11.0 until the case hood wall needed 3 mm more)
+KEY_GAP = 3.95                       # extra gap between the F row and the rest: 5 mm between keycaps
 H = math.ceil(KEY_Y0 + KEY_GAP + 6 * U + U / 2 + 5.0)
 
 KEYS = {  # key -> (column, row); fractional = 2u keys (centre between two positions)
@@ -71,7 +71,7 @@ EDGE = {
     'SW1': ('left', 8.0, '+y', 6.0),     # power switch (EG1224) on the left side near the top;
                                          # body 1.4 mm past the edge so its legs keep clear
     'J1': ('top', 24.0, '-x', -13.7),    # DC jack (BarrelJack_Horizontal)
-    'J7': ('top', 58.0, '-y', -17.4),    # probe BNC (TE 1478035), whole body on the board
+    'J7': ('top', 58.0, '-y', -17.4),    # probe BNC (TE 1478035); on the board it was then moved 3 mm out past the top edge so the plug reaches through the case wall
     'J4': ('top', 96.0, '+y', 5.2),      # pod link USB-C, top right (user, 2026-12-08)
     'J6': ('left', KEY_Y0, '+y', 8.9),   # microSD, card sticks out
 }

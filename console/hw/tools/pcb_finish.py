@@ -121,7 +121,7 @@ def title(board, edge, obstacles):
                 ('bench board' in d.GetText() or 'McDebugin' in d.GetText() or
                  d.GetText().startswith('HW rev')):
             board.Remove(d)
-        elif d.GetClass() == 'PCB_SHAPE' and d.GetLayer() == pcbnew.F_SilkS and d.IsFilled():
+        elif d.GetClass() == 'PCB_SHAPE' and d.GetLayer() == pcbnew.F_SilkS and d.IsSolidFill():
             board.Remove(d)  # the number box (the only filled silkscreen shape on the board)
     rev = hw_revision()
     box_w, box_h = 9.0, 6.0     # two handwritten digits (the strip under the keypad is 7.6 mm)
