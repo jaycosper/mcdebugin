@@ -141,6 +141,14 @@ bool ui_screens_fkey(ui_screens_t *s, int fkey) {
     return true;
 }
 
+bool ui_screens_back(ui_screens_t *s) {
+    if (s->screen == UI_SCREEN_MENU) {
+        return false;
+    }
+    ui_screens_select(s, UI_SCREEN_MENU);
+    return true;
+}
+
 void ui_screens_init(ui_screens_t *s, const char *console_version) {
     memset(s, 0, sizeof *s);
     s->screen = UI_SCREEN_MENU;

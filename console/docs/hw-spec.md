@@ -445,22 +445,24 @@ identification at 351 kHz).
 
 ### 4.1 Matrix (console schematic, keypad sheet)
 
-25 keys in a 5 × 5 matrix with one diode per key. Rows KP_ROW0-4 = PE2-PE6 are open-drain
-outputs, driven low one at a time. Columns KP_COL0-4 = PF0-PF4 are inputs with the MCU pull-ups.
+26 keys in a 5 × 6 matrix with one diode per key. Rows KP_ROW0-4 = PE2-PE6 are open-drain
+outputs, driven low one at a time. Columns KP_COL0-5 = PF0-PF5 are inputs with the MCU pull-ups.
 A pressed key pulls its column low through its diode. `bsp keypad_hw.c` scans the whole matrix
 every millisecond (5 µs settling per row); `modules/keypad` debounces (20 ms) and reports
 presses.
 
-| | col 0 PF0 | col 1 PF1 | col 2 PF2 | col 3 PF3 | col 4 PF4 |
-|---|---|---|---|---|---|
-| row 0 PE2 | 0 | 1 | 2 | 3 | **F1** |
-| row 1 PE3 | 4 | 5 | 6 | 7 | **F2** |
-| row 2 PE4 | 8 | 9 | A | B | **F3** |
-| row 3 PE5 | C | D | E | F | **F4** |
-| row 4 PE6 | a0 | a1 | a2 | ESC | ENTER |
+| | col 0 PF0 | col 1 PF1 | col 2 PF2 | col 3 PF3 | col 4 PF4 | col 5 PF5 |
+|---|---|---|---|---|---|---|
+| row 0 PE2 | 0 | 1 | 2 | 3 | **F1** | - |
+| row 1 PE3 | 4 | 5 | 6 | 7 | **F2** | - |
+| row 2 PE4 | 8 | 9 | A | B | **F3** | - |
+| row 3 PE5 | C | D | E | F | **F4** | - |
+| row 4 PE6 | A1 UP | A2 LEFT | A3 RIGHT | A4 DOWN | A5 ESC | ENTER |
 
 F1-F4 are the function keys right under the display; what they do is shown in the bar along the
-bottom of each screen (`display.md`).
+bottom of each screen (`display.md`). A1-A5 are the board labels of row 4 (switch values on the
+keypad sheet); the firmware names them by use: the arrows sit in the column right of the hex keys,
+top to bottom UP, LEFT, RIGHT, DOWN, and ESC (A5) is right of 0. ESC goes back to the menu.
 
 ### 4.2 Bench wiring (Nucleo-F429ZI)
 
@@ -475,7 +477,7 @@ diodes are needed while only one key is pressed at a time.
 | F4 | PE5 | CN9 pin 18 | PF4 | CN10 pin 11 |
 
 The rest of the matrix: PE6 = CN9 pin 20, PF0 = CN9 pin 21, PF1 = CN9 pin 19, PF2 = CN9 pin 17,
-PF3 = CN9 pin 7 (A3). PE2 is also on CN10 pin 25. None of these pins is used by the pod link, the
+PF3 = CN9 pin 7 (A3), PF5 = CN9 pin 9 (A4). PE2 is also on CN10 pin 25. None of these pins is used by the pod link, the
 display, the microSD card or pod power (PE11, PE13). Without buttons, `key F1` on the command
 line presses F1.
 
