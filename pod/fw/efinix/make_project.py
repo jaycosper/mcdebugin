@@ -25,6 +25,7 @@ ap.add_argument("--device")
 ap.add_argument("--grade")
 ap.add_argument("--name")
 ap.add_argument("--design", choices=("app", "golden"), default="app")
+ap.add_argument("--link", choices=("lvds", "uart"), default="lvds", help="make_peri.py only (run.sh passes it)")
 ap.add_argument("--sw-version", default="2026.2.305", help="Efinity release that writes the project")
 args = ap.parse_args()
 dev, grade, name = BOARDS[args.board]
