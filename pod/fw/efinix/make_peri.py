@@ -384,25 +384,30 @@ def regs(inst):
     )
 
 
+# Kit: weak pull-ups on every target pin. Nothing drives the headers on the bare kit, and floating
+# or low inputs read as /WAIT active (each bus cycle runs to the wait limit, READ times out), a
+# noisy CLK and data 00; pulled up, the kit answers like the MAX 10 kit (no clock, data FF).
+PULL = {"PULL_OPTION": "WEAK_PULLUP"} if kit else {}
+
 # Target buses: bidirectional, all three I/O registers
 for bus, width in () if golden else (("tgt_a", 16), ("tgt_d", 8), ("tgt_c", 8)):
     g = d.create_inout_gpio(bus, width - 1, 0)
-    d.set_property(g, {"IN_PIN": f"i_{bus}_in", "OUT_PIN": f"o_{bus}_out", "OE_PIN": f"o_{bus}_oe"})
+    d.set_property(g, {"IN_PIN": f"i_{bus}_in", "OUT_PIN": f"o_{bus}_out", "OE_PIN": f"o_{bus}_oe"} | PULL)
     regs(g)
     for bit, m in enumerate(d.get_bus_gpio(g)):
         bl, conn = PLAN[f"{bus}[{bit}]"]
         d.assign_pkg_pin(m, bl)
-        pins.append((f"{bus}[{bit}]", bl, "inout, I/O regs", conn))
+        pins.append((f"{bus}[{bit}]", bl, "inout, I/O regs" + (", weak pull-up" if kit else ""), conn))
 
 # Target inputs (CLK and the Z80 inputs): input register only. CLK goes on a side-bank ball, which
 # can also drive (docs/requirements.md section 9 item 12); bank 4A has no output budget left.
 for sig in () if golden else TGT_IN:
     port = f"i_tgt_{sig}_in"
     g = d.create_input_gpio(f"tgt_{sig}")
-    d.set_property(g, {"IN_PIN": port, "IN_REG": "REG", "IN_CLK_PIN": SYS_CLK})
+    d.set_property(g, {"IN_PIN": port, "IN_REG": "REG", "IN_CLK_PIN": SYS_CLK} | PULL)
     bl, conn = PLAN[port]
     d.assign_pkg_pin(g, bl)
-    pins.append((port, bl, "input, I/O reg", conn))
+    pins.append((port, bl, "input, I/O reg" + (", weak pull-up" if kit else ""), conn))
 
 # Translator control: unregistered pads, driven by top_efx's fabric registers, whose power-up
 # value is "translators off" (OE_n high). The GPIO output registers power up at 0, which would

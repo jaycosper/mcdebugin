@@ -257,6 +257,11 @@ follow `pod/docs/bench-bom.md` and the kit user guide (T20F256-DK-UG v1.9, table
   weak pull-up), TX on H3.12 (`GPIOR_111`); probe and TX2 stay LVDS. Pins in
   `pins_t20f256_dk_uart.csv` (`_golden` for the updater); wiring in `pod/docs/bench-bom.md`
   step 1. The outputs keep the `pod_t20dk` names, so build either link, not both.
+- Kit builds put weak pull-ups on every target pin: on the bare kit the floating inputs read low,
+  so `/WAIT` looked active and every bus cycle ran to the wait limit (READ timed out). Pulled up,
+  the kit answers like the MAX 10 kit (no clock, data FF). First run on the kit (2026-12-11,
+  `--link uart`, Nucleo console bring-up): all bring-up tests pass, 8-byte ECHO round trip
+  22.95 µs, 6,400 soak ECHOs without an error.
 - H2 and H4 need VCCIO 3.3 V (H7/H8 shunts on pins 5–6, the default).
 
 | T20F256C4 kit (2026-12-05) | |
