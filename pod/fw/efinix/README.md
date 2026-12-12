@@ -262,6 +262,21 @@ follow `pod/docs/bench-bom.md` and the kit user guide (T20F256-DK-UG v1.9, table
   the kit answers like the MAX 10 kit (no clock, data FF). First run on the kit (2026-12-11,
   `--link uart`, Nucleo console bring-up): all bring-up tests pass, 8-byte ECHO round trip
   22.95 µs, 6,400 soak ECHOs without an error.
+- **Loading the kit** (on-board FT2232H; `ftdi_pgm.sh` in `<efinity>/pgm/bin`, after sourcing
+  `setup.sh`; `-l` lists the URL, e.g. `ftdi://0x0403:0x6010:8:2c/1`):
+  - JTAG, volatile: `ftdi_pgm.sh -m jtag -u <url> outflow/pod_t20dk.bit`. Works.
+  - SPI passive, volatile: `-m passive` with the `.bit` copied to a `.hex` name (its header says
+    passive; the tool insists on `.hex`). Works.
+  - Flash: `-m active -u <url> outflow/pod_t20dk_flash.hex` writes and verifies, but **the kit does
+    not boot from flash yet** (2026-12-11): after CRESET (SW1, or ADBUS4) the FPGA holds SS_N low
+    for ~63 ms, then releases it and keeps clocking CCK, CDONE stays low, NSTATUS reports no error.
+    The same for the merged image, the plain application and a two-pin test design, with
+    posedge or negedge capture, and after a power cycle; Efinix's own T20F256 kit examples use
+    the same bitstream settings. Next: a logic analyser on H1 (CCK 2, CDONE 3, MOSI 4, MISO 6,
+    SS 8) during the read. Until then the updater-to-application hand-over is untested on
+    hardware; load the application by JTAG for bench work.
+  - The kit holds the FPGA in reset after power-up until CRESET toggles (kit guide v1.9, "Reset"):
+    press SW1 after power-on to load from flash.
 - H2 and H4 need VCCIO 3.3 V (H7/H8 shunts on pins 5–6, the default).
 
 | T20F256C4 kit (2026-12-05) | |
