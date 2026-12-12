@@ -1,0 +1,15 @@
+signal,ball,type,kit connector
+osc_clk (50 MHz),L13,PLL_CLKIN,on board
+o_link_tx2,R6/T6,LVDS TX,CON4.29/27
+i_link_rx,E14,"input, 3.3 V UART, weak pull-up",H3.11
+o_link_tx,F12,"output, 3.3 V UART",H3.12
+o_xlat_dir_d,B7,output,H2.14
+o_xlat_oe_n_d,A7,output,H2.15
+o_xlat_dir_bus,E5,output,H2.17
+o_xlat_oe_n_bus,B5,output,H2.18
+o_xlat_oe_n_ctl,C6,output,H2.19
+o_led_n,D14,output,LED D3
+o_fl_ss_n,P3,output,flash
+o_fl_sck,M3,output,flash
+o_fl_mosi,L3,output,flash
+i_fl_miso,N1,input,flash

@@ -252,6 +252,11 @@ follow `pod/docs/bench-bom.md` and the kit user guide (T20F256-DK-UG v1.9, table
 - I²C to the expander and ADC on H2.12 (SCL) and H2.13 (SDA); translator controls on H2.14–19 (data
   DIR, data OE_n, shared DIR, bus OE_n, control OE_n); H2.20–24 free.
 - LEDs: D3 = link active (`o_led_n`).
+- **`--link uart`** (`run.sh --board t20dk --link uart`, both designs): the link as a plain 3.3 V
+  UART for the Nucleo's USART6 wired directly, as with the MAX 10 kit: RX on H3.11 (`GPIOR_110`,
+  weak pull-up), TX on H3.12 (`GPIOR_111`); probe and TX2 stay LVDS. Pins in
+  `pins_t20f256_dk_uart.csv` (`_golden` for the updater); wiring in `pod/docs/bench-bom.md`
+  step 1. The outputs keep the `pod_t20dk` names, so build either link, not both.
 - H2 and H4 need VCCIO 3.3 V (H7/H8 shunts on pins 5–6, the default).
 
 | T20F256C4 kit (2026-12-05) | |

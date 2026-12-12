@@ -2,7 +2,8 @@
 """Write the Interface Designer file <name>.peri.xml for top_efx (efinix/README.md).
 
 Run with Efinity's Python (source <efinity>/bin/setup.sh; run.sh does this):
-    make_peri.py [--board pod|t20dk] [--design app|golden] [--device ...] [--name ...] [--pins pins.csv]
+    make_peri.py [--board pod|t20dk] [--design app|golden] [--link lvds|uart] [--device ...]
+                 [--name ...] [--pins pins.csv]
 
 Designs (pod/docs/fw-update.md):
   app     top_efx, the pod application (default).
@@ -18,6 +19,10 @@ Boards:
          as in pod/docs/bench-bom.md: Z80 bus on header H4, translator controls and CPU inputs on
          H2, LVDS on CON3/CON4, status on user LEDs. Header pins from the kit user guide
          (T20F256-DK-UG v1.9, tables 2-7).
+         --link uart (kit only): the link as a plain 3.3 V UART instead of LVDS, for a direct
+         connection to the Nucleo's UART (bench-bom.md step 1): link RX on GPIOR_110 (H3.11, weak
+         pull-up), link TX on GPIOR_111 (H3.12); neither is shared with a kit LED (guide table 14).
+         Probe and the second TX stay LVDS (unconnected). Pins go to pins_t20f256_dk_uart.csv.
 
 What it sets up (both boards):
   - 50 MHz board oscillator on a PLL_CLKIN ball -> PLL -> 125 MHz i_sys_clk (+ i_pll_locked).
@@ -54,6 +59,8 @@ ap.add_argument("--device")
 ap.add_argument("--name")
 ap.add_argument("--pins")
 ap.add_argument("--design", choices=("app", "golden"), default="app")
+ap.add_argument("--link", choices=("lvds", "uart"), default="lvds",
+                help="t20dk: uart = the link as a 3.3 V UART on H3.11 (RX) / H3.12 (TX)")
 ap.add_argument("--dump-pools", metavar="JSON", help="pod: write the ball pools and exit (assign_pins.py)")
 args, _ = ap.parse_known_args()
 dev, nm, pins_csv = BOARDS[args.board]
@@ -62,6 +69,11 @@ args.device = args.device or dev
 args.name = args.name or (nm + ("_golden" if golden else ""))
 args.pins = args.pins or str(here / pins_csv)
 kit = args.board == "t20dk"
+uart = args.link == "uart"
+if uart and not kit:
+    raise SystemExit("--link uart is for --board t20dk (the pod board's link is LVDS)")
+if uart and args.pins == str(here / pins_csv):
+    args.pins = args.pins.replace(".csv", "_uart.csv")
 
 # ── Ball map from Efinity's package file (devicemap.csv: device -> package) ─────────────
 pkg_name = next(
@@ -312,18 +324,34 @@ d.set_property(
 )
 
 # LVDS
+UART = {"link_rx": ("GPIOR_110", "i_link_rx", "H3.11"), "link_tx": ("GPIOR_111", "o_link_tx", "H3.12")}
 for name, (res, port, conn) in LVDS_RX.items():
-    if golden and name != "link_rx":
+    if (golden and name != "link_rx") or (uart and name in UART):
         continue
     i = d.create_block(name, "LVDS_RX")
     d.assign_resource(i, res, "LVDS_RX")
     d.set_property(i, {"RX_EN_DESER": "0", "RX_IN_PIN": port, "RX_TERM": "ON"}, block_type="LVDS_RX")
     pins.append((port, lvds_balls(res), "LVDS RX, 100 ohm on-chip termination", conn if kit else ""))
 for name, (res, port, conn) in LVDS_TX.items():
+    if uart and name in UART:
+        continue
     i = d.create_block(name, "LVDS_TX")
     d.assign_resource(i, res, "LVDS_TX")
     d.set_property(i, {"TX_EN_SER": "0", "TX_OUT_PIN": port}, block_type="LVDS_TX")
     pins.append((port, lvds_balls(res), "LVDS TX", conn if kit else ""))
+# Kit, --link uart: the link as 3.3 V LVTTL on bank 3 (fixed 3.3 V), no I/O registers (uart_phy
+# synchronizes RX itself, as for the LVDS receiver's output)
+if uart:
+    pad, port, conn = UART["link_rx"]
+    g = d.create_input_gpio("link_rx")
+    d.set_property(g, {"IN_PIN": port, "PULL_OPTION": "WEAK_PULLUP"})
+    d.assign_pkg_pin(g, ball(pad))
+    pins.append((port, ball(pad), "input, 3.3 V UART, weak pull-up", conn))
+    pad, port, conn = UART["link_tx"]
+    g = d.create_output_gpio("link_tx")
+    d.set_property(g, {"OUT_PIN": port})
+    d.assign_pkg_pin(g, ball(pad))
+    pins.append((port, ball(pad), "output, 3.3 V UART", conn))
 
 
 # Internal reconfiguration (remote update, Efinix AN 010): CBSEL/ENA/CONFIG from the core, latched
