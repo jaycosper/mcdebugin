@@ -152,6 +152,9 @@ Tests: `sim-pod_golden` (host UART + W25Q16JV model: blank flash, parameter erro
 
 ## 7. Open points
 
-- **Check on hardware** (T20 kit first, its flash holds the same map): `FW_ENTER_UPDATER` (reload with `CBSEL` = 0; the merger's report lists `2'b00` → `0x000000`, `2'b01` → `0x100000`), `FW_BOOT`, the configuration load time (sets the console's step-2 window and the boot time), and `ERROR` after a fallback.
+- **Checked on hardware** (T20 kit, 2026-12-21, logic analyser on the flash pins):
+  - **Power-up boot:** the updater loads in 0.505 s (x1, DIV8 ≈ 10.9 MHz), reads the commit record and CRCs the application in 174 ms, waits the 100 ms window, then reloads with image 1 (`0x100000`). The application has CDONE 1.284 s after CRESET.
+  - **Bitstream options:** this needs `oscillator_clock_divider` DIV8 set explicitly (unset, the configuration clock ran at ~83 MHz and the load failed) and `spi_low_power_mode` off (on, the flash is in deep power-down when the updater reads it); `efinix/make_project.py`, `efinix/README.md`.
+  - **Still to check on hardware:** `FW_ENTER_UPDATER` (reload with `CBSEL` = 0; the merger's report lists `2'b00` → `0x000000`, `2'b01` → `0x100000`), `FW_BOOT`, and `ERROR` after a fallback.
 - The application cannot tell the console why it reloaded; the updater cannot tell a power-up from a fallback (`ERROR` is 1 in both). Neither is needed by the sequence above.
 - Signed packages (authenticity), if ever required, belong in the console's package check; the pod trusts the console.
