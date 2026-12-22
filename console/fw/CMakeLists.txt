@@ -3,9 +3,19 @@ cmake_minimum_required(VERSION 3.22)
 # Two build trees from this one file (the Makefile drives both):
 #   _build/host    native compiler, unit tests (MCD_PLATFORM=host)
 #   _build/target  arm-none-eabi via scripts/toolchain-arm-none-eabi.cmake (MCD_PLATFORM from
-#                  the toolchain file, nucleo_f429zi for now): firmware image
+#                  the toolchain file: nucleo_f429zi): firmware image
+#   _build/weact_rp2350b  MCD_PLATFORM=weact_rp2350b: the Pico SDK supplies the toolchain
+#                  (scripts/pico-sdk.cmake, set up before project())
 # Console firmware version (fw update packages, pod/docs/fw-update.md §4): raise it for a release.
+if(MCD_PLATFORM MATCHES "rp2350")
+    include(${CMAKE_CURRENT_LIST_DIR}/scripts/pico-sdk.cmake)
+endif()
 project(mcdebugin_console VERSION 0.1.1 LANGUAGES C)
+if(COMMAND pico_sdk_init)
+    enable_language(CXX)  # the SDK's build needs it (pioasm, picotool are host tools)
+    enable_language(ASM)
+    pico_sdk_init()
+endif()
 
 set(PROJECT_TOP_DIR ${CMAKE_CURRENT_LIST_DIR})
 set(MODULES_DIR ${PROJECT_TOP_DIR}/modules)
@@ -30,7 +40,11 @@ endif()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
-set(CMAKE_C_EXTENSIONS OFF)
+if(COMMAND pico_sdk_init)
+    set(CMAKE_C_EXTENSIONS ON)  # the Pico SDK uses GNU C (asm); -Wpedantic still flags our code
+else()
+    set(CMAKE_C_EXTENSIONS OFF)
+endif()
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 include(${SCRIPTS_DIR}/compiler-options.cmake)

@@ -1,7 +1,8 @@
 # McDebugin console firmware
 
 C firmware for the McDebugin console (the link master). Prototype target: **ST Nucleo-F429ZI**
-(STM32F429ZI, Cortex-M4F, 180 MHz). The pod side is in `../../pod/fw`; the link between
+(STM32F429ZI, Cortex-M4F, 180 MHz). Bench port under evaluation: **WeAct RP2350B core board**
+(`BOARD=weact_rp2350b`, Pico SDK; pins and differences in `../docs/hw-spec.md` §5). The pod side is in `../../pod/fw`; the link between
 them is specified in `../../protocol/pod-link-protocol.md`, product requirements in `../../docs/requirements.md`.
 
 Status: link layer (CRC, message codec, request/response client with time-out/retry), typed
@@ -69,7 +70,14 @@ make flash-blinky         # program the LED/console hello world
 make package              # microSD field update file _build/target/MCDEBUG.UPD (POD_IMAGE=<app.bin>)
 make format | format-check | lint | precheck
 make clean                # rm _build;  make distclean also removes .deps (fetched CMSIS)
+make build BOARD=weact_rp2350b   # RP2350B bench port -> _build/weact_rp2350b/{console,blinky}.uf2
 ```
+
+`BOARD=weact_rp2350b` builds with the Raspberry Pi Pico SDK, cloned on the first configure into
+`.deps/pico_sdk-src` (or set `PICO_SDK_PATH`); the SDK also builds its own picotool for the UF2
+output. Load a `.uf2` by holding BOOT while plugging in the USB-C and copying it to the RP2350
+drive (`make flash BOARD=weact_rp2350b` does it with an installed picotool). Each board has its own
+build tree, so both can be built side by side.
 
 Options: `GENERATOR="Unix Makefiles"` (default Ninja), `ARM_TOOLCHAIN_DIR=<dir with
 arm-none-eabi-gcc>`, `SANITIZE=OFF`, `PROBE=jlink|stlink`, `JLINK_SERIAL=<sn>`,

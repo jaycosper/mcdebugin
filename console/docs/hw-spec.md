@@ -481,6 +481,57 @@ PF3 = CN9 pin 7 (A3), PF5 = CN9 pin 9 (A4). PE2 is also on CN10 pin 25. None of 
 display, the microSD card or pod power (PE11, PE13). Without buttons, `key F1` on the command
 line presses F1.
 
+## 5. Bench port: WeAct RP2350B core board
+
+Evaluation of the RP2350B as a cheaper console MCU (the schematic is unchanged until the bench
+test passes). Board: WeAct Studio RP2350B core (RP2350B, 150 MHz Cortex-M33, 520 KB SRAM, 16 MB
+flash, USB-C, KEY button on GP23, LED on GP25; GP0 is the optional PSRAM's chip select). Build:
+`make build BOARD=weact_rp2350b` → `_build/weact_rp2350b/{console,blinky}.uf2`. Load: hold BOOT,
+plug in the USB-C, copy the `.uf2` to the RP2350 drive (or `make flash BOARD=weact_rp2350b` with
+an installed picotool). Pin plan: `fw/bsp/weact_rp2350b/inc/bsp_pins.h`. All I/O is 3.3 V.
+
+What differs from the Nucleo:
+
+- **Pod link:** a PIO UART (PIO0) at exactly 10 Mbit/s, 15 PIO clocks per bit at 150 MHz (the
+  RP2350's hardware UARTs top out at clk_peri / 16 = 9.4 Mbit/s). A frame ends after 5 µs of
+  line idle, checked when the pod client polls.
+- **microSD:** SPI mode on SPI0 (the RP2350 has no SD bus peripheral); 7.5 MHz.
+- **Console:** USB CDC serial on the board's USB-C, and UART0 (GP12/GP13, 115200 8N1) at the same
+  time; either works.
+- **Not yet:** console self-update (the boot ROM's A/B partitions will replace the STM32 dual
+  bank; `update` still updates the pod and reports the console image as an error), and the
+  hardware CRC (software CRC for now).
+
+| Function | Signal | GPIO | Connects to |
+|---|---|---|---|
+| Pod link | TX, console → pod | GP2 | pod RX (dev kit: D0 = J5.8, FPGA pin 74) |
+| | RX, pod → console (pull-up) | GP3 | pod TX (dev kit: D1 = J5.7, FPGA pin 75) |
+| | DE, LVDS driver enable | GP4 | SN65LVDS180 DE (bench direct wiring: nothing) |
+| | RE, receiver enable (low) | GP5 | SN65LVDS180 RE (bench direct wiring: nothing) |
+| | ground | GND | pod GND |
+| Display (ST7796S module, §2.4) | SCL, SPI1 SCK | GP10 | module SCL |
+| | SDA, SPI1 TX (MOSI) | GP11 | module SDA |
+| | CS (low) | GP9 | module CS |
+| | DC (high = data) | GP8 | module DC |
+| | RST (low) | GP14 | module RST |
+| | VCC +5 V / BL / GND | 5V (VBUS) / 3V3 / GND | module VCC / BL / GND |
+| | SDA-0 (MISO) | n/c | |
+| microSD (SPI module, §3.3) | SCK, SPI0 | GP18 | module SCK |
+| | MOSI, SPI0 TX | GP19 | module MOSI |
+| | MISO, SPI0 RX (pull-up) | GP16 | module MISO |
+| | CS (low) | GP17 | module CS |
+| | VCC / GND | 5V (module with regulator) or 3V3 | module VCC / GND |
+| Pod power (optional) | load switch EN / FLT | GP6 / GP7 | §1.8 (bench: "power on") |
+| | CC1 / CC2 (ADC0 / ADC1) | GP40 / GP41 | §1.8 |
+| Keypad (optional) | rows KP_ROW0-4 | GP26-GP30 | §4.1 |
+| | columns KP_COL0-5 (pull-ups) | GP31-GP36 | §4.1 |
+| LEDs | green / blue / red | GP25 (on board) / GP20 / GP21 | optional LED + 330 Ω to GND |
+| Button | screen select (B1 on the Nucleo) | GP23 (KEY on board) | |
+| Console UART | TX / RX | GP12 / GP13 | USB-serial adapter RX / TX (optional) |
+
+Loopback test without a pod: jumper GP2 → GP3 (tests 4 and 5 fail on a loopback, as on the
+Nucleo).
+
 ## References
 
 - TI SN65LVDS180 product page and datasheet SLLS301R: https://www.ti.com/product/SN65LVDS180

@@ -1,0 +1,31 @@
+; Pod link UART (protocol/pod-link-protocol.md §1): 8N1, LSB first, idle high, at 15 PIO clocks
+; per bit. With clk_sys = 150 MHz and the clock divider at 1 that is exactly 10 Mbit/s.
+
+; Transmitter: out pin and side-set pin are the same (TX). OSR shifts right, no autopull; one
+; byte per FIFO word (DMA writes bytes).
+.program pod_tx
+.side_set 1 opt
+    pull         side 1 [7]  ; stop bit (8 clocks + 7 below = 15), or idle high while empty
+    set x, 7     side 0 [7]  ; start bit: 8 clocks ...
+    nop                 [6]  ; ... + 7 = 15
+bitloop:
+    out pins, 1         [7]  ; data bit: 8 clocks ...
+    jmp x-- bitloop     [6]  ; ... + 7 = 15
+    nop          side 1 [6]  ; first 7 clocks of the stop bit
+
+; Receiver: in pin and jmp pin are RX. ISR shifts right, no autopush: the byte ends up in bits
+; 31:24 of each FIFO word (DMA reads byte 3). A low stop bit raises IRQ flag 0 (framing error),
+; drops the byte and waits for the line to go idle.
+.program pod_rx
+start:
+    wait 0 pin 0             ; start bit edge
+    set x, 7           [20]  ; 22 clocks after the edge: the middle of data bit 0 (1.5 bits)
+bitloop:
+    in pins, 1
+    jmp x-- bitloop    [13]  ; 15 clocks per bit
+    jmp pin good_stop        ; middle of the stop bit
+    irq 0                    ; framing error (or a break)
+    wait 1 pin 0
+    jmp start
+good_stop:
+    push                     ; little slack before the next start edge: fine at 10 Mbit/s

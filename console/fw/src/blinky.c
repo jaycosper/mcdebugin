@@ -11,9 +11,10 @@
 
 int main(void) {
     bsp_init();
-    console_printf("\r\nMcDebugin console blinky %s%s - SYSCLK %lu Hz from %s\r\n", MCD_GIT_SHA,
-                   MCD_GIT_DIRTY ? "-dirty" : "", (unsigned long)BSP_SYSCLK_HZ,
-                   bsp_clock_from_hse() ? "HSE (ST-LINK MCO)" : "HSI");
+    console_printf("\r\nMcDebugin console blinky %s%s on %s - SYSCLK %lu Hz from %s\r\n",
+                   MCD_GIT_SHA, MCD_GIT_DIRTY ? "-dirty" : "", BSP_BOARD_NAME,
+                   (unsigned long)BSP_SYSCLK_HZ,
+                   bsp_clock_from_hse() ? BSP_CLOCK_OK_NAME : BSP_CLOCK_BAD_NAME);
 
     static const bsp_led_t kChase[] = {BSP_LED_GREEN, BSP_LED_BLUE, BSP_LED_RED};
     unsigned step = 0;
