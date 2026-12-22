@@ -124,7 +124,7 @@ enum pod_clk_src { POD_CLK_AUTO = 0, POD_CLK_TARGET = 1, POD_CLK_INTERNAL = 2 };
 #define POD_IMAGE_UPDATER     1u     /* the updater (golden image) runs */
 
 /* Field firmware update (pod-commands.md section 9a) */
-#define POD_FW_FLASH_SIZE     0x200000u  /* W25Q16JV */
+#define POD_FW_FLASH_SIZE     0x200000u  /* W25Q16JV (the map uses the first 2 MB of any larger flash) */
 #define POD_FW_SLOT_BASE      0x100000u  /* application image */
 #define POD_FW_REC_ADDR       0x1FF000u  /* commit record; the slot ends here */
 #define POD_FW_SLOT_SIZE      (POD_FW_REC_ADDR - POD_FW_SLOT_BASE)
