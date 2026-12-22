@@ -10,6 +10,17 @@ instead (top_golden, files_golden.f, golden.sdc; name <name>_golden; pod/docs/fw
 
 The project format is Efinity's XML (efx:project); checked against the schema shipped with
 Efinity 2026.2 (bin/enf_proj.xsd).
+
+The bitstream options are spelled out as in Efinix's T20F256 kit example. oscillator_clock_divider
+must be explicit: without it Efinity 2026.2 configures the active-mode clock (CCK) to ~83 MHz after
+the header (measured on the T20 kit), not the documented default DIV8 (~11 MHz), and the FPGA reads
+corrupt data from the flash, raises NSTATUS and never reaches CDONE. With DIV8 a T20 image
+(678,650 bytes, x1) loads in ~0.5 s.
+spi_low_power_mode must be off (the example and the tool default have it on): with it on, the
+configuration logic sends the flash to deep power-down (0xB9) right after loading, and the updater,
+which reads the flash as user logic, then gets all 0xFF (JEDEC ID, commit record) and never boots
+the application. Every configuration starts with a release (0xAB), so the application may keep it
+either way; it is off in both for one setting.
 """
 import argparse
 import pathlib
@@ -95,6 +106,13 @@ xml = f"""<?xml version="1.0" encoding="UTF-8"?>
     <efx:bitstream_generation tool_name="efx_pgm">
         <efx:param name="mode" value="active" value_type="e_option"/>
         <efx:param name="width" value="1" value_type="e_option"/>
+        <efx:param name="cold_boot" value="off" value_type="e_bool"/>
+        <efx:param name="cascade" value="off" value_type="e_option"/>
+        <efx:param name="enable_roms" value="smart" value_type="e_option"/>
+        <efx:param name="spi_low_power_mode" value="off" value_type="e_bool"/>
+        <efx:param name="io_weak_pullup" value="on" value_type="e_bool"/>
+        <efx:param name="oscillator_clock_divider" value="DIV8" value_type="e_option"/>
+        <efx:param name="enable_crc_check" value="on" value_type="e_bool"/>
     </efx:bitstream_generation>
     <efx:debugger/>
 </efx:project>

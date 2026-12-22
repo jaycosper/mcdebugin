@@ -267,14 +267,23 @@ follow `pod/docs/bench-bom.md` and the kit user guide (T20F256-DK-UG v1.9, table
   - JTAG, volatile: `ftdi_pgm.sh -m jtag -u <url> outflow/pod_t20dk.bit`. Works.
   - SPI passive, volatile: `-m passive` with the `.bit` copied to a `.hex` name (its header says
     passive; the tool insists on `.hex`). Works.
-  - Flash: `-m active -u <url> outflow/pod_t20dk_flash.hex` writes and verifies, but **the kit does
-    not boot from flash yet** (2026-12-11): after CRESET (SW1, or ADBUS4) the FPGA holds SS_N low
-    for ~63 ms, then releases it and keeps clocking CCK, CDONE stays low, NSTATUS reports no error.
-    The same for the merged image, the plain application and a two-pin test design, with
-    posedge or negedge capture, and after a power cycle; Efinix's own T20F256 kit examples use
-    the same bitstream settings. Next: a logic analyser on H1 (CCK 2, CDONE 3, MOSI 4, MISO 6,
-    SS 8) during the read. Until then the updater-to-application hand-over is untested on
-    hardware; load the application by JTAG for bench work.
+  - Flash: `-m active -u <url> outflow/pod_t20dk_flash.hex` (updater + application + commit
+    record). The programmer releases CRESET afterwards and the kit boots from flash.
+  - **Flash boot fix (2026-12-21, measured with a logic analyser on H1):** two bitstream options
+    in `make_project.py`, both needed on the pod board too:
+    1. `oscillator_clock_divider` was not set. Efinity then ran the configuration clock at
+       ~83 MHz after the header, not the documented default DIV8. The flash data came back
+       corrupt, NSTATUS fell after ~63 ms and CDONE stayed low. With DIV8 set explicitly, CCK
+       runs at ~10.9 MHz and a T20 image loads in 0.505 s.
+    2. `spi_low_power_mode` (tool default: on) puts the flash into deep power-down (`0xB9`) right
+       after loading. The updater then read all `0xFF` (JEDEC ID, commit record) and never booted
+       the application. It is now off.
+  - Boot sequence on the kit, from CRESET (decoded from the capture):
+    - `0xAB` wake-up, then `0x0B` reading the updater at 0 (0.505 s); CDONE high.
+    - The updater reads the JEDEC ID and the commit record at `0x1FF000`, then CRCs the
+      application at `0x100000` with `0x03` (174 ms, ~31 MHz).
+    - The 100 ms boot window, then reconfiguration (CDONE low): `0xAB`, `0x0B` at `0x100000`.
+    - CDONE high again 1.284 s after CRESET. The application runs ~1.3 s after reset.
   - The kit holds the FPGA in reset after power-up until CRESET toggles (kit guide v1.9, "Reset"):
     press SW1 after power-on to load from flash.
 - H2 and H4 need VCCIO 3.3 V (H7/H8 shunts on pins 5–6, the default).

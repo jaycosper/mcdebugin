@@ -570,7 +570,7 @@ Command: no payload. Response, 4 words:
 
 ## 9a. Firmware update (`pod/docs/fw-update.md`)
 
-The Trion pod's configuration flash (W25Q16JV, 2 MB) holds two FPGA images: the **updater** (golden image) at address 0, which loads at every power-up, and the **application** in a slot at `0x100000`. The updater checks the application and boots it ~0.27 s after it starts unless the console keeps it (`FW_ENTER_UPDATER`). The application never writes the flash; the updater cannot change itself. So an interrupted update always leaves a working updater, and the console can retry.
+The Trion pod's configuration flash (W25Q16JV, 2 MB; the T20 kit has a W25Q32JV, same map) holds two FPGA images: the **updater** (golden image) at address 0, which loads at every power-up, and the **application** in a slot at `0x100000`. The updater checks the application and boots it ~0.27 s after it starts unless the console keeps it (`FW_ENTER_UPDATER`). The application never writes the flash; the updater cannot change itself. So an interrupted update always leaves a working updater, and the console can retry.
 
 | Address | Size | Content |
 |---------|------|---------|
@@ -598,7 +598,7 @@ Command: no payload. Response, 6 words:
 
 | Word | Bits | Field |
 |------|------|-------|
-| w0 | 23:0 | Flash JEDEC ID (manufacturer, type, capacity): `0xEF4015` for the W25Q16JV |
+| w0 | 23:0 | Flash JEDEC ID (manufacturer, type, capacity), read at start-up: `0xEF4015` for the pod's W25Q16JV, `0xEF4016` for the T20 kit's W25Q32JV. Any SPI NOR with standard commands and 3-byte addresses and ≥ 2 MB (capacity code ≥ `0x15`) works: the slot and record addresses are fixed (w1, w2) |
 | w1 | 31:0 | Application slot base: `0x100000` |
 | w2 | 31:0 | Slot size in bytes: `0xFF000` |
 | w3 | 0 | Commit record valid |

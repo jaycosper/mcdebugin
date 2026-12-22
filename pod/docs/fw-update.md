@@ -115,12 +115,16 @@ The `FW_*` commands and the updater's behaviour are frozen: the updater in the f
 
 1. **Need an update?** `GET_STATUS`. If w2 [7:4] = 0 (application) and w0 (version) and w1 (git id) equal the package entry's, the pod is current: done. `FW_ENTER_UPDATER` → `NOT_IMPL` means a MAX 10 pod: not updatable, done.
 2. **Enter the updater.** Send `FW_ENTER_UPDATER` (from the application or the updater, both answer). Then repeat every 20 ms, each with a ~5 ms time-out (the link is silent while the FPGA reloads), until a response arrives; then `GET_STATUS` must show w2 [7:4] = 1 (updater) and mode 3. Give up after 3 s and go to recovery (5.3).
-3. **Check the flash.** `FW_INFO`: w0 = `0xEF4015`, w1 = `0x100000`, w2 ≥ the image length. Otherwise stop: wrong pod hardware or updater.
+3. **Check the flash.** `FW_INFO`: w0 a plausible flash ID (not `0x000000`/`0xFFFFFF`, capacity code ≥ `0x15`, i.e. ≥ 2 MB: `0xEF4015` on the pod, `0xEF4016` on the T20 kit), w1 = `0x100000`, w2 ≥ the image length. Otherwise stop: wrong pod hardware or updater. The slot and record addresses are fixed in the updater, so the flash size beyond 2 MB does not matter.
 4. **Erase** `[0x100000, 0x100000 + length)` rounded up to 4 KB: `FW_ERASE` 64 KB blocks while a whole aligned block fits, then 4 KB sectors (time-outs 2.5 s and 0.5 s; a T20 image needs ten 64 KB blocks and 6 sectors). The first erase also erases the commit record. `ERR_FLASH` 2: retry once, then stop and report.
 5. **Write** the image in 128-byte chunks at 128-byte boundaries: `FW_WRITE` w0 = `0x100000` + offset, w1 = 128 (the last chunk shorter), data. Skip chunks that are all `0xFF` (already erased). Time-out ~10 ms; a lost response can be resent as is.
 6. **Verify.** `FW_CRC` w0 = `0x100000`, w1 = length (time-out 1 s): must equal the entry CRC. On a mismatch, go back to step 4 (once), then stop and report.
 7. **Commit.** `FW_COMMIT` w0 = length, w1 = CRC (time-out 1.5 s). From here on the pod boots the new image at every power-up.
-8. **Boot.** `FW_BOOT` w0 = 1. Then poll `GET_STATUS` every 20 ms with a ~5 ms time-out (at least 5 polls land in the updater's 100 ms window after a fallback). Success: w2 [7:4] = 0 and w0/w1 equal the package entry. If the updater answers instead (w2 [7:4] = 1), the FPGA rejected the image (its own bitstream check) and fell back; report the failure. Allow up to 45 s: a rejected image is retried 6 times before the fallback (AN 010).
+8. **Boot.** `FW_BOOT` w0 = 1. Then poll `GET_STATUS` every 20 ms with a ~5 ms time-out (at least 5 polls land in the updater's 100 ms window after a fallback). Success: w2 [7:4] = 0 and w0/w1 equal the package entry. If the updater answers instead (w2 [7:4] = 1):
+   - **within ~2 s** of `FW_BOOT`: the FPGA did not try the image. After a fallback earlier in this power cycle it reloads only image 0 until CRESET/power-on (5.4).
+   - **later** (17–41 s, AN 010: 6 retries): the FPGA rejected the image (its own bitstream check) and fell back.
+
+   In both cases **restart**: pod power off ≥ 0.5 s and on (TPS2553; on the T20 kit the user presses SW1), no `FW_BOOT`, and poll `GET_STATUS` for up to 50 s (the supervisor's 0.2 s, the updater's start, then up to 41 s of retries for a bad image); ignore updater answers in that time (its start-up). The application with the package's version: success. Otherwise report the image as rejected. The pod then reloads its updater every ~0.8 s, and step 2 catches it for the next install.
 
 At 10 Mbit/s a 128-byte `FW_WRITE` is ~0.15 ms on the wire plus ~0.4 ms programming, so a T20 image (5,302 chunks) takes ~3–4 s to write, plus ~1.5 s of erase (typical; up to ~20 s worst case) and 0.2 s of CRC. Show progress: erase, write (percent), verify, boot.
 
@@ -130,9 +134,13 @@ At 10 Mbit/s a 128-byte `FW_WRITE` is ~0.15 ms on the wire plus ~0.4 ms programm
 |-----------|-----------------------|----------|
 | Power or cable lost during erase / write / commit | Pod comes back in the updater (no valid record), stays there | Run 5.2 from step 2 |
 | New application has a bug and never answers | No response after power-up | Switch pod power off ≥ 0.5 s and on (TPS2553), then step 2: the `FW_ENTER_UPDATER` stream catches the updater during its checks or its 100 ms window. Reinstall the same or an older package |
-| FPGA rejects the image (bad bitstream with a good CRC, e.g. a T13 image on a T20) | After `FW_BOOT`, the updater answers again after up to ~41 s; at every power-up the pod then retries the image for up to ~41 s before the updater window | Step 2 during the window, then reinstall a correct image |
+| FPGA rejects the image (bad bitstream with a good CRC, e.g. a T13 image on a T20) | After `FW_BOOT`, the updater answers again after up to ~41 s, and still after the restart (5.2 step 8); at every power-up the pod then retries the image for up to ~41 s before the updater window | Step 2 (the pod reloads its updater every ~0.8 s until the next power-up), reinstall a correct image; step 8's restart boots it |
 | Console update failed | Console runs the old bank | Re-run from 5.1 |
 | Updater (golden) corrupted | Nothing answers, ever | Not possible in the field (never written); factory reprogramming |
+
+### 5.4 Reconfiguration after a fallback
+
+Found on the T20 kit (2026-12-21): once the FPGA has fallen back to image 0 after failing image 1, every later internal reconfiguration loads image 0 (the updater is back 0.6-0.7 s after `FW_BOOT`, the time of its own load and CRC), whatever `CBSEL` is, until CRESET or power-on. AN 010 does not describe this and gives the fabric no way to clear it (the block has only `CBSEL`, `ENA`, `CONFIG` and `ERROR`). So the console's restart (a pod power cycle) is part of the boot step, not only a recovery measure. On the pod board the TPS3839 supervisor drives CRESET_N at power-up, so the power cycle clears it.
 
 ## 6. Pod firmware implementation
 
@@ -152,6 +160,13 @@ Tests: `sim-pod_golden` (host UART + W25Q16JV model: blank flash, parameter erro
 
 ## 7. Open points
 
-- **Check on hardware** (T20 kit first, its flash holds the same map): `FW_ENTER_UPDATER` (reload with `CBSEL` = 0; the merger's report lists `2'b00` → `0x000000`, `2'b01` → `0x100000`), `FW_BOOT`, the configuration load time (sets the console's step-2 window and the boot time), and `ERROR` after a fallback.
+- **Checked on hardware** (T20 kit, 2026-12-21, logic analyser on the flash pins):
+  - **Power-up boot:** the updater loads in 0.505 s (x1, DIV8 ≈ 10.9 MHz), reads the commit record and CRCs the application in 174 ms, waits the 100 ms window, then reloads with image 1 (`0x100000`). The application has CDONE 1.284 s after CRESET.
+  - **Bitstream options:** this needs `oscillator_clock_divider` DIV8 set explicitly (unset, the configuration clock ran at ~83 MHz and the load failed) and `spi_low_power_mode` off (on, the flash is in deep power-down when the updater reads it); `efinix/make_project.py`, `efinix/README.md`.
+  - **`FW_ENTER_UPDATER`** from the running application: CDONE falls, and the FPGA reloads from `0x000000` (`CBSEL` = 0) in 0.506 s. The updater answers the console ~0.7 s after the command.
+  - **Field update A → B and back** (console tests 01, 08, 09 with an RP2350B and a microSD package): erase, write, verify, commit and `FW_BOOT` in ~11 s. `FW_BOOT` reloads from `0x100000` (`CBSEL` = 1; captured: `0xAB`, then `0x0B` at `0x100000`, the whole image, CDONE high 0.505 s later). Corrupt packages are rejected by the console before the pod is contacted (tests 02-07).
+  - **Rejected bitstream** (console test 10: image A with three bytes inverted inside the configuration data, CRC and manifest recomputed): `FW_CRC`/`FW_COMMIT` pass. After `FW_BOOT` the FPGA retries, then falls back to image 0 (38 s in the first run, 17.4 s in a second with a different damaged image; AN 010: up to 41 s), and the updater answers ("FPGA rejected the image"). Each later power-up repeats the retries before the updater's window, as §5.3 says.
+  - **After that fallback the FPGA reloads only image 0 until CRESET/power-on** (found in the recovery): `FW_ENTER_UPDATER` caught the updater at once, and good image A was written, verified and committed, but every `FW_BOOT` returned to the updater 0.70 s later (updater load + CRC; a real retry of image 1 would take ~38 s). One CRESET (SW1) then booted A from the same flash. AN 010 documents no such lock and no way to clear it from the fabric, so recovery needs a pod power cycle: the restart in 5.2 step 8. Checked on the kit (SW1 as the power cycle): after a rejected image, a good package then boots after the restart, with no other intervention. Open: whether the out-of-spec RU clock (125 MHz `sys_clk`; AN 010 Table 3 allows ≤ 100 MHz) plays a part.
+  - **Still to check on hardware:** `ERROR` in `FW_INFO` after the fallback.
 - The application cannot tell the console why it reloaded; the updater cannot tell a power-up from a fallback (`ERROR` is 1 in both). Neither is needed by the sequence above.
 - Signed packages (authenticity), if ever required, belong in the console's package check; the pod trusts the console.
