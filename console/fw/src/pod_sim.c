@@ -247,12 +247,14 @@ static bool sim_commands(cli_t *c, int argc, char **argv) {
     if (strcmp(argv[0], "key") == 0) {
         keypad_key_t k;
         if (argc != 2 || !keypad_key_parse(argv[1], &k)) {
-            cli_printf(c, "usage: key F1|F2|F3|F4|0-F|a0-a2|ESC|ENTER\r\n");
+            cli_printf(c, "usage: key F1-F4|0-F|UP|LEFT|RIGHT|DOWN|ESC|ENTER (or A1-A5)\r\n");
             c->errors++;
             return true;
         }
         if (k >= KEY_F1 && k <= KEY_F4) {
             ui_screens_fkey(&screens, (int)(k - KEY_F1));
+        } else if (k == KEY_ESC) {
+            ui_screens_back(&screens);
         }
         cli_printf(c, "key %s, screen %s\r\n", keypad_key_name(k), ui_screen_name(screens.screen));
         return true;

@@ -67,6 +67,8 @@ const char *ui_screens_softkey(ui_screen_t screen, int fkey);
 // Function key fkey (0 = F1 .. 3 = F4) pressed: switch screens as labelled. Returns true if the
 // screen changed (draw it).
 bool ui_screens_fkey(ui_screens_t *s, int fkey);
+// ESC pressed: back to the menu from any other screen. Returns true if the screen changed.
+bool ui_screens_back(ui_screens_t *s);
 // The display was drawn over or changed: the next draw redraws everything.
 void ui_screens_invalidate(ui_screens_t *s);
 // Draw the selected screen (incrementally) and flush.

@@ -134,8 +134,8 @@ Console controls:
 
 - The zero key is double width.
 - ENTER is one key, two rows tall.
-- A5 is NEXT (tab).
-- A1–A4 are single keys, assigned from: CLEAR, MORE, STATUS, RUN, STOP, LINK *(TBD: final assignment)*.
+- A1–A4 are the arrow keys, top to bottom: A1 UP, A2 LEFT, A3 RIGHT, A4 DOWN.
+- A5 is ESC (back / cancel).
 
 # 5. Pod Requirements
 
@@ -313,7 +313,7 @@ Reference: https://arcarc.xmission.com/Web%20Archives/ionpool.net%20(Dec-31-2020
 | 5 | Cable and connector | Conductor count and type (ribbon, twisted pair), connector at each end, pod-side connector size |
 | 6 | Production MCU and FPGA | Prototype on STM32F429 and MAX 10 10M08 |
 | 7 | SD card size | - |
-| 8 | Keypad A1–A4 key assignment | From CLEAR, MORE, STATUS, RUN, STOP, LINK (A5 = NEXT) |
+| 8 | Keypad A1–A4 key assignment | **Decided:** A1 UP, A2 LEFT, A3 RIGHT, A4 DOWN, A5 ESC (§4.3) |
 | 9 | Scripting language for custom routines | - |
 | 10 | Battery | Optional; decide for v1 or later |
 | 11 | Level translation | **Decided:** five SN74LVC245A (3.3 V, 5 V-tolerant TTL inputs; supply regulated from the target's +5 V, so they are Hi-Z with the target off) + a 74LVC1T45 (3.3 V / 5 V) for CLK; one DIR + OE_n per 245A (`pod/docs/pod-hardware.md`) |

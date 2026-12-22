@@ -124,6 +124,11 @@ static void test_fkeys(void) {
     TEST_ASSERT(strcmp(ui_screens_softkey(UI_SCREEN_MP, 3), "BACK") == 0);
     TEST_ASSERT(ui_screens_fkey(&scr, 3));
     TEST_ASSERT_EQ_INT(UI_SCREEN_MENU, scr.screen);
+    // ESC: back to the menu, nothing on the menu itself
+    TEST_ASSERT(!ui_screens_back(&scr));
+    TEST_ASSERT(ui_screens_fkey(&scr, 1));
+    TEST_ASSERT(ui_screens_back(&scr));
+    TEST_ASSERT_EQ_INT(UI_SCREEN_MENU, scr.screen);
 }
 
 // Is there a pixel of colour c in the rectangle?

@@ -19,7 +19,8 @@
 // on any error (cleared by "bringup"), blue = clock from HSI (the ST-LINK 8 MHz MCO was not
 // found). B1 (user button) switches the display screen: menu -> status -> mp -> menu.
 // Keypad (modules/keypad, bsp keypad_hw.h): scanned every millisecond; F1-F4 under the display
-// do what the screen's key bar shows ("key <name>" presses one from the command line).
+// do what the screen's key bar shows, ESC (A5) goes back to the menu ("key <name>" presses one
+// from the command line).
 // Display (src/screen.h, console/docs/display.md): the screens of modules/ui_screens (menu at
 // start, F1 status, F2 mp: pin monitor, F4 back; "screen" switches), drawn from
 // modules/ui_status, which polls the pod every
@@ -426,9 +427,13 @@ static void lcd_command(cli_t *c, int argc, char **argv) {
                (unsigned long)ui.polls, (unsigned long)ui.fails);
 }
 
-// A key from the keypad (or "key"): F1-F4 act on the screen; the other keys have no use yet.
+// A key from the keypad (or "key"): F1-F4 act on the screen, ESC goes back to the menu; the
+// other keys (hex, arrows, ENTER) have no use yet.
 static void key_pressed(keypad_key_t k) {
-    if (k >= KEY_F1 && k <= KEY_F4 && ui_screens_fkey(&screens, (int)(k - KEY_F1))) {
+    const bool changed = (k >= KEY_F1 && k <= KEY_F4) ? ui_screens_fkey(&screens, (int)(k - KEY_F1))
+                         : k == KEY_ESC               ? ui_screens_back(&screens)
+                                                      : false;
+    if (changed) {
         ui_screens_draw(&screens, &ui, screen);
     }
 }
@@ -437,7 +442,7 @@ static void key_pressed(keypad_key_t k) {
 static void key_command(cli_t *c, int argc, char **argv) {
     keypad_key_t k;
     if (argc != 2 || !keypad_key_parse(argv[1], &k)) {
-        cli_printf(c, "usage: key F1|F2|F3|F4|0-F|a0-a2|ESC|ENTER\r\n");
+        cli_printf(c, "usage: key F1-F4|0-F|UP|LEFT|RIGHT|DOWN|ESC|ENTER (or A1-A5)\r\n");
         c->errors++;
         return;
     }
@@ -741,7 +746,7 @@ int main(void) {
             "  stats                          link and UART counters\r\n"
             "  rate [pins|status|echo] [n]    back-to-back command rate (default pins, #10000)\r\n"
             "  screen [menu|status|mp]        display screen: menu, status, mp (pin monitor)\r\n"
-            "  key <F1..F4|0-F|ESC|...>       press a keypad key\r\n"
+            "  key <F1..F4|0-F|UP|DOWN|...>   press a keypad key (or its board label A1-A5)\r\n"
             "  lcd [help | panel options]     display panel: settings, poll counts\r\n"
             "  link [on|off] | link tx|rx on|off   LVDS transceiver enables\r\n"
             "  power [on|off|auto]            pod power (cable +5 V); auto = USB-C pod detect\r\n"
