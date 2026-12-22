@@ -46,7 +46,9 @@ Verilator use the GHDL netlist of the same sources (`pod/docs/emulation.md` sect
 - **No tri-states in the Trion core.** Every target pin is three core ports, `<pin>_in` / `_out` /
   `_oe`. The Interface Designer joins them into one bidirectional GPIO (Efinix's convention).
 - **PLL:** in the Interface Designer: 50 MHz oscillator on `GPIOL_74_PLLIN0` (E3) → `PLL_TL0`
-  (VCO 1000 MHz, ÷8) → `i_sys_clk` 125 MHz on a global clock, plus `i_pll_locked`.
+  (VCO 1000 MHz, post-divider ÷2, then ÷4) → `i_sys_clk` 125 MHz on a global clock, plus
+  `i_pll_locked`; ÷8 → `i_rc_clk` 62.5 MHz, only for the internal reconfiguration block (AN 010
+  Table 3: its clock ≤ 100 MHz; the tops re-register `reconfig_ctl`'s outputs on it).
 - **LVDS link and probe:** true LVDS blocks in bank 4 without (de)serializer, so the core sees one
   bit each: link RX on RX12 (J13/K13), probe on RX10 (N11/N12), both with the on-chip 100 Ω
   termination (MAX 10 needs external resistors); link TX on TX09 (K6/L6), and the same data on

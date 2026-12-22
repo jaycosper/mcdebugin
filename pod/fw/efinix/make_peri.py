@@ -10,7 +10,7 @@ Designs (pod/docs/fw-update.md):
   golden  top_golden, the updater at flash address 0 (<name>_golden.peri.xml): the same clock and
           link, the configuration flash pins (SS_N, CCK, CDI0, CDI1) as user I/O, the translator
           controls (held off) and the LED on the application's balls. No target pins.
-Both enable the internal reconfiguration block (remote update) on sys_clk.
+Both enable the internal reconfiguration block (remote update) on i_rc_clk (62.5 MHz).
 
 Boards:
   pod    the pod board: T20F169 (pod_t20, pins_t20f169.csv). Pin plan below, from pools of balls.
@@ -25,7 +25,8 @@ Boards:
          Probe and the second TX stay LVDS (unconnected). Pins go to pins_t20f256_dk_uart.csv.
 
 What it sets up (both boards):
-  - 50 MHz board oscillator on a PLL_CLKIN ball -> PLL -> 125 MHz i_sys_clk (+ i_pll_locked).
+  - 50 MHz board oscillator on a PLL_CLKIN ball -> PLL -> 125 MHz i_sys_clk (+ i_pll_locked) and
+    62.5 MHz i_rc_clk for the reconfiguration block (AN 010 Table 3: its CLK <= 100 MHz).
   - True LVDS: link RX (RX12), probe RX (RX10), both with on-chip 100 ohm termination, link TX
     (TX09); no (de)serializer, so the core sees one bit each, as on MAX 10.
   - Every target pin bidirectional (Trion has no core tri-states): <bus>_in / _out / _oe core ports
@@ -94,6 +95,7 @@ def ball(prefix):
 
 
 SYS_CLK = "i_sys_clk"
+RC_CLK = "i_rc_clk"
 if kit:
     # 50 MHz oscillator (jumper J3 at its default, 1-2) -> GPIOR_157_PLLIN -> PLL_BR0 CLKIN 3
     OSC_PIN, PLL_RES, EXT_CLK = "GPIOR_157", "PLL_BR0", "EXT_CLK1"
@@ -314,10 +316,13 @@ d.set_property(
         "REFCLK_FREQ": "50.0",
         "N": "1",
         "M": "20",  # VCO 1000 MHz
-        "O": "1",
+        "O": "2",  # 500 MHz (must be > 1 with two outputs)
         "CLKOUT0_EN": "1",
-        "CLKOUT0_DIV": "8",  # 125 MHz
+        "CLKOUT0_DIV": "4",  # 125 MHz
         "CLKOUT0_PIN": SYS_CLK,
+        "CLKOUT1_EN": "1",
+        "CLKOUT1_DIV": "8",  # 62.5 MHz: sys_clk / 2, same VCO, phase 0
+        "CLKOUT1_PIN": RC_CLK,
         "LOCKED_PIN": "i_pll_locked",
     },
     block_type="PLL",
@@ -355,13 +360,13 @@ if uart:
 
 
 # Internal reconfiguration (remote update, Efinix AN 010): CBSEL/ENA/CONFIG from the core, latched
-# on sys_clk; ERROR back. The golden image loads the application (CBSEL 1); the application loads
+# on i_rc_clk (AN 010 Table 3: CLK <= 100 MHz; sys_clk at 125 MHz was over that); ERROR back. The golden image loads the application (CBSEL 1); the application loads
 # the golden image (CBSEL 0) for FW_ENTER_UPDATER.
 d.set_device_property(
     "RU",
     {
         "RECONFIG_EN": "1",
-        "CLK_PIN": SYS_CLK,
+        "CLK_PIN": RC_CLK,
         "CBSEL_PIN": "o_rc_cbsel",
         "ENA_PIN": "o_rc_ena",
         "CONFIG_PIN": "o_rc_config",
