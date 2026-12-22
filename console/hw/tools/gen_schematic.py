@@ -339,86 +339,119 @@ def power_sheet(s):
 
 
 MCU_PINS = {
-    # pod link (same pins as the Nucleo bench setup: console/docs/hw-spec.md §1.5, §1.8)
-    'PG14': 'LINK_TXD', 'PG9': 'LINK_RXD', 'PF15': 'LINK_DE', 'PF14': 'LINK_RE_N',
-    'PE13': 'POD_PWR_EN', 'PE11': 'POD_PWR_FLT_N', 'PA3': 'POD_CC1', 'PC0': 'POD_CC2',
-    'PA0': 'PROBE_HI', 'PA1': 'PROBE_LO',
-    # display (SPI1, hw-spec §2.2)
-    'PA5': 'LCD_SCK', 'PB5': 'LCD_MOSI', 'PD14': 'LCD_CS_N', 'PD15': 'LCD_DC', 'PF12': 'LCD_RST_N',
-    # console (USART3)
-    'PD8': 'CON_TX', 'PD9': 'CON_RX',
-    # microSD (SDIO, 4-bit)
-    'PC8': 'SD_D0', 'PC9': 'SD_D1', 'PC10': 'SD_D2', 'PC11': 'SD_D3', 'PC12': 'SD_CLK',
-    'PD2': 'SD_CMD', 'PD3': 'SD_DET_N',
+    # Same pins as the WeAct RP2350B bench port (console/fw/bsp/weact_rp2350b/inc/bsp_pins.h,
+    # hw-spec.md section 5), so that BSP carries over. GPIO23 (button) and GPIO25 (link LED) are
+    # the WeAct board's KEY and LED pins.
+    # pod link: PIO0 UART at 10 Mbit/s; DE/RE as GPIO
+    'GPIO2': 'LINK_TXD', 'GPIO3': 'LINK_RXD', 'GPIO4': 'LINK_DE', 'GPIO5': 'LINK_RE_N',
+    'GPIO6': 'POD_PWR_EN', 'GPIO7': 'POD_PWR_FLT_N',
+    'GPIO40/ADC0': 'POD_CC1', 'GPIO41/ADC1': 'POD_CC2',
+    # display: SPI1 (GPIO10 SCK, GPIO11 TX); DC, CS, RST as GPIO
+    'GPIO8': 'LCD_DC', 'GPIO9': 'LCD_CS_N', 'GPIO10': 'LCD_SCK', 'GPIO11': 'LCD_MOSI',
+    'GPIO14': 'LCD_RST_N',
+    # console: UART0
+    'GPIO12': 'CON_TX', 'GPIO13': 'CON_RX',
+    # microSD in SPI mode: SPI0 (GPIO16 RX, GPIO18 SCK, GPIO19 TX), CS as GPIO; card detect
+    'GPIO16': 'SD_MISO', 'GPIO17': 'SD_CS_N', 'GPIO18': 'SD_SCK', 'GPIO19': 'SD_MOSI',
+    'GPIO15': 'SD_DET_N',
+    # status LEDs (bench: GPIO25 green, GPIO20 blue, GPIO21 red), user button (active low)
+    'GPIO25': 'LED_LINK', 'GPIO20': 'LED_CLK', 'GPIO21': 'LED_TGT_PWR', 'GPIO22': 'LED_SD',
+    'GPIO23': 'BTN_USER',
     # keypad 5 rows x 6 columns
-    'PE2': 'KP_ROW0', 'PE3': 'KP_ROW1', 'PE4': 'KP_ROW2', 'PE5': 'KP_ROW3', 'PE6': 'KP_ROW4',
-    'PF0': 'KP_COL0', 'PF1': 'KP_COL1', 'PF2': 'KP_COL2', 'PF3': 'KP_COL3', 'PF4': 'KP_COL4',
-    'PF5': 'KP_COL5',
-    # status LEDs (requirements 4.2; the Nucleo LD1-3 pins PB0/PB7/PB14 reused, plus PG2), button
-    'PB0': 'LED_LINK', 'PB7': 'LED_CLK', 'PB14': 'LED_TGT_PWR', 'PG2': 'LED_SD',
-    'PC13': 'BTN_USER',
-    # debug, clock, boot
-    'PA13': 'SWDIO', 'PA14': 'SWCLK', 'PB3': 'SWO', 'PH0': 'OSC_IN', 'PH1': 'OSC_OUT',
-    'PB2': 'BOOT1',
+    'GPIO26': 'KP_ROW0', 'GPIO27': 'KP_ROW1', 'GPIO28': 'KP_ROW2', 'GPIO29': 'KP_ROW3',
+    'GPIO30': 'KP_ROW4', 'GPIO31': 'KP_COL0', 'GPIO32': 'KP_COL1', 'GPIO33': 'KP_COL2',
+    'GPIO34': 'KP_COL3', 'GPIO35': 'KP_COL4', 'GPIO36': 'KP_COL5',
+    # probe comparators: PWM B inputs (edge counting) of slices 10 and 11, also PIO
+    'GPIO37': 'PROBE_HI', 'GPIO39': 'PROBE_LO',
+    # debug, clock, USB, flash
+    'SWDIO': 'SWDIO', 'SWCLK': 'SWCLK', 'RUN': 'RUN', 'XIN': 'XIN', 'XOUT': 'XOUT',
+    'USB_DP': 'USB_DP', 'USB_DM': 'USB_DM',
+    'QSPI_SD0': 'QSPI_SD0', 'QSPI_SD1': 'QSPI_SD1', 'QSPI_SD2': 'QSPI_SD2',
+    'QSPI_SD3': 'QSPI_SD3', 'QSPI_SCLK': 'QSPI_SCLK', '~{QSPI_SS}': 'QSPI_SS_N',
 }
+
+C0402 = 'Capacitor_SMD:C_0402_1005Metric'
 
 
 def mcu_sheet(s):
-    s.text('STM32F429ZIT6 (as on the Nucleo-F429ZI; final part to be chosen)\n\n'
-           'Pin assignment keeps the Nucleo bench pins, so the BSP carries over\n'
-           '(console/fw/bsp/nucleo_f429zi). New: microSD on SDIO, keypad 5x6 on PE2-6/PF0-5,\n'
-           'probe comparators on PA0/PA1 (TIM5_CH1/CH2: logic probe, pulse counting), card detect PD3,\n'
-           'status LEDs PB0/PB7/PB14/PG2.\n'
-           'Decoupling per AN4488: 100 nF per VDD pin + 4.7 uF; VCAP 2.2 uF each; VDDA filtered.\n'
-           'HSE 8 MHz crystal (NX3225GD-8M, CL 8 pF): firmware needs HSE crystal mode (Nucleo used HSI).\n'
-           'Unused I/O pins carry no-connect flags; free for reassignment.',
+    s.text('RP2350B (QFN-80, 150 MHz Cortex-M33, 48 GPIO) with 2 MB QSPI flash\n\n'
+           'Pin assignment = the WeAct RP2350B bench port (console/fw/bsp/weact_rp2350b), so the BSP\n'
+           'carries over. Pod link on a PIO UART (10 Mbit/s: the hardware UARTs stop at 9.4 Mbit/s),\n'
+           'display SPI1, microSD in SPI mode on SPI0, console UART0, CC1/CC2 on ADC0/ADC1.\n'
+           'Free: GPIO0, 1, 24, 38, 42-47 (GPIO42-47 = ADC2-7).\n'
+           'Power, crystal, flash and USB follow Raspberry Pi "Hardware design with RP2350" (minimal\n'
+           'board): core regulator L1 3.3 uH AOTA-B201610S3R3-101-T (polarity dot: copy the Pico 2 /\n'
+           'minimal-board layout and orientation exactly), 4.7 uF on VREG_VIN and DVDD, VREG_AVDD\n'
+           'filtered 33 R / 4.7 uF, VREG_PGND to GND as in that layout. 100 nF at every IOVDD,\n'
+           'QSPI_IOVDD, USB_OTP_VDD, ADC_AVDD and DVDD pin.\n'
+           '12 MHz ABM8-272-T3 (the part Pico 2 is tuned for), 15 pF, 1 k in XOUT.\n'
+           'RP2354B (2 MB flash inside, same footprint): leave out U11 and R(0R); BOOTSEL still works.\n'
+           'GPIOs default to pull-downs at power-up: LINK_DE (pull-down) and LINK_RE_N (pull-up) are\n'
+           'held on the pod link sheet; POD_PWR_EN has its own pull-down.',
            G * 6, G * 6)
     conns = dict(MCU_PINS)
-    conns.update({'VDD': '+3V3', 'VSS': 'GND', 'VBAT': '+3V3', 'VSSA': 'GND', 'VREF+': 'VDDA',
-                  'VDDA': 'VDDA', 'VCAP_1': 'VCAP1', 'VCAP_2': 'VCAP2', 'NRST': 'NRST',
-                  'BOOT0': 'BOOT0', 'PDR_ON': '+3V3'})
-    s.part('MCU_ST_STM32F4', 'STM32F429ZITx', G * 120, G * 85, conns, 'STM32F429ZIT6',
-           default='NC')
-    # decoupling
-    y = G * 32
-    for i in range(12):
+    conns.update({'IOVDD': '+3V3', 'QSPI_IOVDD': '+3V3', 'USB_OTP_VDD': '+3V3',
+                  'ADC_AVDD': '+3V3', 'VREG_VIN': '+3V3', 'VREG_AVDD': 'VREG_AVDD',
+                  'VREG_LX': 'VREG_LX', 'VREG_FB': 'DVDD', 'DVDD': 'DVDD', 'VREG_PGND': 'GND',
+                  'GND': 'GND'})
+    s.part('MCU_RaspberryPi', 'RP2350B', G * 120, G * 85, conns, 'RP2350B', default='NC')
+    # decoupling: 8 x IOVDD, QSPI_IOVDD, USB_OTP_VDD, ADC_AVDD; 3 x DVDD
+    y = G * 40
+    for i in range(11):
         s.C(G * (10 + 5 * i), y, '+3V3', 'GND', '100n')
-    s.C(G * 70, y, '+3V3', 'GND', '4.7u', 'Capacitor_SMD:C_0805_2012Metric')
-    s.C(G * 76, y, '+3V3', 'GND', '100n')  # VBAT
-    s.text('12 x 100 nF: one per VDD pin, at the pin. Last 100 nF: VBAT.', G * 10, y + G * 6)
-    # VDDA
-    y = G * 50
-    s.part('Device', 'FerriteBead_Small', G * 10, y, {'1': '+3V3', '2': 'VDDA'}, '600R@100MHz',
-           'Inductor_SMD:L_0603_1608Metric')
-    s.C(G * 16, y, 'VDDA', 'GND', '1u')
-    s.C(G * 21, y, 'VDDA', 'GND', '100n')
-    s.flag(G * 26, y - G * 4, 'VDDA')
-    # VCAP
-    s.C(G * 34, y, 'VCAP1', 'GND', '2.2u', 'Capacitor_SMD:C_0805_2012Metric')
-    s.C(G * 40, y, 'VCAP2', 'GND', '2.2u', 'Capacitor_SMD:C_0805_2012Metric')
-    # boot
-    s.R(G * 60, y, 'BOOT0', 'GND', '10k')
-    s.R(G * 66, y, 'BOOT1', 'GND', '10k')
-    # HSE
-    y = G * 70
-    s.part('Device', 'Crystal_GND24', G * 20, y, {'1': 'OSC_IN', '3': 'OSC_OUT', '2': 'GND',
-                                                 '4': 'GND'}, '8MHz',
+    for i in range(3):
+        s.C(G * (66 + 5 * i), y, 'DVDD', 'GND', '100n')
+    s.text('11 x 100 nF on +3V3: one at each IOVDD pin (8), QSPI_IOVDD, USB_OTP_VDD, ADC_AVDD.\n'
+           '3 x 100 nF: one at each DVDD pin.', G * 10, y + G * 6)
+    # core regulator
+    y = G * 56
+    s.C(G * 10, y, '+3V3', 'GND', '4.7u', C0402, props={'Description': 'VREG_VIN, at the pin'})
+    s.R(G * 18, y, '+3V3', 'VREG_AVDD', '33', 'Resistor_SMD:R_0402_1005Metric')
+    s.C(G * 24, y, 'VREG_AVDD', 'GND', '4.7u', C0402)
+    s.part('Device', 'L', G * 34, y, {'1': 'VREG_LX', '2': 'DVDD'}, '3.3u',
+           'Inductor_SMD:L_Changjiang_FTC201610S',
+           props={'MPN': 'AOTA-B201610S3R3-101-T',
+                  'Description': '3.3 uH 2016, polarity dot; orientation as Pico 2'}, ref='L1')
+    s.C(G * 42, y, 'DVDD', 'GND', '4.7u', C0402, props={'Description': 'DVDD output'})
+    s.flag(G * 48, y - G * 4, 'DVDD')
+    s.flag(G * 28, y - G * 4, 'VREG_AVDD')
+    s.text('Core regulator: VREG_LX -> L1 -> DVDD (1.1 V); VREG_FB senses DVDD.',
+           G * 10, y + G * 6)
+    # crystal
+    y = G * 72
+    s.part('Device', 'Crystal_GND24', G * 20, y, {'1': 'XIN', '3': 'XTAL_OUT', '2': 'GND',
+                                                 '4': 'GND'}, '12MHz',
            'Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm',
-           props={'MPN': 'NX3225GD-8.000M-EXS00A-CG04874', 'Description': '8 MHz, CL 8 pF, 20 ppm'})
-    s.C(G * 10, y + G * 8, 'OSC_IN', 'GND', '10p')
-    s.C(G * 30, y + G * 8, 'OSC_OUT', 'GND', '10p')
-    # reset
+           props={'MPN': 'ABM8-272-T3', 'Description': '12 MHz, CL 10 pF, ESR 50 R max'})
+    s.C(G * 10, y + G * 8, 'XIN', 'GND', '15p')
+    s.C(G * 30, y + G * 8, 'XTAL_OUT', 'GND', '15p')
+    s.R(G * 36, y, 'XOUT', 'XTAL_OUT', '1k')
+    # flash and BOOTSEL
     y = G * 90
-    s.part('Switch', 'SW_Push', G * 14, y, {'1': 'NRST', '2': 'GND'}, 'RESET',
+    s.part('Memory_Flash', 'W25Q16JVSS', G * 60, y,
+           {'1': 'FLASH_CS_N', '2': 'QSPI_SD1', '3': 'QSPI_SD2', '4': 'GND', '5': 'QSPI_SD0',
+            '6': 'QSPI_SCLK', '7': 'QSPI_SD3', '8': '+3V3'}, 'W25Q16JVSSIQ', ref='U11',
+           props={'Description': '2 MB QSPI flash; not fitted with an RP2354B'})
+    s.C(G * 74, y, '+3V3', 'GND', '100n')
+    s.R(G * 44, y - G * 8, 'QSPI_SS_N', 'FLASH_CS_N', '0',
+        props={'Description': 'RP2350B: fit. RP2354B: leave out'})
+    s.R(G * 44, y + G * 8, '+3V3', 'QSPI_SS_N', '10k', dnp=True,
+        props={'Description': 'DNF (W25Q needs none), as the minimal board'})
+    s.R(G * 36, y + G * 8, 'QSPI_SS_N', 'USB_BOOT', '1k')
+    s.part('Switch', 'SW_Push', G * 30, y + G * 18, {'1': 'USB_BOOT', '2': 'GND'}, 'BOOTSEL',
+           'Button_Switch_SMD:SW_SPST_TL3342', ref='SW30')
+    s.text('BOOTSEL: hold, then RESET -> USB mass-storage boot (UF2) on the USB header.',
+           G * 10, y + G * 22)
+    # reset
+    y = G * 116
+    s.part('Switch', 'SW_Push', G * 14, y, {'1': 'RUN', '2': 'GND'}, 'RESET',
            'Button_Switch_SMD:SW_SPST_TL3342')
-    s.C(G * 26, y, 'NRST', 'GND', '100n')
-    # user button (active high, as Nucleo B1)
-    y = G * 104
-    s.part('Switch', 'SW_Push', G * 14, y, {'1': '+3V3', '2': 'BTN_USER'}, 'USER',
+    # user button (active low, as the WeAct board's KEY on GPIO23)
+    s.part('Switch', 'SW_Push', G * 34, y, {'1': 'BTN_USER', '2': 'GND'}, 'USER',
            'Button_Switch_SMD:SW_SPST_TL3342')
-    s.R(G * 26, y + G * 2, 'BTN_USER', 'GND', '10k')
+    s.R(G * 46, y - G * 2, '+3V3', 'BTN_USER', '10k')
     # LEDs
-    y = G * 118
+    y = G * 130
     s.text('Status LEDs (requirements 4.2): pod link, target clock lock, target power, SD access.\n'
            'Unit power LED: power sheet.', G * 10, y - G * 6)
     for i, (net, col) in enumerate((('LED_LINK', 'green'), ('LED_CLK', 'green'),
@@ -428,10 +461,10 @@ def mcu_sheet(s):
         s.part('Device', 'LED', x + G * 6, y + G * 8, {'2': net + '_A', '1': 'GND'}, col,
                'LED_SMD:LED_0603_1608Metric')
     # SWD
-    y = G * 140
+    y = G * 147
     s.part('Connector', 'Conn_ARM_JTAG_SWD_10', G * 20, y,
-           {'1': '+3V3', '2': 'SWDIO', '4': 'SWCLK', '6': 'SWO', '8': 'NC', '7': 'NC', '3': 'GND',
-            '5': 'GND', '9': 'GND', '10': 'NRST'}, 'SWD',
+           {'1': '+3V3', '2': 'SWDIO', '4': 'SWCLK', '6': 'NC', '8': 'NC', '7': 'NC', '3': 'GND',
+            '5': 'GND', '9': 'GND', '10': 'RUN'}, 'SWD',
            'Connector_PinHeader_1.27mm:PinHeader_2x05_P1.27mm_Vertical_SMD')
     # console
     s.part('Connector_Generic', 'Conn_01x03', G * 50, y,
@@ -439,6 +472,16 @@ def mcu_sheet(s):
            'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical')
     s.text('Console header: 3.3 V UART, 115200 8N1 (USB-serial cable).\n'
            'Pin 2 = MCU TX (CON_TX), pin 3 = MCU RX.', G * 44, y + G * 6)
+    # USB (bench / recovery: UF2 boot and USB serial console; not on the case edge)
+    s.part('Connector_Generic', 'Conn_01x04', G * 80, y,
+           {'1': 'NC', '2': 'USB_HDR_DM', '3': 'USB_HDR_DP', '4': 'GND'}, 'USB',
+           'Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical', ref='J8',
+           props={'Description': 'USB FS device: 1 VBUS (not used), 2 D-, 3 D+, 4 GND'})
+    s.R(G * 92, y - G * 4, 'USB_DM', 'USB_HDR_DM', '27')
+    s.R(G * 98, y - G * 4, 'USB_DP', 'USB_HDR_DP', '27')
+    s.text('USB header (inside the case): BOOTSEL UF2 loading and the USB serial console.\n'
+           'Pin 1 (VBUS) not connected: the console powers itself. 27 R at the MCU.',
+           G * 74, y + G * 8)
 
 
 def podlink_sheet(s):
@@ -512,7 +555,8 @@ def ui_sheet(s):
            '1 GND, 2 VCC (+5 V: the module has a 3.3 V LDO), 3 SCL (SPI clock), 4 SDA (MOSI), 5 RST,\n'
            '6 DC, 7 CS, 8 BL (backlight, on 3.3 V = always on), 9 SDA-0 (MISO, unused).\n'
            'The module\'s touch controller is not used (no touch control required).\n'
-           'microSD on SDIO 4-bit, 47k pull-ups, card detect to PD3.',
+           'microSD in SPI mode (the RP2350 has no SD bus): DAT0 = MISO, CMD = MOSI, CLK = SCK,\n'
+           'DAT3 = CS. 47k pull-ups on MISO, MOSI, CS and the unused DAT1/DAT2; card detect GPIO15.',
            G * 6, G * 6)
     y = G * 40
     s.part('Connector_Generic', 'Conn_01x09', G * 20, y,
@@ -521,10 +565,11 @@ def ui_sheet(s):
            'Connector_PinHeader_2.54mm:PinHeader_1x09_P2.54mm_Vertical',
            props={'Description': 'Display header: GND, VCC(+5V), SCL, SDA, RST, DC, CS, BL, SDA-0'})
     s.part('Connector', 'Micro_SD_Card_Det1', G * 70, y,
-           {'DAT2': 'SD_D2', 'DAT3/CD': 'SD_D3', 'CMD': 'SD_CMD', 'VDD': '+3V3', 'CLK': 'SD_CLK',
-            'VSS': 'GND', 'DAT0': 'SD_D0', 'DAT1': 'SD_D1', 'DET': 'SD_DET_N', 'SH': 'GND'},
+           {'DAT2': 'SD_DAT2', 'DAT3/CD': 'SD_CS_N', 'CMD': 'SD_MOSI', 'VDD': '+3V3',
+            'CLK': 'SD_SCK', 'VSS': 'GND', 'DAT0': 'SD_MISO', 'DAT1': 'SD_DAT1', 'DET': 'SD_DET_N',
+            'SH': 'GND'},
            'microSD', 'Connector_Card:microSD_HC_Hirose_DM3AT-SF-PEJM5')
-    for i, net in enumerate(('SD_D0', 'SD_D1', 'SD_D2', 'SD_D3', 'SD_CMD', 'SD_DET_N')):
+    for i, net in enumerate(('SD_MISO', 'SD_DAT1', 'SD_DAT2', 'SD_CS_N', 'SD_MOSI', 'SD_DET_N')):
         s.R(G * (50 + 5 * i), y + G * 26, '+3V3', net, '47k')
     s.C(G * 84, y + G * 26, '+3V3', 'GND', '100n')
     s.C(G * 89, y + G * 26, '+3V3', 'GND', '10u', 'Capacitor_SMD:C_0805_2012Metric')
@@ -544,8 +589,8 @@ KEY_FP = {'0': 'Button_Switch_Keyboard:SW_Cherry_MX_2.00u_PCB',
 
 def keypad_sheet(s):
     s.text('Keypad: 26 keys, 5 x 6 matrix (requirements 4.3), not charlieplexed\n\n'
-           'Rows KP_ROW0-4 (PE2-PE6): outputs, driven low one at a time (open-drain).\n'
-           'Columns KP_COL0-5 (PF0-PF5): inputs with the MCU pull-ups. A pressed key pulls its column\n'
+           'Rows KP_ROW0-4 (GPIO26-30): driven low one at a time (output low, else input).\n'
+           'Columns KP_COL0-5 (GPIO31-36): inputs with the MCU pull-ups. A pressed key pulls its column\n'
            'low through its diode; one diode per key, so any number of keys can be held without ghosting.\n'
            'Key at (row r, column c): hex digit n at r = n / 4, c = n % 4; F1-F4 in column 4; row 4 =\n'
            'A1-A5, ENTER. A5 = NEXT (tab); A1-A4 from CLEAR, MORE, STATUS, RUN, STOP, LINK (open).\n'
@@ -572,10 +617,11 @@ def probe_sheet(s):
            'Thresholds from a divider: VTH_H 1.71 V (tip 2.03 V, TTL high), VTH_L 1.11 V (tip 0.81 V, TTL low).\n'
            'TLV3501 (4.5 ns, rail-to-rail input, 6 mV hysteresis), on 3.3 V:\n'
            '  PROBE_HI = tip above 2.0 V, PROBE_LO = tip below 0.8 V, both low = floating / invalid.\n'
-           'PROBE_HI is the level sent to the pod (signature analysis) and goes to PA0 (TIM5_CH1);\n'
-           'PROBE_LO goes to PA1 (TIM5_CH2): logic probe high/low/pulsing/floating and edge counts.\n'
+           'PROBE_HI is the level sent to the pod (signature analysis) and goes to GPIO37 (PWM10 B);\n'
+           'PROBE_LO goes to GPIO39 (PWM11 B): logic probe high/low/pulsing/floating, edge counts (PWM B\n'
+           'counts input edges; PIO for anything finer).\n'
            'C comp: trim on the bench (square wave, like a scope probe). Pulse injection: not in v1.\n'
-           'Option: thresholds from the MCU DAC (PA4) for CMOS families.',
+           'Option: thresholds from filtered PWM (the RP2350 has no DAC) for CMOS families.',
            G * 6, G * 6)
     y = G * 50
     s.part('Connector', 'Conn_Coaxial', G * 12, y, {'1': 'PROBE_TIP', '2': 'GND'}, 'PROBE (BNC)',
@@ -621,7 +667,7 @@ def emit_labels(s, global_nets):
 
 
 def title_block(title, page_comments):
-    tb = ['title_block', ['title', Q(title)], ['date', Q('2026-12-07')], ['rev', Q('0.3')],
+    tb = ['title_block', ['title', Q(title)], ['date', Q('2026-12-21')], ['rev', Q('0.4')],
           ['company', Q('McDebugin')]]
     for i, c in enumerate(page_comments, 1):
         tb.append(['comment', i, Q(c)])
@@ -673,9 +719,9 @@ def main():
     # root sheet
     root = Sheet('root', 'console.kicad_sch', 1, 'A4', 'McDebugin console, bench board')
     root.file_uuid = ROOT_UUID
-    root.text('McDebugin console, bench board, rev 0.3 (draft, 2026-12-07)\n\n'
-              'First schematic of the console without the Nucleo: STM32F429ZIT6 (same part as the\n'
-              'Nucleo-F429ZI, final MCU to be chosen) with the pod link on a USB-C cable.\n'
+    root.text('McDebugin console, bench board, rev 0.4 (draft, 2026-12-21)\n\n'
+              'Console without the Nucleo: RP2350B (rev 0.3 was an STM32F429ZIT6; changed after\n'
+              'the WeAct RP2350B bench port passed) with the pod link on a USB-C cable.\n'
               'Generated by tools/gen_schematic.py; edit in KiCad from here on. Notes: README.md.',
               G * 6, G * 6)
     blocks = []

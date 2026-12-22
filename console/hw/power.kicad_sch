@@ -6,8 +6,8 @@
 	(paper "A3")
 	(title_block
 		(title "Console: power")
-		(date "2026-12-07")
-		(rev "0.3")
+		(date "2026-12-21")
+		(rev "0.4")
 		(company "McDebugin")
 	)
 	(lib_symbols
