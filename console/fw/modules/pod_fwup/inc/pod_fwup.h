@@ -7,12 +7,17 @@
 //      shows the updater (image 1, mode UPDATE). NOT_IMPL (a MAX 10 pod) or UNKNOWN_CMD (older pod
 //      firmware): not updatable. If the updater never shows, cycle the pod power (off 0.5 s) and
 //      try once more (recovery).
-//   3. FW_INFO: flash JEDEC id 0xEF4015, slot 0x100000, slot size >= image.
+//   3. FW_INFO: a plausible flash ID of at least 2 MB (pod board W25Q16JV 0xEF4015, T20 kit
+//      W25Q32JV 0xEF4016), slot 0x100000, slot size >= image.
 //   4. FW_ERASE the image's range: 64 KB blocks while one fits, then 4 KB sectors (2.5 s / 0.5 s).
 //   5. FW_WRITE 128-byte chunks at 128-byte boundaries (10 ms), all-0xFF chunks skipped.
 //   6. FW_CRC (1 s) must equal the image CRC; on a mismatch erase and write again, once.
 //   7. FW_COMMIT (1.5 s). 8. FW_BOOT 1, then GET_STATUS every 20 ms for up to 45 s until the
-//      application answers with the new version (the updater answering = image rejected).
+//      application answers with the new version. If the updater answers instead, power-cycle
+//      the pod (off 0.5 s) and wait up to 45 s for the application: on the T20 the FPGA stays on
+//      image 0 after a fallback until it powers up (the updater is back within ~0.7 s, not after
+//      the ~38 s of retries), and at power-up the updater boots the committed image. Without a
+//      pod power switch, or if the image is still not running: image rejected.
 //      The spec says every 50 ms, but after a rejected image the updater answers only between
 //      the end of its checks (~0.17 s) and its next boot attempt (0.2 s), so 50 ms polls can
 //      miss it; GET_STATUS does not stop the boot, so polling faster changes nothing else.
@@ -24,7 +29,7 @@
 
 #include "pod_cmd.h"
 
-#define POD_FWUP_JEDEC_W25Q16JV 0xEF4015u
+#define POD_FWUP_JEDEC_W25Q16JV 0xEF4015u  // the pod board's configuration flash
 #define POD_FWUP_CHUNK          128u
 
 // Time-outs and intervals (us), fw-update.md §5.2
@@ -41,6 +46,7 @@
 #define POD_FWUP_POLL_EVERY_US    20000u  // spec: 50 ms; see below
 #define POD_FWUP_POLL_TIMEOUT_US  5000u
 #define POD_FWUP_BOOT_LIMIT_US    45000000u
+#define POD_FWUP_STUCK_US         2000000u
 
 // Version word as in the update package: major << 16 | minor << 8 | patch.
 #define POD_FWUP_VERSION(maj, min, pat) \
@@ -66,6 +72,7 @@ typedef enum {
     POD_FWUP_PH_VERIFY,
     POD_FWUP_PH_COMMIT,
     POD_FWUP_PH_BOOT,
+    POD_FWUP_PH_RESTART,  // the updater came back after FW_BOOT: pod power cycle
 } pod_fwup_phase_t;
 
 typedef struct {
@@ -102,6 +109,7 @@ typedef struct {
     uint8_t pod_err;         // POD_RES_POD_ERROR: error code and detail
     uint8_t pod_detail;
     unsigned recoveries;  // pod power cycles
+    bool boot_stuck;      // the updater came back within POD_FWUP_STUCK_US of FW_BOOT
     unsigned rewrites;    // erase + write repeated after a verify mismatch
     uint32_t chunks_written;
     uint32_t chunks_skipped;  // all 0xFF
@@ -124,6 +132,11 @@ typedef enum {
 } pod_fwup_wait_t;
 
 #define POD_FWUP_WAIT_LIMIT_US 3000000u
+
+// FW_INFO w0 accepted (fw-update.md §5.2 step 3): a plausible JEDEC ID, not 0x000000 or
+// 0xFFFFFF (a flash that does not answer), with a capacity code >= 0x15 (2 MB: room for the slot
+// and the record at 0x1FF000). Pod board: W25Q16JV 0xEF4015; T20 kit: W25Q32JV 0xEF4016.
+bool pod_fwup_flash_ok(uint32_t jedec);
 
 pod_fwup_wait_t pod_fwup_wait_app(pod_cmd_t *cmd, const pod_fwup_ops_t *ops, uint32_t limit_us);
 

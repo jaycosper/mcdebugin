@@ -48,7 +48,8 @@ static void pod_progress(void *ctx, pod_fwup_phase_t ph, uint32_t done, uint32_t
     if (u->cfg->tick) u->cfg->tick(u->cfg->ctx);
     uint32_t pct = total ? (uint32_t)((uint64_t)done * 100u / total) : 0u;
     if (ph != u->last_phase) {
-        out(u, "  pod: %s\r\n", pod_fwup_phase_str(ph));
+        out(u, "  pod: %s%s\r\n", pod_fwup_phase_str(ph),
+            ph == POD_FWUP_PH_RESTART ? ": pod power cycle (bench kit: press CRESET)" : "");
         u->last_phase = ph;
         u->last_pct = 0;
     } else if (total && pct / 10u != u->last_pct / 10u) {
@@ -139,10 +140,16 @@ static fw_update_result_t pod_step(upd_t *u) {
     u->last_phase = (pod_fwup_phase_t)-1;
     pod_fwup_result_t r = pod_fwup_run(c->cmd, &img, &ops, c->force, &rep);
     if (r == POD_FWUP_OK || r == POD_FWUP_CURRENT || r == POD_FWUP_NOT_UPDATABLE) {
-        char a[32];
-        ver_str(a, sizeof a, rep.old_version, rep.old_git_id);
-        out(u, "pod: %s%s%s\r\n", pod_fwup_result_str(r), r == POD_FWUP_OK ? ", was " : "",
-            r == POD_FWUP_OK ? a : "");
+        char a[48] = "";
+        if (r == POD_FWUP_OK && (rep.old_version || rep.old_git_id)) {
+            char v[32];
+            ver_str(v, sizeof v, rep.old_version, rep.old_git_id);
+            snprintf(a, sizeof a, ", was %s", v);
+        } else if (r == POD_FWUP_OK) {
+            snprintf(a, sizeof a, ", was in its updater");
+        }
+        out(u, "pod: %s%s%s\r\n", pod_fwup_result_str(r), a,
+            r == POD_FWUP_OK && rep.boot_stuck ? " (started after a pod power cycle)" : "");
         return r == POD_FWUP_OK ? FW_UPDATE_DONE : FW_UPDATE_NOTHING;
     }
     out(u, "pod: failed in %s: %s", pod_fwup_phase_str(rep.phase), pod_fwup_result_str(r));
@@ -156,7 +163,16 @@ fw_update_result_t fw_update_run(const fw_update_cfg_t *cfg) {
     upd_t u = {.cfg = cfg};
     fw_pkg_result_t pr = fw_pkg_open(&u.pkg, cfg->pkg);
     if (pr != FW_PKG_OK) {
-        out(&u, "package: %s\r\n", fw_pkg_result_str(pr));
+        out(&u, "package: %s", fw_pkg_result_str(pr));
+        if (pr == FW_PKG_ERR_ENTRY_CRC || pr == FW_PKG_ERR_BOUNDS) {
+            uint32_t i = u.pkg.bad_entry;
+            uint32_t t = u.pkg.entry[i].type;
+            out(&u, " (entry %lu, %s)", (unsigned long)i,
+                t == FW_PKG_CONSOLE ? "console"
+                : t == FW_PKG_POD   ? "pod"
+                                    : "unknown type");
+        }
+        out(&u, "\r\n");
         return FW_UPDATE_BAD_PACKAGE;
     }
     out(&u, "package: %lu entries, ok\r\n", (unsigned long)u.pkg.count);

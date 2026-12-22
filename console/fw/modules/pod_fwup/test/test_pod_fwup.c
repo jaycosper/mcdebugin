@@ -98,6 +98,27 @@ static void test_update(void) {
     TEST_ASSERT_EQ_U32(2, pod.fw.boots);
 }
 
+static void test_flash_id(void) {
+    TEST_ASSERT(pod_fwup_flash_ok(POD_FWUP_JEDEC_W25Q16JV));
+    TEST_ASSERT(pod_fwup_flash_ok(0xEF4016u));   // W25Q32JV (T20 kit)
+    TEST_ASSERT(pod_fwup_flash_ok(0xC84015u));   // GD25Q16 (second source)
+    TEST_ASSERT(!pod_fwup_flash_ok(0xEF4014u));  // 1 MB: no room for the slot
+    TEST_ASSERT(!pod_fwup_flash_ok(0xFFFFFFu));  // flash not answering
+    TEST_ASSERT(!pod_fwup_flash_ok(0x000000u));
+
+    // The T20 kit's W25Q32JV updates as the pod board does
+    setup();
+    pod.fw.jedec = 0xEF4016u;
+    TEST_ASSERT_EQ_INT(POD_FWUP_OK, pod_fwup_run(&pc, &img, &ops, false, &rep));
+    TEST_ASSERT(slot_holds_new());
+
+    // A flash that does not answer: refused after FW_INFO, before anything is erased
+    setup();
+    pod.fw.jedec = 0xFFFFFFu;
+    TEST_ASSERT_EQ_INT(POD_FWUP_ERR_FLASH_ID, pod_fwup_run(&pc, &img, &ops, false, &rep));
+    TEST_ASSERT_EQ_U32(0, pod.fw.erases_64k + pod.fw.erases_4k);
+}
+
 static void test_max10_and_type(void) {
     setup();
     pod.fw.flash = NULL;
@@ -166,9 +187,32 @@ static void test_erase_errors(void) {
 }
 
 static void test_boot_failures(void) {
+    // A bad bitstream: rejected after the retries; the power cycle does not help either
     setup();
     pod.fw.reject_image = true;
     TEST_ASSERT_EQ_INT(POD_FWUP_ERR_REJECTED, pod_fwup_run(&pc, &img, &ops, false, &rep));
+    TEST_ASSERT(!rep.boot_stuck);
+    TEST_ASSERT_EQ_U32(1, rep.recoveries);
+    TEST_ASSERT_EQ_U32(1, pod.fw.power_cycles);
+    TEST_ASSERT_EQ_U32(POD_IMAGE_UPDATER, pod.fw.image);
+
+    // Then a good image: the FPGA is still stuck on image 0 (FW_BOOT -> updater at once), so
+    // the pod is power-cycled and the updater starts the new image at power-up
+    pod.fw.reject_image = false;
+    TEST_ASSERT(pod.fw.locked);
+    TEST_ASSERT_EQ_INT(POD_FWUP_OK, pod_fwup_run(&pc, &img, &ops, false, &rep));
+    TEST_ASSERT(rep.boot_stuck);
+    TEST_ASSERT_EQ_U32(1, rep.recoveries);
+    TEST_ASSERT_EQ_U32(POD_IMAGE_APP, pod.fw.image);
+    TEST_ASSERT_EQ_U32(1u | (6u << 16) | (2u << 24), pod.fw.app_w0);
+
+    // Stuck and no pod power switch (a bench kit): reported as rejected
+    setup();
+    pod.fw.locked = true;
+    const pod_fwup_ops_t no_power = {&pod, delay, NULL, prog};
+    TEST_ASSERT_EQ_INT(POD_FWUP_ERR_REJECTED, pod_fwup_run(&pc, &img, &no_power, false, &rep));
+    TEST_ASSERT(rep.boot_stuck);
+    TEST_ASSERT_EQ_U32(0, pod.fw.power_cycles);
     setup();
     img.version = POD_FWUP_VERSION(0, 6, 3);  // package says 0.6.3, the image reports 0.6.2
     TEST_ASSERT_EQ_INT(POD_FWUP_ERR_VERSION, pod_fwup_run(&pc, &img, &ops, false, &rep));
@@ -221,6 +265,7 @@ static void test_wait_app(void) {
 
 int main(void) {
     RUN_TEST(test_update);
+    RUN_TEST(test_flash_id);
     RUN_TEST(test_max10_and_type);
     RUN_TEST(test_dead_application_recovered);
     RUN_TEST(test_enter_ignored_and_run_mode);
