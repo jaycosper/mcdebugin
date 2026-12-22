@@ -11,6 +11,7 @@ module top_golden
     import version_pkg::*;
 (
     input wire i_sys_clk,    // 125 MHz from the Interface Designer PLL
+    input wire i_rc_clk,     // 62.5 MHz, same PLL: the reconfiguration block's clock
     input wire i_pll_locked,
 
     // console cable
@@ -51,6 +52,26 @@ module top_golden
     end
     assign sys_rst_n = rst_sync[1];
 
+    logic [1:0] rc_cbsel;
+    logic       rc_ena;
+    logic       rc_config;
+
+    // ERROR from the reconfiguration block, into sys_clk for FW_INFO
+    logic [1:0] rc_error_sync = '0;
+    always_ff @(posedge i_sys_clk) begin
+        rc_error_sync <= {rc_error_sync[0], i_rc_error};
+    end
+
+    // Reconfiguration block interface: AN 010 limits its CLK to 100 MHz, so it latches CBSEL/ENA
+    // on i_rc_clk (62.5 MHz = sys_clk / 2 from the same PLL VCO, phase 0, so the sys_clk ->
+    // i_rc_clk path is an ordinary timed 8 ns path). reconfig_ctl holds CBSEL 2048 sys_clk and
+    // ENA 16 sys_clk before CONFIG; one i_rc_clk register stage keeps that order.
+    logic [3:0] rc_q = '0;  // {config, ena, cbsel}
+    always_ff @(posedge i_rc_clk) begin
+        rc_q <= {rc_config, rc_ena, rc_cbsel};
+    end
+    assign {o_rc_config, o_rc_ena, o_rc_cbsel} = rc_q;
+
     pod_golden u_pod_golden (
         .i_clk       (i_sys_clk),
         .i_rst_n     (sys_rst_n),
@@ -62,10 +83,10 @@ module top_golden
         .o_fl_sck    (o_fl_sck),
         .o_fl_mosi   (o_fl_mosi),
         .i_fl_miso   (i_fl_miso),
-        .o_rc_cbsel  (o_rc_cbsel),
-        .o_rc_ena    (o_rc_ena),
-        .o_rc_config (o_rc_config),
-        .i_rc_error  (i_rc_error),
+        .o_rc_cbsel  (rc_cbsel),
+        .o_rc_ena    (rc_ena),
+        .o_rc_config (rc_config),
+        .i_rc_error  (rc_error_sync[1]),
         .o_led_n     (o_led_n)
     );
 

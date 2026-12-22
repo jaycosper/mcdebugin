@@ -94,7 +94,10 @@ module run_ctl #(
     logic       [      16:0] leave_lim;
     logic                    freeze;  // this ce_rise ends R_LEAVE
     logic                    cut;
-    logic                    lim_hit;  // leave_cnt >= leave_lim, registered (timing)
+    logic                    lim_hit;  // leave_cnt >= leave_lim, two register stages (timing)
+    logic                    lim_hi_gt;  // first stage: leave_cnt vs leave_lim, high and low halves
+    logic                    lim_hi_eq;
+    logic                    lim_lo_ge;
     logic                    quiet;
     logic                    go;  // enables reach the core
 
@@ -131,12 +134,22 @@ module run_ctl #(
             leave_cnt    <= '0;
             leave_lim    <= '0;
             lim_hit      <= 1'b0;
+            lim_hi_gt    <= 1'b0;
+            lim_hi_eq    <= 1'b0;
+            lim_lo_ge    <= 1'b0;
         end else begin
             leave_lim <= (i_max_waits == '0) ? 17'h1_0000 : 17'(i_max_waits) + 17'd16;
-            lim_hit   <= (state == R_LEAVE) && (leave_cnt >= leave_lim);
+            // leave_cnt >= leave_lim in two stages: cut follows the counting enable by 2 clocks,
+            // still before the next enable (>= 5 sys_clk apart). leave_cnt is 0 outside R_LEAVE,
+            // so the first stage holds no stale result when R_LEAVE starts.
+            lim_hi_gt <= leave_cnt[16:8] > leave_lim[16:8];
+            lim_hi_eq <= leave_cnt[16:8] == leave_lim[16:8];
+            lim_lo_ge <= leave_cnt[7:0] >= leave_lim[7:0];
+            lim_hit   <= (state == R_LEAVE) && (lim_hi_gt || (lim_hi_eq && lim_lo_ge));
             case (state)
                 R_IDLE: begin
                     o_sel_cpu <= 1'b0;
+                    leave_cnt <= '0;
                     if (i_run) begin
                         state        <= R_ENTER;
                         pulse_opt    <= i_pulse_reset;

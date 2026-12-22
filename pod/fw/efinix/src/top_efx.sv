@@ -31,6 +31,7 @@ module top_efx
     import protocol_pkg::*, version_pkg::*;
 (
     input wire i_sys_clk,    // 125 MHz from the Interface Designer PLL
+    input wire i_rc_clk,     // 62.5 MHz, same PLL: the reconfiguration block's clock
     input wire i_pll_locked,
 
     // Handheld cable
@@ -212,16 +213,29 @@ module top_efx
     );
 
     // FW_ENTER_UPDATER: reload the golden image (0), which runs the updater
+    logic [1:0] rc_cbsel;
+    logic       rc_ena;
+    logic       rc_config;
     reconfig_ctl u_reconfig_ctl (
         .i_clk    (sys_clk),
         .i_rst_n  (sys_rst_n),
         .i_trigger(enter_updater),
         .i_image  (2'd0),
-        .o_cbsel  (o_rc_cbsel),
-        .o_ena    (o_rc_ena),
-        .o_config (o_rc_config),
+        .o_cbsel  (rc_cbsel),
+        .o_ena    (rc_ena),
+        .o_config (rc_config),
         .o_busy   (rc_busy)
     );
+
+    // Reconfiguration block interface: AN 010 limits its CLK to 100 MHz, so it latches CBSEL/ENA
+    // on i_rc_clk (62.5 MHz = sys_clk / 2 from the same PLL VCO, phase 0, so the sys_clk ->
+    // i_rc_clk path is an ordinary timed 8 ns path). reconfig_ctl holds CBSEL 2048 sys_clk and
+    // ENA 16 sys_clk before CONFIG; one i_rc_clk register stage keeps that order.
+    logic [3:0] rc_q = '0;  // {config, ena, cbsel}
+    always_ff @(posedge i_rc_clk) begin
+        rc_q <= {rc_config, rc_ena, rc_cbsel};
+    end
+    assign {o_rc_config, o_rc_ena, o_rc_cbsel} = rc_q;
     logic unused_rc_error;
     assign unused_rc_error = i_rc_error;  // the updater reports it (FW_INFO)
 
