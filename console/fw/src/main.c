@@ -720,9 +720,11 @@ int main(void) {
     fw_bank_trial_t trial_copy = *trial;  // fw_bank_boot clears what it reports
     fw_bank_boot_t boot = fw_bank_boot(flash_bank_hw(), trial);  // resets on a rollback
 
-    console_printf("\r\nMcDebugin console %s%s - pod link bring-up, USART6 %lu bit/s, clock %s\r\n",
-                   MCD_GIT_SHA, MCD_GIT_DIRTY ? "-dirty" : "", (unsigned long)POD_UART_BAUD,
-                   bsp_clock_from_hse() ? "HSE" : "HSI (no ST-LINK MCO)");
+    console_printf(
+        "\r\nMcDebugin console %s%s on %s - pod link bring-up, %s %lu bit/s, clock %s\r\n",
+        MCD_GIT_SHA, MCD_GIT_DIRTY ? "-dirty" : "", BSP_BOARD_NAME, BSP_POD_LINK_NAME,
+        (unsigned long)POD_UART_BAUD,
+        bsp_clock_from_hse() ? BSP_CLOCK_OK_NAME : BSP_CLOCK_BAD_NAME);
 
     screen = screen_init();
     ui_screens_init(&screens, MCD_GIT_DIRTY ? MCD_GIT_SHA "+" : MCD_GIT_SHA);

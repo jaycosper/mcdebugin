@@ -19,6 +19,11 @@
 #define BSP_PCLK1_HZ  45000000u
 #define BSP_PCLK2_HZ  90000000u
 
+#define BSP_BOARD_NAME     "Nucleo-F429ZI"
+#define BSP_POD_LINK_NAME  "USART6"
+#define BSP_CLOCK_OK_NAME  "HSE"
+#define BSP_CLOCK_BAD_NAME "HSI (no ST-LINK MCO)"
+
 // Clocks, timebase, LEDs, button, console. Call first.
 void bsp_init(void);
 

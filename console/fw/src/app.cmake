@@ -57,6 +57,10 @@ endfunction()
 
 function(add_firmware NAME)
     add_executable(${NAME} ${ARGN})
+    if(COMMAND bsp_add_firmware)  # the board sets the image up itself (RP2350: Pico SDK)
+        bsp_add_firmware(${NAME} ${ARGN})
+        return()
+    endif()
     set_target_properties(${NAME} PROPERTIES SUFFIX .elf LINK_DEPENDS ${BSP_LINKER_SCRIPT})
     target_link_libraries(${NAME} PRIVATE bsp bsp_vendor mcd_version mcd_warnings)
     target_link_options(${NAME} PRIVATE
@@ -111,6 +115,9 @@ target_include_directories(console PRIVATE ${PROJECT_TOP_DIR}/src ${TEST_DIR}/su
 # microSD bus: sdio (the console: 4-bit SD bus) or spi (bench only: SPI-only microSD modules on
 # SPI2, console/docs/hw-spec.md §3.3).
 set(MCD_SD_BUS sdio CACHE STRING "microSD bus: sdio or spi (bench)")
+if(BSP_SD_SPI_ONLY)  # no SDIO peripheral on this board
+    set(MCD_SD_BUS spi CACHE STRING "microSD bus: sdio or spi (bench)" FORCE)
+endif()
 set_property(CACHE MCD_SD_BUS PROPERTY STRINGS sdio spi)
 if(NOT MCD_SD_BUS MATCHES "^(sdio|spi)$")
     message(FATAL_ERROR "MCD_SD_BUS=${MCD_SD_BUS}: use sdio or spi")

@@ -1,6 +1,10 @@
-# Console (STM32) firmware. Wraps two CMake + Ninja build trees:
+# Console firmware. Wraps CMake + Ninja build trees:
 #   _build/host    native gcc: unit tests (with address/UB sanitizers)
-#   _build/target  arm-none-eabi-gcc: firmware for the board in scripts/toolchain-arm-none-eabi.cmake
+#   _build/target  arm-none-eabi-gcc: Nucleo-F429ZI firmware (scripts/toolchain-arm-none-eabi.cmake)
+#   _build/weact_rp2350b  BOARD=weact_rp2350b: WeAct RP2350B core board, Pico SDK (bench port)
+#
+# BOARD=nucleo_f429zi|weact_rp2350b  board for build/flash (default nucleo_f429zi); each board has
+#                            its own build tree, so both can be built side by side
 #
 # Options (cached in the build tree until 'make clean'):
 #   GENERATOR=Ninja            CMake generator ("Unix Makefiles" works too)
@@ -13,8 +17,9 @@
 #   SD_BUS=sdio|spi           microSD bus (default sdio; spi = bench SPI-only module on SPI2)
 #   POD_IMAGE=<app.bin>        'make package': pod application image (default: the pod's T20 build)
 
+BOARD      ?= nucleo_f429zi
 HOST_DIR   := _build/host
-TARGET_DIR := _build/target
+TARGET_DIR := $(if $(filter nucleo_f429zi,$(BOARD)),_build/target,_build/$(BOARD))
 GENERATOR  ?= Ninja
 
 HOST_ARGS   := $(if $(SANITIZE),-DMCD_SANITIZE=$(SANITIZE))
@@ -23,8 +28,12 @@ PROBE_ARGS  := $(if $(PROBE),-DMCD_PROBE=$(PROBE)) \
                $(if $(DISPLAY_PANEL),-DMCD_DISPLAY=$(DISPLAY_PANEL)) \
                $(if $(POD_POWER),-DMCD_POD_POWER=$(POD_POWER)) \
                $(if $(SD_BUS),-DMCD_SD_BUS=$(SD_BUS))
+ifeq ($(BOARD),nucleo_f429zi)
 TARGET_ARGS := -DCMAKE_TOOLCHAIN_FILE=$(CURDIR)/scripts/toolchain-arm-none-eabi.cmake \
                $(if $(ARM_TOOLCHAIN_DIR),-DARM_TOOLCHAIN_DIR=$(ARM_TOOLCHAIN_DIR)) $(PROBE_ARGS)
+else
+TARGET_ARGS := -DMCD_PLATFORM=$(BOARD) $(PROBE_ARGS)
+endif
 
 .PHONY: all init-host init-target test sim build flash package format format-check lint precheck clean distclean help
 
@@ -90,7 +99,7 @@ precheck: format-check lint test
 clean:
 	rm -rf _build
 
-# also drop the fetched CMSIS sources (.deps)
+# also drop the fetched CMSIS sources and the Pico SDK (.deps)
 distclean: clean
 	rm -rf .deps
 
@@ -101,9 +110,10 @@ help:
 	@echo "make build          firmware -> _build/target/{console,blinky}.elf (arm-none-eabi-gcc)"
 	@echo "make flash          build and program the link bring-up image (J-Link; PROBE=stlink: openocd)"
 	@echo "make flash-blinky   build and program the LED/console hello world"
+	@echo "make build BOARD=weact_rp2350b   RP2350B bench port -> _build/weact_rp2350b/{console,blinky}.uf2"
 	@echo "make package        microSD update file _build/target/MCDEBUG.UPD (POD_IMAGE=<app.bin>)"
 	@echo "make format         clang-format in place;  make format-check  to only check"
 	@echo "make lint           cppcheck"
 	@echo "make precheck       format-check + lint + test"
-	@echo "make clean          remove _build;  make distclean  also removes .deps (CMSIS)"
+	@echo "make clean          remove _build;  make distclean  also removes .deps (CMSIS, Pico SDK)"
 	@echo "Options: GENERATOR=Ninja|\"Unix Makefiles\"  ARM_TOOLCHAIN_DIR=<bin>  SANITIZE=OFF"
