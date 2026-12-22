@@ -483,9 +483,10 @@ line presses F1.
 
 ## 5. Bench port: WeAct RP2350B core board
 
-Evaluation of the RP2350B as a cheaper console MCU (the schematic is unchanged until the bench
-test passes). Board: WeAct Studio RP2350B core (RP2350B, 150 MHz Cortex-M33, 520 KB SRAM, 16 MB
-flash, USB-C, KEY button on GP23, LED on GP25; GP0 is the optional PSRAM's chip select). Build:
+Evaluation of the RP2350B as a cheaper console MCU. It passed (2026-12-21: pod link to the T20
+kit, display, microSD), and the console schematic is RP2350B from rev 0.4 on, with the same pins
+(`console/hw/README.md`, MCU pins). Board: WeAct Studio RP2350B core (RP2350B, 150 MHz
+Cortex-M33, 520 KB SRAM, 16 MB flash, USB-C, KEY button on GP23, LED on GP25; GP0 is the optional PSRAM's chip select). Build:
 `make build BOARD=weact_rp2350b` → `_build/weact_rp2350b/{console,blinky}.uf2`. Load: hold BOOT,
 plug in the USB-C, copy the `.uf2` to the RP2350 drive (or `make flash BOARD=weact_rp2350b` with
 an installed picotool). Pin plan: `fw/bsp/weact_rp2350b/inc/bsp_pins.h`. All I/O is 3.3 V.

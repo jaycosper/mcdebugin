@@ -6,8 +6,8 @@
 	(paper "A3")
 	(title_block
 		(title "Console: keypad")
-		(date "2026-12-07")
-		(rev "0.3")
+		(date "2026-12-21")
+		(rev "0.4")
 		(company "McDebugin")
 	)
 	(lib_symbols
@@ -363,7 +363,7 @@
 			(embedded_fonts no)
 		)
 	)
-	(text "Keypad: 26 keys, 5 x 6 matrix (requirements 4.3), not charlieplexed\n\nRows KP_ROW0-4 (PE2-PE6): outputs, driven low one at a time (open-drain).\nColumns KP_COL0-5 (PF0-PF5): inputs with the MCU pull-ups. A pressed key pulls its column\nlow through its diode; one diode per key, so any number of keys can be held without ghosting.\nKey at (row r, column c): hex digit n at r = n / 4, c = n % 4; F1-F4 in column 4; row 4 =\nA1-A5, ENTER. A5 = NEXT (tab); A1-A4 from CLEAR, MORE, STATUS, RUN, STOP, LINK (open).\nFront-panel layout (requirements 4.3):   F1 F2 F3 F4 / D E F A1 / A B C A2 / 7 8 9 A3 /\n4 5 6 A4 / 1 2 3 ENTER / 0 0 A5 ENTER  (0 double width, ENTER two rows tall).\nSwitches: Cherry MX footprints (mechanical preferred); 0 = 2u, ENTER = 2u vertical."
+	(text "Keypad: 26 keys, 5 x 6 matrix (requirements 4.3), not charlieplexed\n\nRows KP_ROW0-4 (GPIO26-30): driven low one at a time (output low, else input).\nColumns KP_COL0-5 (GPIO31-36): inputs with the MCU pull-ups. A pressed key pulls its column\nlow through its diode; one diode per key, so any number of keys can be held without ghosting.\nKey at (row r, column c): hex digit n at r = n / 4, c = n % 4; F1-F4 in column 4; row 4 =\nA1-A5, ENTER. A5 = NEXT (tab); A1-A4 from CLEAR, MORE, STATUS, RUN, STOP, LINK (open).\nFront-panel layout (requirements 4.3):   F1 F2 F3 F4 / D E F A1 / A B C A2 / 7 8 9 A3 /\n4 5 6 A4 / 1 2 3 ENTER / 0 0 A5 ENTER  (0 double width, ENTER two rows tall).\nSwitches: Cherry MX footprints (mechanical preferred); 0 = 2u, ENTER = 2u vertical."
 		(exclude_from_sim no)
 		(at 15.24 15.24 0)
 		(effects

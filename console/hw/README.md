@@ -1,15 +1,17 @@
 # Console board (KiCad 10)
 
-Schematic and first board placement of the McDebugin console without the Nucleo. Revision 0.3
-is a draft (2026-12-07; rev 0.1 started 2026-12-06). The board is placed but not routed (see
-[Board](#board-placement-only)). The firmware is in `../fw/`, and the hardware
+Schematic and first board placement of the McDebugin console without the Nucleo. Revision 0.4
+is a draft (2026-12-21; rev 0.1 started 2026-12-06). Rev 0.4 replaces the STM32F429ZIT6 with an
+RP2350B, after the WeAct RP2350B bench port passed (`../docs/hw-spec.md` §5). **The board
+(`console.kicad_pcb`) is still the rev 0.3 placement with the STM32** and needs re-placing around
+the RP2350B (see [Board](#board-placement-only)); the board is placed but not routed. The firmware is in `../fw/`, and the hardware
 decisions are in `../docs/hw-spec.md`. The pod board will go in `../../pod/hw/z80/`.
 
 Open `console.kicad_pro` in KiCad 10. `kicad-cli` and KiCad's Python are inside the AppImage:
 
 ```sh
 K=/mnt/shared-data/linux-programs/kicad/kicad-10.0.7-x86_64.AppImage
-$K kicad-cli sch erc --severity-all console.kicad_sch     # 0 violations at rev 0.3
+$K kicad-cli sch erc --severity-all console.kicad_sch     # 0 violations at rev 0.4
 $K kicad-cli sch export pdf -o console.pdf console.kicad_sch
 $K kicad-cli sch export bom -o bom.csv --group-by Value,Footprint console.kicad_sch
 $K kicad-cli pcb drc --schematic-parity --refill-zones console.kicad_pcb
@@ -21,9 +23,9 @@ $K kicad-cli pcb render --side top -o console.png console.kicad_pcb
 | Sheet | Contents |
 |-------|----------|
 | Power | 5 V DC jack, power switch, 2 A polyfuse, reverse-polarity P-FET, 5 V TVS, AP2112K-3.3, power LED |
-| MCU | STM32F429ZIT6 (LQFP-144, the Nucleo-F429ZI's part), decoupling, 8 MHz crystal, reset, BOOT0, SWD (10-pin 1.27 mm), console UART header, user button, 4 status LEDs |
+| MCU | RP2350B (QFN-80), W25Q16JV 2 MB QSPI flash, core regulator inductor, decoupling, 12 MHz crystal, RESET and BOOTSEL, SWD (10-pin 1.27 mm), console UART header, USB header, user button, 4 status LEDs |
 | Pod link | USB-C receptacle, SN65LVDS180 (link), SN65LVDS047 (probe level, 2 of 4 drivers), TPS2553 cable +5 V switch, CC Rp, 3 × TPD4E05U06 ESD |
-| UI | Display header (AITRIP 3.5" ST7796S module, 9 pins), microSD (SDIO) |
+| UI | Display header (AITRIP 3.5" ST7796S module, 9 pins), microSD (SPI mode) |
 | Keypad | 26 keys (Cherry MX footprints), 5 × 6 matrix with a diode per key |
 | Probe | BNC, 1 MΩ compensated divider with floating bias, TTL thresholds, two TLV3501 comparators |
 
@@ -33,43 +35,63 @@ ERC-checked, but the parts are not yet arranged to show signal flow. Tidy them i
 
 ## MCU pins
 
-The pin map keeps the Nucleo bench pins (`hw-spec.md` §1.5, §1.8, §2.2), so
-`console/fw/bsp/nucleo_f429zi` carries over.
+The pin map is the WeAct RP2350B bench port's (`hw-spec.md` §5,
+`console/fw/bsp/weact_rp2350b/inc/bsp_pins.h`), so that BSP carries over; only card detect and
+the SD LED are new.
 
-| Function | Pins |
+| Function | GPIO |
 |----------|------|
-| Pod link: USART6 TX / RX, DE, RE_N | PG14 / PG9, PF15, PF14 |
-| Pod power: load switch EN, FLT_N; CC1 / CC2 (ADC1_IN3 / IN10) | PE13, PE11; PA3 / PC0 |
-| Display: SPI1 SCK / MOSI, CS_N, DC, RST_N | PA5 / PB5, PD14, PD15, PF12 |
-| Console: USART3 TX / RX | PD8 / PD9 |
-| Status LEDs: pod link, target clock lock, target power (Nucleo LD1-3 pins), SD access | PB0, PB7, PB14, PG2 |
-| User button (active high) | PC13 |
-| SWD: SWDIO, SWCLK, SWO, NRST | PA13, PA14, PB3 |
-| HSE 8 MHz crystal | PH0 / PH1 |
-| **New:** microSD SDIO D0-D3, CLK, CMD; card detect | PC8-PC11, PC12, PD2; PD3 |
-| **New:** keypad rows 0-4 (outputs), columns 0-4 (inputs, pull-ups) | PE2-PE6, PF0-PF4 |
-| **New:** probe comparators PROBE_HI / PROBE_LO (TIM5_CH1 / CH2) | PA0 / PA1 |
+| Pod link: TX / RX (PIO0 UART, 10 Mbit/s), DE, RE_N | 2 / 3, 4, 5 |
+| Pod power: load switch EN, FLT_N; CC1 / CC2 (ADC0 / ADC1) | 6, 7; 40 / 41 |
+| Display: SPI1 SCK / MOSI, CS_N, DC, RST_N | 10 / 11, 9, 8, 14 |
+| Console: UART0 TX / RX | 12 / 13 |
+| microSD (SPI mode): SPI0 SCK / MOSI / MISO, CS_N; card detect | 18 / 19 / 16, 17; 15 |
+| Status LEDs: pod link, target clock lock, target power, SD access | 25, 20, 21, 22 |
+| User button (active low, as the WeAct KEY) | 23 |
+| Keypad rows 0-4, columns 0-5 (pull-ups) | 26-30, 31-36 |
+| Probe comparators PROBE_HI / PROBE_LO (PWM10 B / PWM11 B: edge counting; PIO) | 37 / 39 |
+| Free | 0, 1, 24, 38, 42-47 (42-47 = ADC2-7) |
+| SWD: SWDIO, SWCLK; RUN (reset) | dedicated pins |
+| USB D+ / D- (27 Ω, to the USB header J8) | dedicated pins |
+| 12 MHz crystal; QSPI flash | dedicated pins |
 
-The other I/O pins have no-connect flags and are free.
+**Support circuit** (Raspberry Pi "Hardware design with RP2350", minimal board):
+- **Core regulator:** VREG_LX → L1 (3.3 µH Abracon AOTA-B201610S3R3-101-T, a 2016 part with a
+  polarity dot) → DVDD (1.1 V), sensed by VREG_FB. 4.7 µF on VREG_VIN and on DVDD; VREG_AVDD is
+  filtered with 33 Ω and 4.7 µF. Raspberry Pi insists on their layout and inductor orientation for
+  this circuit: copy the Pico 2 / minimal-board layout when placing it.
+- **Decoupling:** 100 nF at every IOVDD (8), QSPI_IOVDD, USB_OTP_VDD, ADC_AVDD and DVDD (3) pin.
+- **Crystal:** ABM8-272-T3, 12 MHz (the part Pico 2 is tuned for), 15 pF load capacitors, 1 kΩ
+  in series with XOUT. 150 MHz from it gives the exact 10 Mbit/s pod link.
+- **Flash:** W25Q16JVSSIQ (2 MB) on QSPI, chip select through a 0 Ω link; the 10 kΩ QSPI_SS
+  pull-up is DNF, as on the minimal board.
+  - **RP2354B option:** the RP2354B (2 MB flash inside, same QFN-80) fits the same footprint.
+    Leave out the flash and the 0 Ω link; BOOTSEL still works.
+- **BOOTSEL** (SW30): QSPI_SS to GND through 1 kΩ. Hold it and press RESET (SW2, on RUN) to get
+  the USB mass-storage boot.
+- **USB header** (J8, 1 × 4, 0.1"): VBUS (not connected), D-, D+, GND. It's inside the case, for
+  UF2 loading and the USB serial console on the bench. Field updates come from the microSD.
+- **Power-up:** GPIOs come up with pull-downs. LINK_DE and POD_PWR_EN have external pull-downs and
+  LINK_RE_N a pull-up, so the link stays off until the firmware runs.
 
 ## Keypad
 
-26 keys in a 5 × 6 row/column matrix (11 MCU pins). It is not charlieplexed: with 144 pins
+26 keys in a 5 × 6 row/column matrix (11 MCU pins). It is not charlieplexed: with 48 GPIOs
 there is no need to save pins, and a plain matrix is simpler to scan.
-- **Scanning:** the rows are driven low one at a time (open-drain). The columns read through the
+- **Scanning:** the rows are driven low one at a time (output low; the others are inputs). The columns read through the
   MCU pull-ups.
 - **Diodes:** each key has its own diode, so any number of keys can be held without ghost
   presses.
 
 Matrix position (row, column), with hex digit n at (n / 4, n % 4):
 
-| Row (pin) | Col 0 (PF0) | Col 1 (PF1) | Col 2 (PF2) | Col 3 (PF3) | Col 4 (PF4) | Col 5 (PF5) |
+| Row (GPIO) | Col 0 (31) | Col 1 (32) | Col 2 (33) | Col 3 (34) | Col 4 (35) | Col 5 (36) |
 |-----------|-------------|-------------|-------------|-------------|-------------|-------------|
-| 0 (PE2) | 0 | 1 | 2 | 3 | F1 | - |
-| 1 (PE3) | 4 | 5 | 6 | 7 | F2 | - |
-| 2 (PE4) | 8 | 9 | A | B | F3 | - |
-| 3 (PE5) | C | D | E | F | F4 | - |
-| 4 (PE6) | A1 | A2 | A3 | A4 | A5 | ENTER |
+| 0 (26) | 0 | 1 | 2 | 3 | F1 | - |
+| 1 (27) | 4 | 5 | 6 | 7 | F2 | - |
+| 2 (28) | 8 | 9 | A | B | F3 | - |
+| 3 (29) | C | D | E | F | F4 | - |
+| 4 (30) | A1 | A2 | A3 | A4 | A5 | ENTER |
 
 Front-panel layout (`docs/requirements.md` §4.3, sketch of 2026-12-07):
 
@@ -100,15 +122,15 @@ BNC tip → 1 MΩ, with a compensation capacitor in parallel → node PROBE_X.
   - VTH_L = 1.11 V, a tip voltage of 0.81 V (TTL low).
 - **Comparators:** two TLV3501s (4.5 ns, rail-to-rail input, 6 mV hysteresis; SHDN to GND =
   enabled, per SBOS321E) give:
-  - **PROBE_HI:** the tip is above 2.0 V. It goes to the pod (signature analysis) and to PA0.
-  - **PROBE_LO:** the tip is below 0.8 V. It goes to PA1.
-  - Both low: floating or an invalid level. Pulsing and transition counts come from TIM5
-    capture/count on PA0/PA1.
+  - **PROBE_HI:** the tip is above 2.0 V. It goes to the pod (signature analysis) and to GPIO37.
+  - **PROBE_LO:** the tip is below 0.8 V. It goes to GPIO39.
+  - Both low: floating or an invalid level. Pulsing and transition counts come from the
+    PWM slices' edge counters on GPIO37/39 (channel B inputs), or PIO.
 - **Trimming:** trim the compensation capacitors (22p across the 1M, 8.2p at the node) on the
   bench with a square wave, like a scope probe. The BAT54S adds about 10 pF at the node; a
   lower-capacitance clamp would help.
 - **Not included:** pulse injection is not in v1. Thresholds for CMOS logic families could come
-  from the MCU DAC (PA4) instead of the divider.
+  from filtered PWM (the RP2350 has no DAC) instead of the divider.
 
 ## Design decisions in this draft (proposed)
 
@@ -143,10 +165,11 @@ BNC tip → 1 MΩ, with a compensation capacitor in parallel → node PROBE_X.
   module on its 9-pin 0.1" header. Pins 1-9: GND, VCC (+5 V), SCL, SDA, RST, DC, CS, BL (on
   3.3 V, always on), SDA-0 (not connected). Touch is not used.
 - **Status LEDs** (`docs/requirements.md` §4.2): unit power (hard-wired to 3.3 V), pod link, target
-  clock lock, target power, SD access. The firmware's LED roles change from the Nucleo's
-  green/blue/red when the board BSP is written.
-- **Clock:** an 8 MHz crystal (NX3225GD, CL 8 pF, 10 pF load capacitors). The firmware still runs
-  from HSI and needs HSE crystal mode added.
+  clock lock, target power, SD access, on the bench port's green/blue/red pins (25/20/21) plus
+  GPIO22.
+- **MCU** (rev 0.4, 2026-12-21): RP2350B in place of the STM32F429ZIT6 (cost: about $1.5 with
+  its flash, against $8-12). The bench port (pod link, display, microSD) passed on a WeAct
+  RP2350B core board against the T20 kit pod. See [MCU pins](#mcu-pins).
 
 ## Board (placement only)
 
@@ -204,7 +227,13 @@ shell pads); schematic parity clean.
 - **SN65LVDS180** (project symbol `lib/mcdebugin.kicad_sym`): its pinout comes from the hw-spec
   table and the datasheet. Check it again against SLLS301R.
 - **Budgets:** the 3.3 V current (microSD write peaks) and the 5 V input (pod, display backlight).
-- **MCU:** the final part. The pin map only uses features that the F42x/F43x parts share.
+- **MCU board placement:** the PCB still has the STM32 placement (rev 0.3). Re-place the MCU
+  area for the RP2350B: QFN-80 with its regulator laid out as Pico 2, the flash next to the QSPI
+  pins, the crystal next to XIN/XOUT, and new parts J8 (USB header) and SW30 (BOOTSEL).
+- **L1 footprint:** `L_Changjiang_FTC201610S` is a stand-in 2016 footprint; check it against the
+  AOTA-B201610S3R3-101-T drawing, and mark pin 1 (polarity dot) on the silkscreen.
+- **Firmware for this board:** card detect (GPIO15) and the SD LED (GPIO22) are new; the rest is
+  the `weact_rp2350b` BSP. The console self-update (boot ROM A/B partitions) must fit in 2 MB.
 - **Probe:** trim the compensation, then check the thresholds and the response at 3.3 MHz with a
   square wave. The BNC footprint is now the TE 1478035 right-angle PCB jack (rev 0.2 had a dual
   isolated BNC *plug* footprint by mistake); confirm it against the chosen connector.
@@ -216,7 +245,7 @@ shell pads); schematic parity clean.
   `keypad` and `probe` sheets; `console.kicad_pcb` (placement only).
 - `lib/mcdebugin.kicad_sym`: project symbols that are not in KiCad's libraries (SN65LVDS180D,
   TPS2553DBV). `sym-lib-table` points at it.
-- `tools/`: the bootstrap generators that wrote the schematic (rev 0.1-0.3) and the placement:
+- `tools/`: the bootstrap generators that wrote the schematic (rev 0.1-0.4) and the placement:
   - `gen_schematic.py`: the netlist as Python. It embeds symbols from KiCad's libraries.
   - `make_lib.py`: the project symbols.
   - `kisexpr.py`: the s-expression reader and writer.
@@ -225,5 +254,6 @@ shell pads); schematic parity clean.
   - `pcb_finish.py`: outline, title, reference and key-name silkscreen on the existing board
     (rerunnable).
 
-  The generator is a record of how this revision was made. **Do not rerun it** once the schematic
-  has been edited in KiCad: it rewrites the sheets and discards the edits.
+  The schematic is still exactly the generator's output (checked 2026-12-21: same netlist and
+  placement), so rev 0.4 was made by editing `gen_schematic.py` and rerunning it. **Do not rerun
+  it** once the schematic has been edited in KiCad: it rewrites the sheets and discards the edits.
