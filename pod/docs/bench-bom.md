@@ -35,9 +35,25 @@ Kit facts are from the Efinix *Trion T20 BGA256 Development Kit User Guide*, T20
 
   The pin numbers are from the guide's tables 2 and 3, which have some wrong "channel" labels. Go by
   the pin names.
-- **Step 1, direct 3.3 V link (section A):** Nucleo UART to two bank-3 GPIO on H3 (3.3 V fixed),
-  for example `GPIOR_110` (H3.11) and `GPIOR_111` (H3.12), plus GND. This tests the protocol end to
-  end before any LVDS.
+- **Step 1, direct 3.3 V link (section A):** Nucleo UART to two bank-3 GPIO on H3 (3.3 V fixed):
+  `GPIOR_110` (H3.11) and `GPIOR_111` (H3.12), neither shared with a kit LED (guide table 14),
+  plus GND. This tests the protocol end to end before any LVDS, and replaces the MAX 10 kit as the
+  bench pod. Build: `efinix/run.sh --board t20dk --link uart` (and `--design golden` for the
+  updater image; pins in `efinix/pins_t20f256_dk_uart.csv`). Wiring:
+
+  | Nucleo-F429ZI (UM1974 tables 17, 21) | T20 kit | Signal |
+  |---------------|---------|--------|
+  | PG14, USART6_TX (CN12.61 morpho, or CN10.14 = D1) | H3.11 (`GPIOR_110`, `i_link_rx`, weak pull-up) | link, handheld → pod |
+  | PG9, USART6_RX (CN11.63 morpho, or CN10.16 = D0) | H3.12 (`GPIOR_111`, `o_link_tx`) | link, pod → handheld |
+  | GND (e.g. CN12.63, CN11.49) | H3.31 or H3.32 | ground |
+
+  Coming from the MAX 10 kit: leave the Nucleo end as it is and move the kit end only. The wire
+  on the MAX 10 kit's Arduino D0 (its RX) goes to H3.11, the one on its D1 (its TX) to H3.12.
+
+  Short wires (10 Mbit/s), as with the MAX 10 kit. LED D3 shows link activity. Probe and the
+  second TX stay LVDS on CON3/CON4, unconnected. Without the I/O expander and ADC (section C) the
+  target never reads as powered, so the translators stay off and bus commands fail; the link
+  commands work.
 - **Step 2, LVDS (section B):** an SN65LVDS180 on the handheld side only, with a Cat5e cable to the
   kit's CON3/CON4 through an RJ45 breakout. The kit side runs the same LVDS blocks as the real pod.
   **Option (section B2):** a full-featured USB-C cable on 24-pin USB-C breakouts instead of RJ45.
