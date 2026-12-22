@@ -438,9 +438,12 @@ static void fw_load(fake_pod_t *p, uint8_t image) {
     f->loading = true;
     f->loading_image = image;
     f->load_done_at = p->now + f->load_us;
-    if (image == POD_IMAGE_APP && f->reject_image) {  // retried, then the fallback to image 0
+    if (image == POD_IMAGE_APP && f->locked) {  // stuck after a fallback: straight to image 0
+        f->loading_image = POD_IMAGE_UPDATER;
+    } else if (image == POD_IMAGE_APP && f->reject_image) {  // retried, then image 0
         f->loading_image = POD_IMAGE_UPDATER;
         f->load_done_at = p->now + f->reject_us;
+        f->locked = f->fallback_lock;
     }
     p->q_count = 0;  // nothing more comes out of the old design
 }
@@ -508,6 +511,7 @@ void fake_pod_power(fake_pod_t *p, bool on) {
     p->q_count = 0;
     if (on) {
         f->power_cycles++;
+        f->locked = false;
         if (f->flash) fw_load(p, POD_IMAGE_UPDATER);
         p->mode = POD_MODE_TEST;
     }
@@ -547,7 +551,7 @@ static size_t fw_execute(fake_pod_t *p, const pod_hdr_t *h, const uint32_t *cw, 
         case POD_CMD_FW_INFO: {
             uint32_t rlen, rcrc;
             bool valid = fw_record(p, &rlen, &rcrc);
-            w[0] = 0xEF4015u;
+            w[0] = f->jedec;
             w[1] = POD_FW_SLOT_BASE;
             w[2] = POD_FW_SLOT_SIZE;
             w[3] = (valid ? POD_FWI_REC_VALID : 0u) | (f->img_ok ? POD_FWI_IMAGE_OK : 0u) |
@@ -967,9 +971,11 @@ void fake_pod_init(fake_pod_t *p) {
     p->fw.app_w0 = 1u | (0u << 8) | (3u << 16) | (0u << 24);  // Z80, firmware 0.3.0
     p->fw.upd_w0 = 1u | (0u << 8) | (5u << 16) | (0u << 24);  // updater 0.5.0
     p->fw.upd_w1 = 0x1234560u;
+    p->fw.jedec = 0xEF4015u;
     p->fw.load_us = 300000u;
     p->fw.window_us = 100000u;
     p->fw.reject_us = 2000000u;
+    p->fw.fallback_lock = true;
     p->transport = (pod_transport_t){
         .ctx = p,
         .send = fake_send,

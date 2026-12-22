@@ -149,6 +149,31 @@ static pod_fwup_result_t write(const run_t *r) {
     return POD_FWUP_OK;
 }
 
+static pod_fwup_result_t app_version(const run_t *r) {
+    const uint32_t *w = r->cmd->rsp.payload;
+    bool same = pod_fwup_status_version(w[0]) == r->img->version && w[1] == r->img->git_id;
+    return same ? POD_FWUP_OK : POD_FWUP_ERR_VERSION;
+}
+
+// After the updater came back: power-cycle the pod and let the updater boot the committed image
+// at start-up (its CRC matched). Waits up to POD_FWUP_BOOT_LIMIT_US for the application; the
+// updater answering meanwhile is its start-up (or, late, a real rejection) and is ignored.
+static pod_fwup_result_t restart(const run_t *r) {
+    progress(r, POD_FWUP_PH_RESTART, 0, 0);
+    r->rep->recoveries++;
+    r->ops->pod_power(r->ops->ctx, false);
+    r->ops->delay_us(r->ops->ctx, POD_FWUP_POWER_OFF_US);
+    r->ops->pod_power(r->ops->ctx, true);
+    uint32_t t0 = now_us(r);
+    for (;;) {
+        uint32_t start = now_us(r);
+        uint32_t image;
+        if (poll_status(r, &image) == POD_RES_OK && image == POD_IMAGE_APP) return app_version(r);
+        if (now_us(r) - t0 >= POD_FWUP_BOOT_LIMIT_US) return POD_FWUP_ERR_REJECTED;
+        wait_from(r, start, POD_FWUP_POLL_EVERY_US);
+    }
+}
+
 static pod_fwup_result_t boot(const run_t *r) {
     progress(r, POD_FWUP_PH_BOOT, 0, 0);
     uint32_t one = 1;
@@ -158,10 +183,12 @@ static pod_fwup_result_t boot(const run_t *r) {
         r->ops->delay_us(r->ops->ctx, POD_FWUP_POLL_EVERY_US);
         uint32_t image;
         if (poll_status(r, &image) == POD_RES_OK) {
-            if (image == POD_IMAGE_UPDATER) return POD_FWUP_ERR_REJECTED;
-            const uint32_t *w = r->cmd->rsp.payload;
-            bool same = pod_fwup_status_version(w[0]) == r->img->version && w[1] == r->img->git_id;
-            return same ? POD_FWUP_OK : POD_FWUP_ERR_VERSION;
+            if (image == POD_IMAGE_APP) return app_version(r);
+            // The updater again: within POD_FWUP_STUCK_US it never tried the image (the FPGA is
+            // stuck on image 0 after an earlier fallback); later, the FPGA rejected the image.
+            // Either way a power cycle starts the committed image if it is good.
+            r->rep->boot_stuck = now_us(r) - t0 < POD_FWUP_STUCK_US;
+            return r->ops->pod_power ? restart(r) : POD_FWUP_ERR_REJECTED;
         }
         if (now_us(r) - t0 >= POD_FWUP_BOOT_LIMIT_US) return POD_FWUP_ERR_BOOT_TIMEOUT;
     }
@@ -195,8 +222,7 @@ pod_fwup_result_t pod_fwup_run(pod_cmd_t *pc, const pod_fwup_image_t *img,
     if (cmd(&r, POD_CMD_FW_INFO, NULL, 0, 6, POD_FWUP_INFO_TIMEOUT_US, 3) != POD_RES_OK)
         return POD_FWUP_ERR_LINK;
     const uint32_t *w = pc->rsp.payload;
-    if ((w[0] & 0xFFFFFFu) != POD_FWUP_JEDEC_W25Q16JV || w[1] != POD_FW_SLOT_BASE ||
-        w[2] < img->length) {
+    if (!pod_fwup_flash_ok(w[0]) || w[1] != POD_FW_SLOT_BASE || w[2] < img->length) {
         return POD_FWUP_ERR_FLASH_ID;
     }
 
@@ -240,6 +266,11 @@ pod_fwup_wait_t pod_fwup_wait_app(pod_cmd_t *cmd, const pod_fwup_ops_t *ops, uin
     }
 }
 
+bool pod_fwup_flash_ok(uint32_t jedec) {
+    jedec &= 0xFFFFFFu;
+    return jedec != 0u && jedec != 0xFFFFFFu && (jedec & 0xFFu) >= 0x15u;
+}
+
 const char *pod_fwup_result_str(pod_fwup_result_t r) {
     switch (r) {
         case POD_FWUP_OK: return "updated";
@@ -267,6 +298,7 @@ const char *pod_fwup_phase_str(pod_fwup_phase_t p) {
         case POD_FWUP_PH_CHECK: return "check";
         case POD_FWUP_PH_ENTER: return "enter updater";
         case POD_FWUP_PH_RECOVER: return "power cycle";
+        case POD_FWUP_PH_RESTART: return "restart";
         case POD_FWUP_PH_INFO: return "flash info";
         case POD_FWUP_PH_ERASE: return "erase";
         case POD_FWUP_PH_WRITE: return "write";

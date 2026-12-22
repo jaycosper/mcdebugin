@@ -116,6 +116,23 @@ static void test_check_only_and_bad_package(void) {
     file[100] ^= 1u;
     TEST_ASSERT_EQ_INT(FW_UPDATE_BAD_PACKAGE, fw_update_run(&cfg));
     TEST_ASSERT(strstr(text, "package: file CRC error") != NULL);
+    // A bad pod image with a good file CRC: the entry is named
+    setup();
+    build(FW_PKG_VERSION(0, 1, 0));
+    file[FW_PKG_HEADER + 2u * FW_PKG_ENTRY_SIZE + 64u + 100u] ^= 1u;
+    put32(file + file_size - 4u, pod_fw_crc(POD_CRC_INIT, file, file_size - 4u));
+    TEST_ASSERT_EQ_INT(FW_UPDATE_BAD_PACKAGE, fw_update_run(&cfg));
+    TEST_ASSERT(strstr(text, "package: entry CRC error (entry 1, pod)") != NULL);
+    TEST_ASSERT_EQ_U32(0, pod.fw.writes);
+}
+
+static void test_pod_restart_reported(void) {
+    // The FPGA stuck on the updater after an earlier fallback: started by a power cycle
+    setup();
+    pod.fw.locked = true;
+    TEST_ASSERT_EQ_INT(FW_UPDATE_DONE, fw_update_run(&cfg));
+    TEST_ASSERT(strstr(text, "pod: restart: pod power cycle (bench kit: press CRESET)") != NULL);
+    TEST_ASSERT(strstr(text, "(started after a pod power cycle)") != NULL);
 }
 
 static void test_console_entry_without_bank_hw(void) {
@@ -137,5 +154,6 @@ int main(void) {
     RUN_TEST(test_check_only_and_bad_package);
     RUN_TEST(test_console_entry_without_bank_hw);
     RUN_TEST(test_pod_failure_reported);
+    RUN_TEST(test_pod_restart_reported);
     return TEST_REPORT();
 }

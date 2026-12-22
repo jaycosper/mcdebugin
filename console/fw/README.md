@@ -136,7 +136,8 @@ error), then the console, then the pod:
   a fallback.
 
 At start-up the console polls `GET_STATUS` until the pod's application answers (`pod_fwup_wait_app`,
-up to 3 s; normally ~0.3 s after the FPGA loads, as the updater checks the application first) and
+up to 3 s; on the T20 the application answers ~1.3 s after the FPGA starts: updater load 0.5 s,
+its image CRC 0.17 s, boot window 0.1 s, application load 0.5 s; the pod board adds 0.2 s) and
 says so if only the updater answers (no valid application: update the pod).
 
 On the board the package comes from a microSD card (wiring: `../docs/hw-spec.md` §3; for bench

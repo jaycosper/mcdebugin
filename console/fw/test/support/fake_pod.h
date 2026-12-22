@@ -95,6 +95,7 @@ typedef struct {
     uint32_t upd_w0, upd_w1;  // ... and of the updater
 
     // timing, us
+    uint32_t jedec;    // FW_INFO w0: the configuration flash's JEDEC ID (default W25Q16JV)
     uint32_t load_us;  // FPGA configuration (default 300 ms)
     // Updater start-up checks: CRC of the committed image at 256 ns per byte (0.174 s for a
     // 678,650-byte image), under 1 ms without a valid record. A FW_* command received meanwhile
@@ -103,8 +104,11 @@ typedef struct {
     uint32_t reject_us;  // a rejected image falls back to the updater after this (default 2 s)
 
     // faults
-    bool app_dead;           // the application never answers
-    bool reject_image;       // the FPGA rejects application images (bad bitstream)
+    bool app_dead;      // the application never answers
+    bool reject_image;  // the FPGA rejects application images (bad bitstream)
+    // After a fallback, every reload goes to the updater until the pod's power cycles (seen on
+    // the T20 kit, 2026-12-21). Default on, as the hardware; locked = in that state now.
+    bool fallback_lock, locked;
     unsigned erase_fail;     // next erases fail: ERR_FLASH 2
     unsigned write_corrupt;  // next writes program one bit wrong (CRC mismatch later)
     unsigned enter_ignored;  // the application drops the next FW_ENTER_UPDATER commands
