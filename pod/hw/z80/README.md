@@ -20,7 +20,7 @@ $K kicad-cli sch export bom -o bom.csv --group-by Value,Footprint z80-pod.kicad_
 | Sheet | Contents |
 |-------|----------|
 | Cable | USB-C receptacle, Rd on CC1/CC2, 100 Ω on the spare RX pair, 3 × TPD4E05U06 ESD |
-| Power | TLV75712 (1.2 V) and TLV75733 (3.3 V) from cable VBUS, VCCA ferrite filter, TPS3839K33 on CRESET_N, decoupling |
+| Power | TLV75712 (1.2 V) and TLV75733 (3.3 V) from cable VBUS, VCCA ferrite filter, TPS3808G33 on CRESET_N (`/MR` from the FPGA), decoupling |
 | FPGA | Trion T20F169I4, W25Q16JV configuration flash, JTAG (Tag-Connect TC2050), 50 MHz oscillator, REF_RES, LED |
 | Target | Z80 DIP-40 plug, 6 × SN74LVCR2245A (26 Ω series resistors built in), SN74LVC1T45 (CLK) with a 33 Ω series resistor, target-side pull-ups, VXL LDO, 74LVC1G07 `/RESET` driver |
 | Housekeeping | TCA6408A I2C expander, ADS1015 target-voltage ADC with its divider, I2C pull-ups |
@@ -59,9 +59,11 @@ Checked at revision 0.1:
   - All VCCIO at 3.3 V.
   - So the pod needs only 1.2 V and 3.3 V. No 2.5 V rail.
 - **Power-up order** (figure 28): VCC/VCCA first, then VCCIO. +1V2 starts from VBUS, and +1V2 drives
-  the 3.3 V LDO's EN (TLV757P V_HI is 1 V minimum). CRESET_N is held low by a TPS3839K33 (2.93 V,
-  200 ms delay) until +3V3 is up. The supervisor drives CRESET_N through 1 kΩ, so the JTAG
-  connector can also pull it low.
+  the 3.3 V LDO's EN (TLV757P V_HI is 1 V minimum). CRESET_N is held low by a TPS3808G33 (3.07 V,
+  open drain, CT 33 nF ≈ 190 ms) until +3V3 is up; R4 (1 kΩ) and the R5 pull-up stay, and the JTAG
+  connector can also pull it low. Its `/MR` (SUP_MR_N, 10 kΩ pull-up R31) comes from FPGA ball J12:
+  the updater pulls it for `FW_BOOT`, a full CRESET that clears the Trion's lock after a fallback
+  (`pod/docs/fw-update.md` 5.4). Replaced the TPS3839K33 (no `/MR`) on 2026-12-22.
 - **Configuration: x1 active SPI.**
   - SS_N, TEST_N, CBUS0 and CBUS1 have 10 kΩ pull-ups. CBUS2 is not bonded on the F169.
   - CDI0 (J1) goes to flash DI and CDI1 (J2) to flash DO, as on Efinix's T20F169 kit (ETSB-00002).
@@ -135,6 +137,11 @@ Checked at revision 0.1:
 `z80-pod.kicad_pcb`, made by scripts from the schematic netlist: `tools/place_pcb.py` (placement),
 `tools/fanout_bga.py` (FPGA fan-out) and `tools/autoroute.py` (Freerouting). Everything fits
 between the DIP rows, on both sides; **7 connections are still unrouted** (below).
+
+**Not yet in the PCB (schematic 2026-12-22):** the supervisor change. U6 TPS3839 (SOT-23) becomes a
+TPS3808G33 (SOT-23-6), C50 (CT, 33 nF), C51 (100 nF) and R31 (`/MR` pull-up) are new, and net
+SUP_MR_N runs from U6 pin 3 to FPGA ball J12. Bring it in with the next layout pass (the parked
+`pod-fpga-shift` work); no other reference changed.
 
 - **Board:** 18.0 × 57.0 mm, 6 layers. This is the DIP-40 footprint plus about 7 mm at the
   pin-20/21 end, where the USB-C receptacle overhangs. The receptacle's front sits at the board

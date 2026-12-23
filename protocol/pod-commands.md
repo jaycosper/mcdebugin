@@ -661,7 +661,7 @@ CRCs the slot from `0x100000` over w0 bytes. A mismatch → `ERR_FLASH` 1 (nothi
 |------|-------|
 | w0 | Image: 1 (the application). Else `BAD_PARAM` 0 |
 
-Needs an image that passed its CRC check (`FW_INFO` w3 bit 1), else `ERR_FLASH` 3. Answers, then ~16 µs later reloads the FPGA from the application slot (as long as the updater's load). Check with `GET_STATUS` (w2 [7:4] = 0 and the new version in w0/w1). If the application image is valid by CRC but the FPGA rejects it, the FPGA retries 6 times and falls back to the updater (up to ~41 s, Efinix AN 010); the updater then runs again, with its boot window.
+Needs an image that passed its CRC check (`FW_INFO` w3 bit 1), else `ERR_FLASH` 3. Answers, then ~16 µs later restarts the pod through the board supervisor (`/MR`, a full CRESET): the updater starts again (answering ~0.9 s after the command) and boots the application, which answers ~1.5 s after the command. Updater answers in the first 3 s are therefore normal. Without a supervisor on `/MR` (T20 kit) it reloads the FPGA from the application slot ~11 ms after the response (`pod/docs/fw-update.md` 5.2 step 8, 5.4). Check with `GET_STATUS` (w2 [7:4] = 0 and the new version in w0/w1). If the application image is valid by CRC but the FPGA rejects it, the FPGA retries 6 times and falls back to the updater (up to ~41 s, Efinix AN 010); the updater then runs again, with its boot window.
 
 ## 10. Bring-up
 

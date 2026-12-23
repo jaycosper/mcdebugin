@@ -10,6 +10,7 @@
   "i_tgt_reset_n_in": "M9",
   "i_tgt_wait_n_in": "N8",
   "o_led_n": "G11",
+  "o_mr_n": "J12",
   "o_xlat_dir_bus": "K8",
   "o_xlat_dir_d": "M3",
   "o_xlat_oe_n_bus": "H11",

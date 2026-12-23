@@ -9,6 +9,7 @@ o_xlat_dir_bus,K8,output
 o_xlat_oe_n_bus,H11,output
 o_xlat_oe_n_ctl,L13,output
 o_led_n,G11,output
+o_mr_n,J12,"inout, open drain (supervisor /MR)"
 o_fl_ss_n,L1,output
 o_fl_sck,K1,output
 o_fl_mosi,J1,output

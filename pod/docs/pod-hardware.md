@@ -67,7 +67,8 @@ them. Top level `efinix/src/top_efx.sv`, pin plan `efinix/pins_t20f169.csv` (gen
   T20 supply and configuration connections from the T20 data sheet v6.0 and AN 006:
   - 1.2 V for VCC, VCCA and the unused MIPI supplies, and 3.3 V for all VCCIO, so no 2.5 V rail;
   - +1V2 before +3V3;
-  - a supervisor on CRESET_N;
+  - a supervisor on CRESET_N: TPS3808G33 (LCSC C43698), `/MR` from FPGA ball J12 so the updater
+    can restart the pod for `FW_BOOT` (`fw-update.md` 5.4);
   - x1 active SPI from a W25Q16JV;
   - REF_RES 12 kΩ.
 - **Open for this board:** power budget, placement of
