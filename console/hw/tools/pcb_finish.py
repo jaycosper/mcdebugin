@@ -115,8 +115,8 @@ def inside_board(r_, edge, clear):
 
 # ---- title --------------------------------------------------------------------------------------
 
-def title(board, edge, obstacles):
-    for d in list(board.GetDrawings()):
+def title(board, edge, obstacles, add=True):
+    for d in list(board.GetDrawings()) if add else []:
         if d.GetClass() == 'PCB_TEXT' and d.GetLayer() == pcbnew.F_SilkS and \
                 ('bench board' in d.GetText() or 'McDebugin' in d.GetText() or
                  d.GetText().startswith('HW rev')):
@@ -167,9 +167,11 @@ def title(board, edge, obstacles):
         board.Add(t)
         return t
 
+    bx = xs + name_w + gap + len(ver) * th * 0.9 + gap
+    if not add:
+        return rect(xs, yc - box_h / 2, bx + box_w, yc + box_h / 2), (name, ver, yc)
     text(name, xs)
-    vt = text(ver, xs + name_w + gap)
-    bx = tomm(vt.GetBoundingBox().GetRight()) + gap
+    text(ver, xs + name_w + gap)
     box = pcbnew.PCB_SHAPE(board, pcbnew.SHAPE_T_RECT)
     box.SetStart(pcbnew.VECTOR2I(mm(bx), mm(yc - box_h / 2)))
     box.SetEnd(pcbnew.VECTOR2I(mm(bx + box_w), mm(yc + box_h / 2)))
@@ -351,11 +353,14 @@ def main():
     edge = outline(board)
     courts = [courtyard(f) for f in board.GetFootprints()]
     pads = [r for _, r in pad_rects(board)]
-    keepout, (name, ver, yc) = title(board, edge, courts + pads)
+    # KiCad 10.0.7's Python binding loses the item types after the title is added (items come
+    # back as bare SwigPyObjects), so find the title's place first and add it last
+    keepout, (name, ver, yc) = title(board, edge, courts + pads, add=False)
     legends = key_legends(board)
     n, moved, small, failed, over_body = place_refs(board, edge, keepout)
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())  # planes follow the new outline
     bad = check_parts_in_outline(board, edge)
+    title(board, edge, courts + pads)
     board.Save(PCB)
     x0, y0, x1, y1 = edge
     print(f'outline {x1 - x0:.2f} x {y1 - y0:.2f} mm, corner radius {CORNER_R} mm')

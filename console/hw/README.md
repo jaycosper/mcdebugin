@@ -2,9 +2,9 @@
 
 Schematic and first board placement of the McDebugin console without the Nucleo. Revision 0.4
 is a draft (2026-12-21; rev 0.1 started 2026-12-06). Rev 0.4 replaces the STM32F429ZIT6 with an
-RP2350B, after the WeAct RP2350B bench port passed (`../docs/hw-spec.md` §5). **The board
-(`console.kicad_pcb`) is still the rev 0.3 placement with the STM32** and needs re-placing around
-the RP2350B (see [Board](#board-placement-only)); the board is placed but not routed. The firmware is in `../fw/`, and the hardware
+RP2350B, after the WeAct RP2350B bench port passed (`../docs/hw-spec.md` §5). The board
+(`console.kicad_pcb`) is placed around the RP2350B and autorouted (2026-12-22, see
+[Board](#board)): DRC clean apart from four known library-footprint items at the edge. The firmware is in `../fw/`, and the hardware
 decisions are in `../docs/hw-spec.md`. The pod board will go in `../../pod/hw/z80/`.
 
 Open `console.kicad_pro` in KiCad 10. `kicad-cli` and KiCad's Python are inside the AppImage:
@@ -171,18 +171,21 @@ BNC tip → 1 MΩ, with a compensation capacitor in parallel → node PROBE_X.
   its flash, against $8-12). The bench port (pod link, display, microSD) passed on a WeAct
   RP2350B core board against the T20 kit pod. See [MCU pins](#mcu-pins).
 
-## Board (placement only)
+## Board
 
 `console.kicad_pcb`, 122 × 236 mm, 4 layers (In1 = GND plane, In2 = +3V3 plane), placed from the
-front-panel sketch of 2026-12-07. **No tracks yet.** DRC: no errors apart from the 370 unrouted
-connections and two inside the USB-C library footprint (its alignment-peg holes next to its own
-shell pads); schematic parity clean.
+front-panel sketch of 2026-12-07, MCU area re-placed for the RP2350B (rev 0.4), autorouted with
+Freerouting 2.6 (1449 track segments, 319 vias, 6.4 m of track). DRC: 0 unconnected, schematic
+parity clean; the four remaining items are in library footprints at the edge (the USB-C
+receptacle's alignment-peg holes next to its own A12 and shell pads, the DC jack's silkscreen past
+the edge).
 
 | Area | Parts |
 |------|-------|
 | Top edge, left to right | DC jack (J1, opening up) with the power input parts, probe BNC (J7) with the probe front end beside it, pod link USB-C (J4) |
 | Left side, top | power switch (SW1: E-Switch EG1224 right-angle slide, actuator past the edge) |
-| Under the display | MCU and its decoupling, display header J5 at the module's left end; pod link circuit (LVDS, load switch, ESD) at the top right, below J4 |
+| Under the display | RP2350B (U2) with its regulator, flash and crystal (below), display header J5 at the module's left end; pod link circuit (LVDS, load switch, ESD) at the top right, below J4 |
+| Right of the display | USB header J8 and BOOTSEL (SW30), reachable with the display fitted |
 | Left of the display | status LEDs, top to bottom: power, link, target clock, target power, SD |
 | Left edge | microSD (J6), beside the F row; the card sticks out of the edge |
 | Below the display | keypad on the 19.05 mm key pitch, diode in the gap right of each switch; about 5 mm between the display outline and the F1-F4 keycaps for the case's display hood wall; the F1-F4 row is 23 mm above the next row (a 5 mm gap between the keycaps, like the F-key row of a keyboard) |
@@ -200,8 +203,22 @@ shell pads); schematic parity clean.
 - **Edge connectors:** the board edge is set from the library drawings (BNC 3 mm past the top edge so the plug's bayonet sleeve reaches through the case wall; DC jack flush,
   USB-C flush, microSD card protruding, switch body 1.4 mm past the edge). Check them against
   the part drawings and the case.
-- **Routing:** KiCad has no autorouter. Route by hand, or install Java and Freerouting (export
-  Specctra DSN from the PCB editor, route, import the SES).
+- **RP2350B area** (`tools/place_mcu.py`): regulator at pins 61-65 in the Pico 2 arrangement (L1
+  over VREG_LX, VREG_VIN and DVDD capacitors either side, returning to VREG_PGND), flash above the
+  QSPI pins, crystal below XIN/XOUT, a 100 nF capacitor 3.6 mm straight out from each supply pin
+  (closer blocks the QFN fan-out), nine GND vias (0.6/0.3 mm) in the exposed pad. Those vias are
+  unplugged via-in-pad; order plugged vias if solder wicking under the QFN is a concern.
+- **Routing** (`tools/autoroute.py`, Freerouting 2.6 run offline with telemetry off): In1 = GND and
+  In2 = +3V3 planes (power layers), signals on F.Cu and B.Cu. Net classes: Default 0.2 mm /
+  0.2 mm clearance, Power 0.6 mm (5 V input, +5V), Vbus 0.3 mm (VBUS_POD: the USB-C pads are
+  0.3 mm wide; 0.3 mm of 1 oz outer copper carries 1 A with about 10 °C rise). VBUS pad B4 joins A9
+  through a locked 0.2 mm track between the pad rows. The router necks tracks down to 0.1-0.15 mm
+  where they enter fine-pitch pads, so the minimum track width is 0.1 mm (JLCPCB 4-layer: 0.09 mm).
+  It doesn't know the 0.5 mm edge clearance: the run used temporary track/via keepouts along the
+  edge and around J4's peg holes, removed afterwards.
+- **Not yet reviewed by hand:** the LVDS pairs were routed as single nets (no length or gap
+  matching; at 10 Mbit/s and about 20 mm this is not critical) and the regulator loop as the
+  router left it. Look at both in the PCB editor before ordering.
 - `tools/gen_pcb.py` made the placement; like the schematic generator, do not rerun it once the
   board has been edited.
 - **Outline and silkscreen** (`tools/pcb_finish.py`, rerunnable, keeps the placement):
@@ -218,7 +235,7 @@ shell pads); schematic parity clean.
     closed in the GUI. DRC then shows no silkscreen errors; the two remaining edge errors are
     the USB-C receptacle (J4) and the DC jack (J1) sitting on the edge by design.
 
-## To check before routing
+## To check before ordering
 
 - **USB-C footprint:** confirm that the Amphenol 12401610E4-2A is a full 24-pin receptacle and
   that its pad names match the symbol (A1-A12, B1-B12, SH).
@@ -227,9 +244,6 @@ shell pads); schematic parity clean.
 - **SN65LVDS180** (project symbol `lib/mcdebugin.kicad_sym`): its pinout comes from the hw-spec
   table and the datasheet. Check it again against SLLS301R.
 - **Budgets:** the 3.3 V current (microSD write peaks) and the 5 V input (pod, display backlight).
-- **MCU board placement:** the PCB still has the STM32 placement (rev 0.3). Re-place the MCU
-  area for the RP2350B: QFN-80 with its regulator laid out as Pico 2, the flash next to the QSPI
-  pins, the crystal next to XIN/XOUT, and new parts J8 (USB header) and SW30 (BOOTSEL).
 - **L1 footprint:** `L_Changjiang_FTC201610S` is a stand-in 2016 footprint; check it against the
   AOTA-B201610S3R3-101-T drawing, and mark pin 1 (polarity dot) on the silkscreen.
 - **Firmware for this board:** card detect (GPIO15) and the SD LED (GPIO22) are new; the rest is
@@ -242,10 +256,10 @@ shell pads); schematic parity clean.
 ## Files
 
 - `console.kicad_pro`, `console.kicad_sch` (root), and the `power`, `mcu`, `pod_link`, `ui`,
-  `keypad` and `probe` sheets; `console.kicad_pcb` (placement only).
+  `keypad` and `probe` sheets; `console.kicad_pcb` (placed and routed).
 - `lib/mcdebugin.kicad_sym`: project symbols that are not in KiCad's libraries (SN65LVDS180D,
   TPS2553DBV). `sym-lib-table` points at it.
-- `tools/`: the bootstrap generators that wrote the schematic (rev 0.1-0.4) and the placement:
+- `tools/`: the bootstrap generators that wrote the schematic (rev 0.1-0.4) and the board:
   - `gen_schematic.py`: the netlist as Python. It embeds symbols from KiCad's libraries.
   - `make_lib.py`: the project symbols.
   - `kisexpr.py`: the s-expression reader and writer.
@@ -253,6 +267,10 @@ shell pads); schematic parity clean.
     file).
   - `pcb_finish.py`: outline, title, reference and key-name silkscreen on the existing board
     (rerunnable).
+  - `sync_pcb.py`: update the board from the schematic netlist, keeping the placement (matches
+    parts by sheet, footprint, value and connections, since references get renumbered).
+  - `place_mcu.py`: the rev 0.4 placement of the RP2350B area (rerunning moves those parts back).
+  - `autoroute.py`: DSN export / SES import around a Freerouting run.
 
   The schematic is still exactly the generator's output (checked 2026-12-21: same netlist and
   placement), so rev 0.4 was made by editing `gen_schematic.py` and rerunning it. **Do not rerun
