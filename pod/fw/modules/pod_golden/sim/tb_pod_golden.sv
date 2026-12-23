@@ -66,12 +66,14 @@ module tb_pod_golden;
     logic fl_ss_n, fl_sck, fl_mosi;
     logic fl_miso = 1'b1;
     logic [1:0] rc_cbsel;
-    logic rc_ena, rc_config, led_n;
+    logic rc_ena, rc_config, led_n, mr_pull;
 
     pod_golden #(
         .pAUTOBOOT  (lpAUTOBOOT),
         .pFL_TIMEOUT(lpFL_TIMEOUT),
-        .pRC_DELAY  (256)
+        .pRC_DELAY  (256),
+        .pMR_PULSE  (100),
+        .pMR_WAIT   (500)
     ) u_dut (
         .i_clk       (clk),
         .i_rst_n     (rst_n),
@@ -87,15 +89,24 @@ module tb_pod_golden;
         .o_rc_ena    (rc_ena),
         .o_rc_config (rc_config),
         .i_rc_error  (1'b1),
+        .o_mr_pull   (mr_pull),
         .o_led_n     (led_n)
     );
 
     // reconfiguration watch: CBSEL and ENA must be set when CONFIG rises
+    time t_mr, t_boot;
     int n_boot = 0;
     always @(posedge rc_config) begin
         check(rc_ena && rc_cbsel == 2'd1, $sformatf("reconfig: ena %b cbsel %0d", rc_ena,
                                                      rc_cbsel));
         n_boot++;
+        t_boot = $time;
+    end
+    // /MR watch (FW_BOOT): no supervisor here, so the restart falls back to the reconfiguration
+    int n_mr = 0;
+    always @(posedge mr_pull) begin
+        n_mr++;
+        t_mr = $time;
     end
 
     // ────────────────────────────────────────────────
@@ -316,6 +327,7 @@ module tb_pod_golden;
         host_rst_n = 1'b0;
         repeat (20) @(posedge clk);
         n_boot = 0;
+        n_mr   = 0;
         rx_chunk.delete();
         rst_n      = 1'b1;
         host_rst_n = 1'b1;
@@ -463,6 +475,9 @@ module tb_pod_golden;
         expect_ok(CMD_FW_BOOT, 0, "BOOT");
         #(20_000);
         check(n_boot == 1, "FW_BOOT: no reconfiguration");
+        check(n_mr == 1 && t_mr < t_boot,
+              $sformatf("FW_BOOT: /MR %0d pulses, at %0t, reconfiguration at %0t", n_mr, t_mr,
+                        t_boot));
 
         // ── 5. power-up with a valid image: automatic boot ──
         $display("%0t: test 5: automatic boot", $time);
@@ -472,6 +487,7 @@ module tb_pod_golden;
         check(n_boot == 0, "booted before the window ended");
         #(100_000);
         check(n_boot == 1, "no automatic boot");
+        check(n_mr == 0, "automatic boot pulled /MR");
 
         // ── 6. FW_ENTER_UPDATER in the window: stays ──
         $display("%0t: test 6: stay in the updater", $time);

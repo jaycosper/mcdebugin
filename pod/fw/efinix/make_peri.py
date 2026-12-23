@@ -143,7 +143,9 @@ if kit:
                      ("i2c_scl", 12), ("i2c_sda", 13), ("o_xlat_dir_d", 14), ("o_xlat_oe_n_d", 15),
                      ("o_xlat_dir_bus", 17), ("o_xlat_oe_n_bus", 18), ("o_xlat_oe_n_ctl", 19)):
         kit_map[sig] = ("H2", pin)
-    # H2.20-24 are free since the expander took the slow signals
+    # H2.20-24 are free since the expander took the slow signals; /MR goes to H2.20 (no
+    # supervisor on the kit: FW_BOOT falls back to the reconfiguration block)
+    kit_map["o_mr_n"] = ("H2", 20)
     LEDS = {"o_led_n": ("GPIOR_104", "LED D3")}
 
     def place(_category, sig):
@@ -243,6 +245,9 @@ for name in OUTS:
     PLAN[name] = place("out", name)
 for name in ("i2c_scl", "i2c_sda"):
     PLAN[name] = place("io", name)
+# Board supervisor /MR (TPS3808), golden design only: FW_BOOT restarts the pod with a real CRESET
+# (pod/docs/fw-update.md 5.4). The application leaves the ball unassigned (weak pull-up).
+PLAN["o_mr_n"] = place("out", "o_mr_n")
 
 # ── Pin plan from the board (pod) ───────────────────────────────────────────────────────
 # pin_plan_t20f169.json (written by pod/hw/z80/tools/assign_pins.py) overrides the balls of the
@@ -260,6 +265,7 @@ if not kit:
     CATS.update({f"i_tgt_{sig}_in": ("clk" if sig == "clk" else "tgt_in") for sig in TGT_IN})
     CATS.update({n: "out" for n in OUTS})
     CATS.update({n: "io" for n in ("i2c_scl", "i2c_sda")})
+    CATS["o_mr_n"] = "out"
     OUTPUT_CATS = ("bus", "out", "io")
 
     def eligible(cat):
@@ -433,6 +439,16 @@ for name in () if golden else ("i2c_scl", "i2c_sda"):
     bl, conn = PLAN[name]
     d.assign_pkg_pin(g, bl)
     pins.append((name, bl, "inout, open drain", conn))
+
+# Golden: the supervisor /MR, open drain (OE register at 0 after power-up: never pulled by a
+# starting FPGA), weak pull-up besides the board's 10k and the TPS3808's 90k
+if golden:
+    g = d.create_inout_gpio("o_mr_n")
+    d.set_property(g, {"IN_PIN": "i_mr_n_in", "OUT_PIN": "o_mr_n_out", "OE_PIN": "o_mr_n_oe",
+                       "PULL_OPTION": "WEAK_PULLUP"})
+    bl, conn = PLAN["o_mr_n"]
+    d.assign_pkg_pin(g, bl)
+    pins.append(("o_mr_n", bl, "inout, open drain (supervisor /MR)", conn))
 
 # Golden: the configuration flash as user I/O (x1 SPI; the application leaves SS_N/CCK/CDI0 to
 # the configuration logic and uses CDI1 as /WR behind a translator, which is off here)

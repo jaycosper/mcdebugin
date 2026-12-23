@@ -31,6 +31,12 @@ module top_golden
     output logic       o_rc_config,
     input  wire        i_rc_error,
 
+    // board supervisor /MR (FW_BOOT restart): open drain, driven low only while o_mr_n_oe; the
+    // OE register powers up 0, so a blank or starting FPGA never pulls it
+    input  wire  i_mr_n_in,
+    output logic o_mr_n_out,
+    output logic o_mr_n_oe,
+
     // translators off
     output logic o_xlat_dir_d,
     output logic o_xlat_oe_n_d,
@@ -87,8 +93,13 @@ module top_golden
         .o_rc_ena    (rc_ena),
         .o_rc_config (rc_config),
         .i_rc_error  (rc_error_sync[1]),
+        .o_mr_pull   (o_mr_n_oe),
         .o_led_n     (o_led_n)
     );
+
+    assign o_mr_n_out = 1'b0;
+    logic unused_mr_n;
+    assign unused_mr_n = i_mr_n_in;
 
     assign o_link_tx2      = o_link_tx;
     assign o_xlat_dir_d    = 1'b0;

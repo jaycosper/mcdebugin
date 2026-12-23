@@ -120,9 +120,9 @@ The `FW_*` commands and the updater's behaviour are frozen: the updater in the f
 5. **Write** the image in 128-byte chunks at 128-byte boundaries: `FW_WRITE` w0 = `0x100000` + offset, w1 = 128 (the last chunk shorter), data. Skip chunks that are all `0xFF` (already erased). Time-out ~10 ms; a lost response can be resent as is.
 6. **Verify.** `FW_CRC` w0 = `0x100000`, w1 = length (time-out 1 s): must equal the entry CRC. On a mismatch, go back to step 4 (once), then stop and report.
 7. **Commit.** `FW_COMMIT` w0 = length, w1 = CRC (time-out 1.5 s). From here on the pod boots the new image at every power-up.
-8. **Boot.** `FW_BOOT` w0 = 1. Then poll `GET_STATUS` every 20 ms with a ~5 ms time-out (at least 5 polls land in the updater's 100 ms window after a fallback). Success: w2 [7:4] = 0 and w0/w1 equal the package entry. If the updater answers instead (w2 [7:4] = 1):
-   - **within ~2 s** of `FW_BOOT`: the FPGA did not try the image. After a fallback earlier in this power cycle it reloads only image 0 until CRESET/power-on (5.4).
-   - **later** (17–41 s, AN 010: 6 retries): the FPGA rejected the image (its own bitstream check) and fell back.
+8. **Boot.** `FW_BOOT` w0 = 1. On the pod board the updater then restarts the whole pod through the supervisor's `/MR` (a full CRESET, 5.4): the updater answers again ~0.9 s later (its start-up), then boots the application, which answers ~1.5 s after `FW_BOOT`. On the T20 kit (no supervisor) it reloads the application through the reconfiguration block ~11 ms after the response. Poll `GET_STATUS` every 20 ms with a ~5 ms time-out (at least 5 polls land in the updater's 100 ms window after a fallback). Success: w2 [7:4] = 0 and w0/w1 equal the package entry. If the updater answers instead (w2 [7:4] = 1):
+   - **in the first 3 s** after `FW_BOOT`: ignore it. On the pod board it is the restart's start-up; on the kit it can also be the lock after a fallback (5.4), which the next case catches.
+   - **3 s or more** after `FW_BOOT`: either the lock (kit: the updater keeps answering, every ~0.8 s), or the FPGA rejected the image after 17–41 s of retries (AN 010: 6) and fell back.
 
    In both cases **restart**: pod power off ≥ 0.5 s and on (TPS2553; on the T20 kit the user presses SW1), no `FW_BOOT`, and poll `GET_STATUS` for up to 50 s (the supervisor's 0.2 s, the updater's start, then up to 41 s of retries for a bad image); ignore updater answers in that time (its start-up). The application with the package's version: success. Otherwise report the image as rejected. The pod then reloads its updater every ~0.8 s, and step 2 catches it for the next install.
 
@@ -140,7 +140,9 @@ At 10 Mbit/s a 128-byte `FW_WRITE` is ~0.15 ms on the wire plus ~0.4 ms programm
 
 ### 5.4 Reconfiguration after a fallback
 
-Found on the T20 kit (2026-12-21): once the FPGA has fallen back to image 0 after failing image 1, every later internal reconfiguration loads image 0 (the updater is back 0.6-0.7 s after `FW_BOOT`, the time of its own load and CRC), whatever `CBSEL` is, until CRESET or power-on. AN 010 does not describe this and gives the fabric no way to clear it (the block has only `CBSEL`, `ENA`, `CONFIG` and `ERROR`). So the console's restart (a pod power cycle) is part of the boot step, not only a recovery measure. On the pod board the TPS3839 supervisor drives CRESET_N at power-up, so the power cycle clears it.
+Found on the T20 kit (2026-12-21): once the FPGA has fallen back to image 0 after failing image 1, every later internal reconfiguration loads image 0 (the updater is back 0.6-0.7 s after `FW_BOOT`, the time of its own load and CRC), whatever `CBSEL` is, until CRESET or power-on. AN 010 does not describe this and gives the fabric no way to clear it (the block has only `CBSEL`, `ENA`, `CONFIG` and `ERROR`). On the pod board `FW_BOOT` therefore restarts the pod with a real CRESET: the updater pulls the TPS3808 supervisor's `/MR` (FPGA ball J12) for 1 ms, the supervisor holds CRESET_N low for its delay (~190 ms), and the updater starts again and boots the application its normal way (reconfiguration block, `CBSEL` 1), which a CRESET has unlocked. The automatic boot after the window stays on the reconfiguration block (a CRESET would only restart the updater). If the FPGA is still running 10 ms after the pulse, nothing is on `/MR` (T20 kit) and `FW_BOOT` falls back to the reconfiguration block, so on the kit the lock remains and the console's restart (a pod power cycle; SW1 on the kit) stays part of the boot step. The console keeps it on the pod board too, for a rejected image.
+
+`/MR` cannot be pulled by accident: the FPGA's pins have weak pull-ups while blank or configuring (AN 006), the updater's open-drain output enable powers up at 0, the application leaves J12 unassigned (weak pull-up), and the board has a 10 kΩ pull-up (R31) besides the TPS3808's internal 90 kΩ. Only the updater, which the field cannot replace, drives it.
 
 ## 6. Pod firmware implementation
 
@@ -149,8 +151,8 @@ Found on the T20 kit (2026-12-21): once the FPGA has fallen back to image 0 afte
 | `modules/spi_flash` | x1 SPI NOR master (mode 0, `sys_clk`/4 = 31.25 MHz): JEDEC ID, read, page program, 4 KB / 64 KB erase, with write enable and status polling (3 s limit) |
 | `modules/reconfig_ctl` | Reconfiguration trigger: waits 16 µs (response on the wire, pins settled), sets `CBSEL` and `ENA`, raises `CONFIG` |
 | `modules/fw_updater` | Updater command handler and boot policy (§2) |
-| `modules/pod_golden` | Updater core: `pod_protocol` + `fw_updater` + `spi_flash` + `reconfig_ctl`, LED |
-| `efinix/src/top_golden.sv` | Updater top: PLL clock, link, flash pins, reconfiguration block, translators off |
+| `modules/pod_golden` | Updater core: `pod_protocol` + `fw_updater` + `spi_flash` + `reconfig_ctl`, LED; the `FW_BOOT` restart (`/MR` pulse, then the reconfiguration block if still running, 5.4) |
+| `efinix/src/top_golden.sv` | Updater top: PLL clock, link, flash pins, reconfiguration block, `/MR` (open drain), translators off |
 | `modules/pod_cmd` | `FW_ENTER_UPDATER` (parameter `pHAS_UPDATER`, set in `top_efx`); `FW_INFO`…`FW_BOOT` → `WRONG_MODE` |
 | `efinix/src/top_efx.sv` | `reconfig_ctl` (image 0) and the target release before the reload |
 

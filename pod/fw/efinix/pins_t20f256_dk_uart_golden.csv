@@ -9,6 +9,7 @@ o_xlat_dir_bus,E5,output,H2.17
 o_xlat_oe_n_bus,B5,output,H2.18
 o_xlat_oe_n_ctl,C6,output,H2.19
 o_led_n,D14,output,LED D3
+o_mr_n,A4,"inout, open drain (supervisor /MR)",H2.20
 o_fl_ss_n,P3,output,flash
 o_fl_sck,M3,output,flash
 o_fl_mosi,L3,output,flash

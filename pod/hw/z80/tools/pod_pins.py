@@ -29,7 +29,8 @@ for _s in IN_SIGS + ['CLK']:
     PORT_NET[f'i_tgt_{_s.lower()}_in'] = _s + '_F'
 for _s in ('dir_d', 'oe_n_d', 'dir_bus', 'oe_n_bus', 'oe_n_ctl'):
     PORT_NET[f'o_xlat_{_s}'] = 'XL_' + _s.upper()
-PORT_NET.update({'o_led_n': 'LED_N', 'i2c_scl': 'I2C_SCL', 'i2c_sda': 'I2C_SDA'})
+PORT_NET.update({'o_led_n': 'LED_N', 'i2c_scl': 'I2C_SCL', 'i2c_sda': 'I2C_SDA',
+                 'o_mr_n': 'SUP_MR_N'})  # supervisor /MR, driven by the updater only
 
 # Translator groups, in schematic order (U9...U14 on the board). Each '245 group shares DIR and
 # OE_n, so a signal may move between channels of its own translator only.

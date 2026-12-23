@@ -475,8 +475,11 @@ def power_sheet(s):
            'T20 power-up order (data sheet v6.0, fig. 28): VCC and VCCA first, then VCCIO; MIPI supplies\n'
            'are tied to VCC (unused). So +1V2 starts from VBUS and +3V3 is enabled by +1V2\n'
            '(TLV757P EN: VHI 1 V min). Ramp 10 V/ms max: TLV757P soft start ~0.5 ms.\n'
-           'CRESET_N: TPS3839K33 (2.93 V, push-pull, 200 ms) holds the FPGA in reset until +3V3 is\n'
-           'stable; 1k in series so the JTAG connector (pin 10) can also pull CRESET_N low.\n'
+           'CRESET_N: TPS3808G33 (3.07 V, open drain, CT 33 nF = 190 ms) holds the FPGA in reset until\n'
+           '+3V3 is stable; the JTAG connector (pin 10) can also pull CRESET_N low (R4 1k, R5 pull-up).\n'
+           '/MR (SUP_MR_N, FPGA J12, 10k pull-up): the updater pulls it for FW_BOOT, a full CRESET that\n'
+           'also clears the Trion lock after a fallback (fw-update.md 5.4). The FPGA has weak pull-ups\n'
+           'while blank or configuring, and the application leaves J12 unassigned.\n'
            'Budget (open): 1.2 V LDO drops 3.8 V; at 80 mA that is 0.3 W in WSON-6 2x2 (~70 C/W\n'
            'with thermal pad on a 4-layer board). Check with the Efinity power estimator; buck if needed.\n'
            'Decoupling: one 100 nF per supply ball pair + bulk; place at the BGA.',
@@ -492,9 +495,14 @@ def power_sheet(s):
     c(s, G * 62, y + G * 8, '+3V3', 'GND', '1u')
     s.flag(G * 72, y - G * 6, 'GND')
     # supervisor
-    s.part('Power_Supervisor', 'TPS3839DBZ', G * 90, y,
-           {'3': '+3V3', '1': 'GND', '2': 'SUP_RST_N'}, 'TPS3839K33DBZR')
+    s.part('Power_Supervisor', 'TPS3808DBV', G * 90, y,
+           {'6': '+3V3', '5': '+3V3', '2': 'GND', '1': 'SUP_RST_N', '3': 'SUP_MR_N', '4': 'SUP_CT'},
+           'TPS3808G33DBVR', props={'MPN': 'TPS3808G33DBVR', 'LCSC': 'C43698'})
     r(s, G * 104, y, 'SUP_RST_N', 'CRESET_N', '1k')
+    # new parts numbered after the existing ones, so no reference changes on the board
+    c(s, G * 84, y + G * 10, 'SUP_CT', 'GND', '33n', ref='C50')
+    c(s, G * 96, y + G * 10, '+3V3', 'GND', '100n', ref='C51')
+    r(s, G * 110, y + G * 10, '+3V3', 'SUP_MR_N', '10k', ref='R31')
     # VCCA filter
     y = G * 66
     s.part('Device', 'FerriteBead_Small', G * 12, y, {'1': '+1V2', '2': '+1V2A'}, '600R@100MHz',

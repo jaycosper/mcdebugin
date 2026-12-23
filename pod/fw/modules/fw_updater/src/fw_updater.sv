@@ -58,8 +58,9 @@ module fw_updater
     output logic [ 7:0] o_fl_wr_data,
 
     // reconfiguration (reconfig_ctl)
-    input  wire  i_reconfig_error,  // the FPGA's last reconfiguration failed (FW_INFO)
-    output logic o_boot,            // pulse: load the application image (reconfig_ctl, image 1)
+    input wire i_reconfig_error,  // the FPGA's last reconfiguration failed (FW_INFO)
+    output logic o_boot,  // pulse: automatic boot: load the application (reconfig_ctl)
+    output logic o_restart,  // pulse: FW_BOOT: restart the pod (pod_golden: /MR, else o_boot)
 
     output logic o_ready,  // power-up checks done
     output logic o_stay    // an FW_* command arrived: no automatic boot
@@ -231,6 +232,7 @@ module fw_updater
             o_stay         <= 1'b0;
             o_ready        <= 1'b0;
             o_boot         <= 1'b0;
+            o_restart      <= 1'b0;
             o_fl_start     <= 1'b0;
             o_fl_op        <= '0;
             o_fl_addr      <= '0;
@@ -244,6 +246,7 @@ module fw_updater
         end else begin
             o_fl_start     <= 1'b0;
             o_boot         <= 1'b0;
+            o_restart      <= 1'b0;
             o_cmd_complete <= 1'b0;
             o_rsp_wr_en    <= 1'b0;
             o_rsp_ready    <= 1'b0;
@@ -675,8 +678,8 @@ module fw_updater
                 S_WAIT: begin
                     if (i_rsp_sent) begin
                         if (boot_pend && !rsp_err) begin
-                            o_boot <= 1'b1;
-                            state  <= S_HALT;
+                            o_restart <= 1'b1;
+                            state     <= S_HALT;
                         end else begin
                             boot_pend <= 1'b0;
                             state     <= S_IDLE;
